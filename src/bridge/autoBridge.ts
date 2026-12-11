@@ -1,0 +1,95 @@
+/**
+ * Bridging new lessons automatically (Settings, per item type).
+ *
+ * A lesson quiz starts with `POST /learn/quiz`, whose response lists its items
+ * (the page hook reports them); each lesson answer then goes through
+ * `POST /reviews/{id}/update` like a review answer and makes the review active
+ * (tested 2026-12-11 on を機に: stage 0 → 1, due a few hours later).
+ *
+ * A new lesson has no history to copy, so its stub starts as a new card. You
+ * read the write-up before the lesson quiz, so the card first gets Again (the
+ * write-up), then Again for each miss in the lesson quiz (counted in the page:
+ * lessonMisses.ts), then the lesson answer Bunpro records (Good). With the user's preset, Again → Good leaves the card
+ * in learning (FSRS sets same-day steps when the preset has none), so Bunpro
+ * keeps the item at stage 1; its first Bunpro review graduates the stub.
+ * Forwarding calls bridgeLesson for answers without a stub, so the lesson
+ * answer isn't forwarded twice.
+ */
+import { addStubNote, answerStub, findStub } from "@/anki/stubs";
+import type { LessonItem } from "@/bunpro/answers";
+import { fetchReview, type Item } from "@/bunpro/items";
+import { takeLessonMisses } from "@/bunpro/lessonMisses";
+import { isReviewableType } from "@/bunpro/reviews";
+import { loadAutoBridge, loadLink } from "@/storage";
+import { notify } from "@/ui/notice";
+
+import { followAnki } from "./repark";
+
+/** Items of the lesson quizzes loaded in this tab, by review ID. */
+const lessons = new Map<number, Item>();
+
+export function rememberLessons(items: LessonItem[]): void {
+    for (const l of items) {
+        if (!isReviewableType(l.type)) continue;
+        lessons.set(l.reviewId, {
+            type: l.type,
+            id: l.id,
+            title: l.title,
+            slug: l.slug,
+        });
+    }
+}
+
+/** Bridges a lesson item after its answer, if its type is switched on. */
+export async function bridgeLesson(
+    reviewId: number,
+    correct: boolean,
+): Promise<void> {
+    const item = lessons.get(reviewId);
+    const link = loadLink();
+    if (!item || !link || !loadAutoBridge()[item.type]) return;
+    lessons.delete(reviewId);
+    const label = correct ? "Good" : "Again";
+    try {
+        const review = await fetchReview(item);
+        if (!review || review.id !== reviewId) return; // not active (yet)
+        if (await findStub(link, item)) return;
+        const missed = takeLessonMisses(item.type, item.id);
+        const { cardId } = await addStubNote(link, item, review);
+        // The write-up, each miss, then the answer Bunpro recorded.
+        const answers: [1 | 3, string][] = [
+            [1, "the write-up's Again"],
+            ...Array.from({ length: missed }, (): [1 | 3, string] => [
+                1,
+                "a lesson miss's Again",
+            ]),
+            [correct ? 3 : 1, `the lesson's ${label}`],
+        ];
+        for (const [ease, what] of answers) {
+            if (!(await answerStub(cardId, ease))) {
+                notify(
+                    "warn",
+                    `${item.title}: bridged as a new card, but Anki refused ${what}.`,
+                );
+                return;
+            }
+        }
+        const result = await followAnki(
+            {
+                name: item.title,
+                cardId,
+                reviewableType: item.type,
+                reviewableId: item.id,
+            },
+            reviewId,
+            `Again (write-up) → ${missed > 0 ? `Again ×${missed} (misses) → ` : ""}${label}`,
+            correct,
+        );
+        notify("ok", `${item.title}: new lesson bridged, ${result}`);
+    } catch (error) {
+        notify(
+            "warn",
+            `${item.title}: couldn't bridge the new lesson (${String(error)}). Bridge it from its page.`,
+        );
+    }
+}

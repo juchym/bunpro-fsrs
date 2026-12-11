@@ -1,0 +1,137 @@
+/**
+ * Watches the answers Bunpro records.
+ *
+ * Bunpro sends one `POST /reviews/{id}/update` per final answer, when the user
+ * moves on to the next item (an undone attempt is never sent). A miss sends a
+ * second request from the wrap-up re-ask. Ghost and self-study reviews use
+ * their own routes and are ignored here.
+ *
+ * The fetch wrapper runs in the page itself (an injected <script>), not in the
+ * userscript sandbox: in Firefox the page can't call functions defined in the
+ * sandbox. It reports answers with a DOM event whose detail is a JSON string,
+ * which crosses the boundary in every userscript manager.
+ */
+import { z } from "zod/mini";
+
+const EVENT = "bunpro-fsrs:answer";
+const LESSON_EVENT = "bunpro-fsrs:lessons";
+
+/** Runs in the page. Plain JavaScript source with no imports. */
+const PAGE_HOOK = `(() => {
+    if (window.__bunproFsrsHook) return;
+    window.__bunproFsrsHook = true;
+    const pageFetch = window.fetch;
+    const ANSWER = /^https:\\/\\/api\\.bunpro\\.jp\\/api\\/frontend\\/reviews\\/(\\d+)\\/update(?:\\?|$)/;
+    const LESSON = /^https:\\/\\/api\\.bunpro\\.jp\\/api\\/frontend\\/learn\\/quiz(?:\\?|$)/;
+    // Lesson quiz items: review ID, item and its title and slug.
+    const reportLessons = async (response) => {
+        const data = await response.clone().json();
+        const items = [];
+        for (const entry of (data && data.pending_attempt) || []) {
+            const a = entry.data && entry.data.attributes;
+            const item = (entry.included || []).find((i) => i.type !== "study_question");
+            if (!a || !item) continue;
+            items.push({
+                reviewId: Number(entry.data.id),
+                type: a.reviewable_type,
+                id: a.reviewable_id,
+                title: item.attributes.title,
+                slug: item.attributes.slug,
+            });
+        }
+        document.dispatchEvent(new CustomEvent(${JSON.stringify(LESSON_EVENT)}, { detail: JSON.stringify(items) }));
+    };
+    window.fetch = async function (input, init) {
+        const response = await pageFetch.apply(this, arguments);
+        try {
+            const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+            const method = (init && init.method) || (input instanceof Request ? input.method : "GET");
+            if (LESSON.test(url) && response.ok && method.toUpperCase() === "POST") {
+                reportLessons(response).catch((error) => console.error("[bunpro-fsrs] lesson hook", error));
+            }
+            const match = ANSWER.exec(url);
+            if (match && response.ok && method.toUpperCase() === "POST" && init && typeof init.body === "string") {
+                document.dispatchEvent(new CustomEvent(${JSON.stringify(EVENT)}, {
+                    detail: JSON.stringify({ reviewId: Number(match[1]), body: init.body }),
+                }));
+            }
+        } catch (error) {
+            console.error("[bunpro-fsrs] answer hook", error);
+        }
+        return response;
+    };
+})();`;
+
+const Detail = z.object({
+    reviewId: z.number(),
+    body: z.string(),
+});
+
+const AnswerBody = z.object({
+    review_session_id: z.number(),
+    correct: z.boolean(),
+});
+
+export interface BunproAnswer {
+    reviewId: number;
+    sessionId: number;
+    correct: boolean;
+    /** When Bunpro confirmed the answer (ms since epoch). */
+    at: number;
+}
+
+const LessonItems = z.array(
+    z.object({
+        reviewId: z.number(),
+        type: z.string(),
+        id: z.number(),
+        title: z.string(),
+        slug: z.string(),
+    }),
+);
+
+export type LessonItem = z.infer<typeof LessonItems>[number];
+
+/**
+ * Items of each lesson quiz Bunpro loads (`POST /learn/quiz`), reported by the
+ * page hook. Lesson answers use the same `/reviews/{id}/update` request as
+ * reviews; that answer makes the review active.
+ */
+export function watchLessons(onLessons: (items: LessonItem[]) => void): void {
+    document.addEventListener(LESSON_EVENT, (event) => {
+        try {
+            onLessons(
+                LessonItems.parse(
+                    JSON.parse(String((event as CustomEvent).detail)),
+                ),
+            );
+        } catch (error) {
+            console.error("[bunpro-fsrs] could not read lesson items", error);
+        }
+    });
+}
+
+export function watchAnswers(onAnswer: (answer: BunproAnswer) => void): void {
+    document.addEventListener(EVENT, (event) => {
+        try {
+            const detail = Detail.parse(
+                JSON.parse(String((event as CustomEvent).detail)),
+            );
+            const body = AnswerBody.parse(JSON.parse(detail.body));
+            onAnswer({
+                reviewId: detail.reviewId,
+                sessionId: body.review_session_id,
+                correct: body.correct,
+                at: Date.now(),
+            });
+        } catch (error) {
+            console.error("[bunpro-fsrs] could not read an answer", error);
+        }
+    });
+
+    // Before Bunpro's app loads (@run-at document-start).
+    const script = document.createElement("script");
+    script.textContent = PAGE_HOOK;
+    (document.head ?? document.documentElement).append(script);
+    script.remove();
+}

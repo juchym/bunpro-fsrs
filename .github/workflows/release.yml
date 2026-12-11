@@ -1,0 +1,23 @@
+name: Release
+on:
+  push:
+    tags:
+      - "v*.*.*"
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/setup@v2
+        with:
+          cache: true
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm build
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            dist/bunpro-fsrs.user.js
+            dist/bunpro-fsrs.meta.js

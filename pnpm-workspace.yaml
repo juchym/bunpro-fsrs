@@ -1,0 +1,3 @@
+packages:
+  # ESLint and the TypeScript 6.0 it runs on (see its package.json).
+  - tools/eslint

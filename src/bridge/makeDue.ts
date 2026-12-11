@@ -1,0 +1,215 @@
+/**
+ * Making due: when a stub is due in Anki, lower its Bunpro item one stage so
+ * Bunpro shows it in reviews (lowering makes an item due at once; tested
+ * 2026-12-04/11). Answering it then goes through forwarding and re-parking.
+ *
+ * Follows Anki at its own precision: a review stub is due on a day, so Bunpro
+ * showing the item before Anki's day ends is on time; a (re)learning step is
+ * due at a time, so a due step makes the item due now. Skipped: suspended or
+ * buried stubs, and items already due on Bunpro (a relearning stub after a
+ * miss: the item waits in Bunpro's wrap-up).
+ */
+import { anki } from "@/anki/connect";
+import { ankiDayEnd } from "@/anki/stubs";
+import { fetchReviewsFor } from "@/bunpro/items";
+import { isReviewableType, type ReviewableType } from "@/bunpro/reviews";
+import { setStreak } from "@/bunpro/streak";
+import { GM_getValue, GM_setValue } from "$";
+import { loadLink } from "@/storage";
+import { notify } from "@/ui/notice";
+
+const LAST_RUN_KEY = "makeDueLastRun";
+/** Polling interval while the tab is visible. */
+const POLL_MS = 60 * 1000;
+
+let running = false;
+
+export interface MakeDueReport {
+    kind: "ok" | "warn";
+    text: string;
+}
+
+/** When the last check reached Anki (any tab), or 0. */
+export const lastMakeDueRun = (): number =>
+    GM_getValue<number>(LAST_RUN_KEY, 0);
+
+/**
+ * Automatic runs report only what they changed. A manual run (menu, Settings)
+ * always reports, including "nothing due" and errors. `quiet` returns the reports without
+ * toasts (Settings shows them inline; a toast would sit behind the dialog).
+ */
+export async function makeDue(
+    options: { manual?: boolean; quiet?: boolean } = {},
+): Promise<MakeDueReport[]> {
+    const reports: MakeDueReport[] = [];
+    const report = (kind: MakeDueReport["kind"], text: string) => {
+        reports.push({ kind, text });
+        if (!options.quiet) notify(kind, text);
+    };
+    const link = loadLink();
+    if (import.meta.env.DEV) {
+        const ago = Math.round(
+            (Date.now() - GM_getValue<number>(LAST_RUN_KEY, 0)) / 1000,
+        );
+        console.debug(
+            `[bunpro-fsrs] making due: linked ${!!link}, running ${running}, last run ${ago} s ago`,
+        );
+    }
+    if (!link) {
+        if (options.manual)
+            report("warn", "Not linked to Anki yet: open Settings to set up.");
+        return reports;
+    }
+    if (running) {
+        if (options.manual)
+            report("warn", "Already checking for due items in this tab.");
+        return reports;
+    }
+    const now = Date.now();
+    running = true;
+    try {
+        const cards = await anki<number[]>("findCards", {
+            // Reviews due today or earlier, and (re)learning steps due now.
+            query: `mid:${link.noteTypeId} is:due -is:suspended -is:buried`,
+        });
+        // Recorded once Anki answered: a run cut short by a page load doesn't count.
+        GM_setValue(LAST_RUN_KEY, now);
+        if (cards.length === 0) {
+            if (options.manual)
+                report("ok", "No bridged items are due in Anki.");
+            return reports;
+        }
+        const info = await anki<
+            {
+                cardId: number;
+                queue: number;
+                due: number;
+                fields: Record<string, { value: string }>;
+            }[]
+        >("cardsInfo", { cards });
+
+        const stubs: {
+            reviewId: number;
+            type: ReviewableType;
+            /** An intraday (re)learning step's due time (ms); null if due on a day. */
+            stepAt: number | null;
+            id: number;
+            name: string;
+        }[] = [];
+        for (const card of info) {
+            const type = card.fields.ReviewableType?.value.trim() ?? "";
+            if (!isReviewableType(type)) continue;
+            stubs.push({
+                reviewId: Number(card.fields.ReviewId?.value),
+                type,
+                // Queue 1: intraday step, `due` in epoch seconds. Interday
+                // steps (queue 3) are due on a day, like reviews.
+                stepAt: card.queue === 1 ? card.due * 1000 : null,
+                id: Number(card.fields.ReviewableId?.value),
+                name: card.fields.Name?.value ?? "",
+            });
+        }
+        const [reviews, dayEnd] = await Promise.all([
+            fetchReviewsFor(stubs),
+            ankiDayEnd(),
+        ]);
+        const byItem = new Map(
+            reviews.map((r) => [`${r.reviewableType}:${r.reviewableId}`, r]),
+        );
+
+        const made: string[] = [];
+        let waitingCount = 0;
+        const problems: string[] = [];
+        for (const stub of stubs) {
+            const review = byItem.get(`${stub.type}:${stub.id}`);
+            if (!review || review.id !== stub.reviewId) {
+                problems.push(
+                    `${stub.name} (no matching Bunpro review; try Link existing)`,
+                );
+                continue;
+            }
+            // A step is due at a time (is:due includes Anki's learn-ahead
+            // window, so it may be minutes ahead): Bunpro showing it by then
+            // is on time. A review is due on a day: Bunpro showing it before
+            // Anki's day ends is on time. (A relearning stub after a miss is waiting
+            // in Bunpro's wrap-up already.)
+            const waiting =
+                review.nextReview === null ||
+                Date.parse(review.nextReview) <=
+                    (stub.stepAt !== null
+                        ? Math.max(Date.now(), stub.stepAt)
+                        : dayEnd - 1);
+            if (waiting) {
+                waitingCount++;
+                continue;
+            }
+            if (review.streak <= 0) {
+                problems.push(`${stub.name} (already at stage 0)`);
+                continue;
+            }
+            await setStreak(review.id, review.streak - 1);
+            made.push(stub.name);
+        }
+
+        if (made.length > 0) {
+            const them = made.length === 1 ? "it" : "them";
+            const hint = location.pathname.startsWith("/reviews")
+                ? ` Reload to include ${them} in this session.`
+                : isReviewPage(location.pathname)
+                  ? ` Start a review session to study ${them}.`
+                  : "";
+            report(
+                "ok",
+                `Made ${made.length} item${made.length === 1 ? "" : "s"} due on Bunpro (${made.join(", ")}).${hint}`,
+            );
+        }
+        if (problems.length > 0)
+            report("warn", `Not made due: ${problems.join("; ")}`);
+        if (options.manual && made.length === 0 && problems.length === 0)
+            report(
+                "ok",
+                `Nothing to make due: ${waitingCount === 1 ? "the item due in Anki is" : `all ${waitingCount} items due in Anki are`} already due on Bunpro, or due there by the time Anki wants ${waitingCount === 1 ? "it" : "them"}.`,
+            );
+    } catch (error) {
+        // Anki not running or Bunpro unreachable: Bunpro keeps its own schedule meanwhile.
+        console.warn("[bunpro-fsrs] making due skipped:", error);
+        if (options.manual)
+            report(
+                "warn",
+                `Couldn't check: ${error instanceof Error ? error.message : String(error)}`,
+            );
+    } finally {
+        running = false;
+    }
+    return reports;
+}
+
+/**
+ * Pages where you start reviews (for the notice's hint): the review page, the
+ * dashboard (due counts) and the session summary. With nothing due, Bunpro
+ * redirects /reviews to /summary or /dashboard.
+ */
+const isReviewPage = (path: string) =>
+    /^\/(reviews|summary|dashboard)(\/|$)/.test(path);
+
+/**
+ * On load, on every path change, when the tab becomes visible, and every
+ * minute while it is visible. Cheap when nothing is due: one Anki request;
+ * Bunpro is asked only about stubs due in Anki. Hidden tabs don't poll.
+ */
+export function watchMakeDue(): void {
+    const run = () => void makeDue();
+    run();
+    let path = location.pathname;
+    setInterval(() => {
+        if (location.pathname === path) return;
+        path = location.pathname;
+        run();
+    }, 500);
+    setInterval(() => {
+        if (document.visibilityState === "visible") run();
+    }, POLL_MS);
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") run();
+    });
+}
