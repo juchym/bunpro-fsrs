@@ -4,13 +4,13 @@
  * 2026-12-04/11). Answering it then goes through forwarding and re-parking.
  *
  * Follows Anki at its own precision: a review stub is due on a day, so Bunpro
- * showing the item before Anki's day ends is on time; a (re)learning step is
- * due at a time, so a due step makes the item due now. Skipped: suspended or
+ * showing the item that day (by the calendar) is on time; a (re)learning step
+ * is due at a time, so a due step makes the item due now. Skipped: suspended or
  * buried stubs, and items already due on Bunpro (a relearning stub after a
  * miss: the item waits in Bunpro's wrap-up).
  */
 import { anki } from "@/anki/connect";
-import { ankiDayEnd } from "@/anki/stubs";
+import { ankiToday, localDate } from "@/anki/stubs";
 import { fetchReviewsFor } from "@/bunpro/items";
 import { isReviewableType, type ReviewableType } from "@/bunpro/reviews";
 import { setStreak } from "@/bunpro/streak";
@@ -109,13 +109,21 @@ export async function makeDue(
                 name: card.fields.Name?.value ?? "",
             });
         }
-        const [reviews, dayEnd] = await Promise.all([
+        const [reviews, today] = await Promise.all([
             fetchReviewsFor(stubs),
-            ankiDayEnd(),
+            ankiToday(),
         ]);
         const byItem = new Map(
             reviews.map((r) => [`${r.reviewableType}:${r.reviewableId}`, r]),
         );
+
+        // The calendar date Bunpro has until, for stubs due on a day. Not
+        // Anki's day end: with daily Review Queueing Timing Bunpro releases
+        // at 3 AM, before a 4 AM rollover, and 3 AM tomorrow is a day late.
+        // The later of Anki's and the calendar's today, so that between
+        // midnight and the rollover tonight's 3 AM still counts.
+        const nowDate = localDate(Date.now());
+        const lastDay = today > nowDate ? today : nowDate;
 
         const made: string[] = [];
         let waitingCount = 0;
@@ -130,15 +138,18 @@ export async function makeDue(
             }
             // A step is due at a time (is:due includes Anki's learn-ahead
             // window, so it may be minutes ahead): Bunpro showing it by then
-            // is on time. A review is due on a day: Bunpro showing it before
-            // Anki's day ends is on time. (A relearning stub after a miss is waiting
-            // in Bunpro's wrap-up already.)
+            // is on time. A review is due on a day: Bunpro showing it today
+            // (by the calendar) is on time. (A relearning stub after a miss is
+            // waiting in Bunpro's wrap-up already.)
+            const next =
+                review.nextReview === null
+                    ? null
+                    : Date.parse(review.nextReview);
             const waiting =
-                review.nextReview === null ||
-                Date.parse(review.nextReview) <=
-                    (stub.stepAt !== null
-                        ? Math.max(Date.now(), stub.stepAt)
-                        : dayEnd - 1);
+                next === null ||
+                (stub.stepAt !== null
+                    ? next <= Math.max(Date.now(), stub.stepAt)
+                    : localDate(next) <= lastDay);
             if (waiting) {
                 waitingCount++;
                 continue;

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Making due compares calendar dates: an item due in Anki today is made due on Bunpro
+  unless Bunpro shows it today. Before, anything Bunpro showed before Anki's day ended
+  counted as on time, and with daily Review Queueing Timing that included Bunpro's 3 AM
+  release the next morning, so an item parked one day past Anki's date (e.g. an 11-day
+  interval on the 12-day stage) came a day late.
+
 ## 0.1.0
 
 First release.

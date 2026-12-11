@@ -39,14 +39,6 @@ export async function ankiToday(): Promise<string> {
     return day;
 }
 
-/** When Anki's current day ends (its next rollover), in ms since epoch. */
-export async function ankiDayEnd(): Promise<number> {
-    const { nextDayAt } = await ankiRpc<{ nextDayAt: string }>(
-        "statistics.getToday",
-    );
-    return Date.parse(nextDayAt);
-}
-
 /** A time's calendar date in the browser's (the user's) time zone. */
 export function localDate(time: number): string {
     const d = new Date(time);
