@@ -128,11 +128,12 @@ function Unlink({
                 itself from where it is now (mastered items stay mastered).
             </p>
             <p class="hint">
-                Keep the stubs to link the deck again later (Link existing):
-                answers given on Bunpro meanwhile won't be in Anki. Or delete{" "}
-                {stubs} with their review history. The deck, its preset and the
-                note type stay in Anki either way. Close Anki's Browser and
-                editor first.
+                Keep the stubs to pick up where you left off when you link the
+                deck again (Link existing); answers given on Bunpro meanwhile
+                won't be in Anki. Or delete {stubs} with their review history.
+                The deck, its preset and the note type stay in Anki either way,
+                so Link existing can link the deck again later. Close Anki's
+                Browser and editor first.
             </p>
             {error && <p class="error">{error}</p>}
             <div class="buttons">

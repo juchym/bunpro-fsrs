@@ -112,6 +112,8 @@
   making due stop; either keeps the stubs (to link again later with Link existing) or
   deletes them all. The deck, preset and note type stay in Anki. Open item and deck
   panels update at once.
+- Link existing accepts a deck with no stubs (e.g. after unlinking with "delete stubs")
+  when exactly one note type in the collection has the stub fields.
 - ESLint (`pnpm lint`): eslint-config-preact plus typescript-eslint's type-checked
   recommended rules for TypeScript, from `tools/eslint` (a workspace package with its own
   TypeScript 6.0; the project stays on TypeScript 7). Fixed what it found: list items

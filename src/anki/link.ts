@@ -2,7 +2,7 @@
  * Setup, path 2 ("Link existing"): the user picks a deck, the script checks it
  * holds bridge stubs for the signed-in Bunpro account, and links it.
  */
-import { anki, AnkiError } from "./connect";
+import { anki, ankiMulti, AnkiError } from "./connect";
 import { checkAccess } from "./setup";
 import { STUB_FIELDS } from "./stub";
 import { fetchReviewsFor } from "@/bunpro/items";
@@ -76,13 +76,10 @@ export async function checkDeck(deck: {
     const noteIds = await anki<number[]>("findNotes", {
         query: `did:${deck.id}`,
     });
-    if (noteIds.length === 0) {
-        check.problems.push(
-            `Deck "${deck.name}" is empty. Use "Create new" to set it up instead.`,
-        );
-        return check;
-    }
-    const notes = await anki<NoteInfo[]>("notesInfo", { notes: noteIds });
+    const notes =
+        noteIds.length > 0
+            ? await anki<NoteInfo[]>("notesInfo", { notes: noteIds })
+            : [];
     const byType = new Map<string, NoteInfo[]>();
     for (const note of notes) {
         const list = byType.get(note.modelName) ?? [];
@@ -92,12 +89,6 @@ export async function checkDeck(deck: {
     const stubTypes = [...byType].filter(([, list]) =>
         isStubType(Object.keys(list[0].fields)),
     );
-    if (stubTypes.length === 0) {
-        check.problems.push(
-            `Deck "${deck.name}" has no stub notes (notes with the fields ${STUB_FIELDS.join(", ")}).`,
-        );
-        return check;
-    }
     if (stubTypes.length > 1) {
         check.problems.push(
             `Deck "${deck.name}" has stubs of ${stubTypes.length} note types (${stubTypes
@@ -106,9 +97,33 @@ export async function checkDeck(deck: {
         );
         return check;
     }
-    const [noteTypeName, stubs] = stubTypes[0];
     const noteTypes = await anki<Record<string, number>>("modelNamesAndIds");
-    check.noteType = { name: noteTypeName, id: noteTypes[noteTypeName] };
+    let stubs: NoteInfo[] = [];
+    if (stubTypes.length === 1) {
+        const [noteTypeName, list] = stubTypes[0];
+        check.noteType = { name: noteTypeName, id: noteTypes[noteTypeName] };
+        stubs = list;
+    } else {
+        // No stubs (all unbridged, or unlinked with "delete stubs"): link the
+        // collection's one stub note type, if there is exactly one.
+        const found = await stubNoteTypes(noteTypes);
+        if (found.length !== 1) {
+            check.problems.push(
+                found.length === 0
+                    ? `Deck "${deck.name}" has no stub notes, and no note type has the stub fields (${STUB_FIELDS.join(", ")}). Use "Create new" instead.`
+                    : `Deck "${deck.name}" has no stub notes, and several note types have the stub fields (${found
+                          .map((n) => n.name)
+                          .join(
+                              ", ",
+                          )}). Add a stub of the right one to the deck, or use "Create new".`,
+            );
+            return check;
+        }
+        check.noteType = found[0];
+        check.warnings.push(
+            `Deck "${deck.name}" has no stubs yet: it will use note type "${found[0].name}". Bridge items from their pages or decks.`,
+        );
+    }
     check.stubCount = stubs.length;
     const others = notes.length - stubs.length;
     if (others > 0) {
@@ -118,7 +133,7 @@ export async function checkDeck(deck: {
     }
 
     // 2. Account: every stub's ReviewId among the signed-in user's reviews.
-    await checkAccount(stubs, check);
+    if (stubs.length > 0) await checkAccount(stubs, check);
 
     // 3. FSRS: checked by checkAccess above. The preset is the user's (steps,
     // retention, parameters): the bridge follows whatever Anki schedules.
@@ -127,6 +142,22 @@ export async function checkDeck(deck: {
     const masterPlus = await masterPlusWarning().catch(() => null);
     if (masterPlus) check.warnings.push(masterPlus);
     return check;
+}
+
+/** Note types with the stub fields (one batched request for all fields). */
+async function stubNoteTypes(
+    noteTypes: Record<string, number>,
+): Promise<{ name: string; id: number }[]> {
+    const names = Object.keys(noteTypes);
+    const fields = await ankiMulti<string[]>(
+        names.map((modelName) => ({
+            action: "modelFieldNames",
+            params: { modelName },
+        })),
+    );
+    return names
+        .filter((_, i) => isStubType(fields[i] ?? []))
+        .map((name) => ({ name, id: noteTypes[name] }));
 }
 
 async function checkAccount(stubs: NoteInfo[], check: LinkCheck) {
