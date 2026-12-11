@@ -4,7 +4,7 @@ A Tampermonkey userscript that lets Anki's FSRS schedule your Bunpro reviews.
 Each bridged Bunpro item gets a stub card in Anki. Your Bunpro answers go to
 the stub, and the script moves the item in Bunpro to match the date Anki gives it.
 
-Status: early development.
+Status: early. Feedback and bug reports welcome.
 
 ## Requirements
 
@@ -15,6 +15,37 @@ Status: early development.
 
 Open the latest `bunpro-fsrs.user.js` from
 [Releases](https://github.com/juchym/bunpro-fsrs/releases/latest) and let Tampermonkey install it.
+
+## Usage
+
+1. **Set up** (Tampermonkey menu → _Settings_, with Anki running). _Create new_ makes a
+   deck, a preset cloned from one of yours, and the stub note type. _Link existing_
+   links a deck you set up before. Close Anki's Browser and editor windows first.
+2. **Bridge items.** On a grammar or vocab page, _Bridge to Anki_ (bottom left) creates
+   the item's stub from its Bunpro state. On a deck page, _Bridge deck to Anki_ does
+   this for every item of the deck you've started. In Settings you can also bridge new
+   lessons automatically, per item type.
+3. **Review on bunpro.jp as usual.** Each answer goes to the item's stub, FSRS picks the
+   next date, and the script moves the Bunpro item so it comes back on that date. A
+   notice in the bottom-left corner shows what happened.
+
+_In Anki ✓_ on an item page shows both schedules side by side and has _Unbridge…_,
+which deletes the stub and hands the item back to Bunpro's own schedule. Deck pages can
+unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
+
+Things to know:
+
+- Anki has to be running while you review. Answers it can't take wait in Tampermonkey
+  and go through later, for up to a day.
+- Don't study the Bunpro deck in Anki: the stubs are only there for FSRS to schedule.
+  Its preset is yours to tune (steps, retention, FSRS parameters).
+- Review in the browser. Bunpro's mobile apps bypass the script; an item due in Anki
+  shows up there only after a bunpro.jp page has made it due.
+- Items you haven't bridged keep Bunpro's own schedule.
+- Bunpro has no way to set a review date, so the script sets the stage whose interval
+  reaches Anki's date and makes the item due when Anki wants it. It assumes Bunpro's
+  default interval modifier (1.0).
+- Master+ hasn't been tested with the bridge.
 
 ## Development
 
