@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1
 
 - Making due compares calendar dates: an item due in Anki today is made due on Bunpro
   unless Bunpro shows it today. Before, anything Bunpro showed before Anki's day ended
