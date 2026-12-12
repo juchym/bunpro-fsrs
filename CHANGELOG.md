@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `BunproCounts` is now JSON in Bunpro's naming, with a readable time:
+  `{"times_studied":14,"misses":1,"forwarded_at":"2026-12-12T17:31:33.993Z"}`.
+  `misses` is worked out from Bunpro's accuracy (Bunpro's own `review_misses` is a
+  different counter). 0.1.4's `14/1` values aren't read: the first full sync after
+  updating records Bunpro's counts again, without answering anything. So update before
+  reviewing on another device: an answer given elsewhere that no sync has seen yet
+  would be taken as already counted.
 - The review button and badge are refreshed only after a sync that made items due or
   moved them (an item answered elsewhere wasn't due, so its count doesn't change).
 

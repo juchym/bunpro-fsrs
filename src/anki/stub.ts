@@ -10,9 +10,10 @@ export const STUB_FIELDS = [
 ] as const;
 
 /**
- * Bunpro's answer and miss counts when the stub was last in step, e.g. "14/1",
- * so answers given elsewhere (the app, another browser) can be brought into
- * Anki. Added in 0.1.4: older note types get it from Settings.
+ * Bunpro's answer and miss counts when the stub was last in step, and when its
+ * last answer from this browser was captured (JSON, see BunproCounts), so
+ * answers given on another device or browser can be brought into Anki and no
+ * answer is sent twice. Added in 0.1.4: older note types get it from Settings.
  */
 export const COUNTS_FIELD = "BunproCounts";
 

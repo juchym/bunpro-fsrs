@@ -6,6 +6,8 @@
  * ease chosen so Anki's SM-2 → FSRS conversion gives the difficulty replayed
  * from Bunpro's pass/fail counts.
  */
+import { z } from "zod/mini";
+
 import { anki, ankiMulti, ankiRpc, AnkiError } from "./connect";
 import { Fsrs6 } from "./fsrs";
 import type { DeckConfig } from "./setup";
@@ -109,8 +111,10 @@ export type NoteFields = Record<string, { value: string } | undefined>;
 
 /**
  * Bunpro's answer and miss counts for a review, as the stub last recorded
- * them; stored in the stub's field as "14/1", or "14/1 1797096693993" with
- * `forwardedAt`.
+ * them. Stored in the stub's field as JSON in Bunpro's naming:
+ * `{"times_studied":14,"misses":1,"forwarded_at":"2026-12-12T17:31:33.993Z"}`
+ * (`misses` is worked out, see countsOf; Bunpro's own `review_misses` is a
+ * different counter).
  */
 export interface BunproCounts {
     studied: number;
@@ -136,16 +140,42 @@ export const countsOf = (review: ReviewState): BunproCounts => ({
 });
 
 const formatCounts = (c: BunproCounts) =>
-    `${c.studied}/${c.misses}${c.forwardedAt ? ` ${c.forwardedAt}` : ""}`;
+    JSON.stringify({
+        times_studied: c.studied,
+        misses: c.misses,
+        ...(c.forwardedAt
+            ? { forwarded_at: new Date(c.forwardedAt).toISOString() }
+            : {}),
+    });
 
+const count = z.number().check(z.int(), z.nonnegative());
+const StoredCounts = z.object({
+    times_studied: count,
+    misses: count,
+    /** ISO 8601 in UTC, to the millisecond: readable in Anki and exact both ways. */
+    forwarded_at: z.optional(z.iso.datetime()),
+});
+
+/**
+ * Null if empty or unreadable (edited by hand, or 0.1.4's "14/1" form):
+ * syncing then records Bunpro's counts without answering anything.
+ */
 function parseCounts(text: string): BunproCounts | null {
-    const m = /^(\d+)\/(\d+)(?:\s+(\d+))?$/.exec(text);
-    if (!m) return null;
+    let raw: unknown;
+    try {
+        // Anki fields are HTML; the editor may have escaped the quotes.
+        raw = JSON.parse(text.replaceAll("&quot;", '"'));
+    } catch {
+        return null;
+    }
+    const parsed = StoredCounts.safeParse(raw);
+    if (!parsed.success) return null;
     const counts: BunproCounts = {
-        studied: Number(m[1]),
-        misses: Number(m[2]),
+        studied: parsed.data.times_studied,
+        misses: parsed.data.misses,
     };
-    if (m[3]) counts.forwardedAt = Number(m[3]);
+    if (parsed.data.forwarded_at)
+        counts.forwardedAt = Date.parse(parsed.data.forwarded_at);
     return counts;
 }
 

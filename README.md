@@ -33,11 +33,12 @@ While a bunpro.jp tab is open, the script keeps Bunpro in step with Anki, one wa
 
 - an item due in Anki is due on Bunpro;
 - an item that isn't due in Anki isn't due on Bunpro (it's moved to Anki's date);
-- answers given on another device or in a browser without the script (tested with
-  bunpro.jp on a phone; Bunpro's mobile apps should work the same, untested) are sent
-  to Anki (needs the
-  stubs' `BunproCounts` field: set-ups from before 0.1.4 add it in Settings, which
-  makes Anki ask for a one-way sync once).
+- answers given on another device or in a browser without the script are sent to
+  Anki. Tested with bunpro.jp on a phone; Bunpro's mobile apps should work the same,
+  but are untested. This needs the stubs' `BunproCounts` field, which the script
+  manages: Bunpro's answer count, the misses worked out from its accuracy, and when
+  the last browser answer was given. Set-ups from before 0.1.4 add it in Settings,
+  which makes Anki ask for a one-way sync once.
 
 It checks the items due in Anki every minute and every bridged item once an hour;
 _Settings → Sync now_ (or the Tampermonkey menu) does a full check at once.
