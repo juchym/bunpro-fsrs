@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.4
 
 - "Check due items now" becomes syncing: Bunpro follows Anki one way, by three rules.
     - Due in Anki → due on Bunpro. On Bunpro's side that now means due now, not later
