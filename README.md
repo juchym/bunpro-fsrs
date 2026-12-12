@@ -84,7 +84,8 @@ Things to know (also in Settings):
 - An item that comes due in Anki is due on Bunpro within a minute (while a bunpro.jp
   tab is open). One that Bunpro brings back early is moved back at the next full check,
   within an hour. Until a sync runs, other devices show what Bunpro has due. After a sync
-  that changed something, the script has Bunpro refresh its review button and badge.
+  that made items due or moved them, the script has Bunpro refresh its review button
+  and badge.
 - Bunpro has no way to set a review date, so the script sets the stage whose interval
   reaches Anki's date and makes the item due when Anki wants it. Bunpro's stage, level
   and stats don't mean much for bridged items. It assumes Bunpro's default interval

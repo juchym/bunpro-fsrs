@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The review button and badge are refreshed only after a sync that made items due or
+  moved them (an item answered elsewhere wasn't due, so its count doesn't change).
+
 ## 0.1.4
 
 - "Check due items now" becomes syncing: Bunpro follows Anki one way, by three rules.

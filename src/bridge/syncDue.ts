@@ -223,7 +223,6 @@ async function sync(
     const moved: string[] = [];
     const problems: { key: string; text: string }[] = [];
     let inStep = 0;
-    let broughtIn = 0;
     for (const stub of stubs) {
         if (answeredMeanwhile.has(stub.reviewId)) continue;
         // One item failing (a Bunpro or Anki request) doesn't stop the others.
@@ -264,7 +263,6 @@ async function sync(
                     // Answered here while Bunpro was being asked: that answer comes next.
                     if (loadPending().some((p) => p.reviewId === stub.reviewId))
                         continue;
-                    broughtIn++;
                     await bringIn(
                         stub,
                         review,
@@ -340,9 +338,9 @@ async function sync(
     // A full check counts once it got through (rule 2 waits an hour after it).
     if (full) GM_setValue(LAST_FULL_KEY, now);
 
-    // Bunpro's review button and badge show the new due counts at once.
-    if (made.length > 0 || moved.length > 0 || broughtIn > 0)
-        refreshDueCounts();
+    // Bunpro's review button and badge show the new due counts at once. Only
+    // rules 1 and 2 change them: an item answered elsewhere wasn't due anyway.
+    if (made.length > 0 || moved.length > 0) refreshDueCounts();
     if (made.length > 0) {
         const them = made.length === 1 ? "it" : "them";
         const hint = location.pathname.startsWith("/reviews")

@@ -422,8 +422,8 @@ function Caveats() {
                     An item that comes due in Anki is due on Bunpro within a
                     minute; one Bunpro brings back early is moved back within an
                     hour (the full check). Until a sync runs, other devices show
-                    what Bunpro has due. After a sync that changed something,
-                    Bunpro's review button and badge are refreshed.
+                    what Bunpro has due. After a sync that made items due or
+                    moved them, Bunpro's review button and badge are refreshed.
                 </li>
                 <li>
                     Bunpro can't set a date, only a stage, so its stage, level
