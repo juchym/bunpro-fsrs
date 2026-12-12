@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.3
 
 - The link remembers which Bunpro account its stubs belong to (an existing
   link adopts the signed-in account; Settings shows it). Signed in as another
