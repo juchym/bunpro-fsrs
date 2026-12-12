@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
 
 - An answer Anki accepted is never sent again: before, if reading the stub's
   new schedule afterwards failed (e.g. a timeout while Anki synced), the answer
