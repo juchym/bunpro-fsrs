@@ -37,7 +37,7 @@ type State =
           stub: StubInfo;
           review: ReviewState | null;
           status: StubStatus | null;
-          open: boolean;
+          view: "button" | "stats" | "unbridge";
       }
     | {
           kind: "ready";
@@ -45,22 +45,10 @@ type State =
           review: ReviewState;
           plan: StubPlan;
           deckName: string;
+          confirming: boolean;
       }
     | { kind: "creating"; item: Item }
-    | {
-          kind: "unbridge";
-          item: Item;
-          stub: StubInfo;
-          review: ReviewState | null;
-      }
-    | { kind: "unbridging" }
-    | {
-          kind: "confirm";
-          item: Item;
-          review: ReviewState;
-          plan: StubPlan;
-          deckName: string;
-      };
+    | { kind: "unbridging" };
 
 export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
     const [state, setState] = useState<State>({ kind: "loading" });
@@ -88,12 +76,19 @@ export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
                     stub,
                     review,
                     status,
-                    open: false,
+                    view: "button",
                 });
             }
             if (!review) return setState({ kind: "not-in-reviews", item });
             const plan = planStub(review, config, await ankiToday());
-            setState({ kind: "ready", item, review, plan, deckName });
+            setState({
+                kind: "ready",
+                item,
+                review,
+                plan,
+                deckName,
+                confirming: false,
+            });
         })().catch((error: unknown) =>
             setState({ kind: "error", message: String(error) }),
         );
@@ -102,11 +97,11 @@ export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
     // Setting up (or linking another deck) in Settings changes what this shows.
     useEffect(() => onLinkChanged(load), [load]);
 
-    const create = (s: Extract<State, { kind: "confirm" }>) => {
+    const create = (s: Extract<State, { kind: "ready" }>) => {
         const link = loadLink();
         if (!link) return setState({ kind: "unlinked" });
         setState({ kind: "creating", item: s.item });
-        createStub(link, s.item, s.review, s.plan).then(
+        createStub(link, s).then(
             () => load(),
             (error: unknown) =>
                 setState({ kind: "error", message: String(error) }),
@@ -142,53 +137,51 @@ export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
                     Not in your reviews
                 </button>
             );
-        case "bridged":
-            return state.open ? (
-                <Stats
-                    state={state}
-                    onClose={() => setState({ ...state, open: false })}
-                    onUnbridge={() =>
-                        setState({
-                            kind: "unbridge",
-                            item: state.item,
-                            stub: state.stub,
-                            review: state.review,
-                        })
-                    }
-                />
-            ) : (
-                <button onClick={() => setState({ ...state, open: true })}>
-                    In Anki ✓
-                </button>
-            );
+        case "bridged": {
+            const show = (view: typeof state.view) =>
+                setState({ ...state, view });
+            switch (state.view) {
+                case "button":
+                    return (
+                        <button onClick={() => show("stats")}>In Anki ✓</button>
+                    );
+                case "stats":
+                    return (
+                        <Stats
+                            state={state}
+                            onClose={() => show("button")}
+                            onUnbridge={() => show("unbridge")}
+                        />
+                    );
+                case "unbridge":
+                    return (
+                        <ConfirmUnbridge
+                            state={state}
+                            onCancel={() => show("button")}
+                            onUnbridge={() => unbridge(state.stub)}
+                        />
+                    );
+            }
+            break;
+        }
         case "creating":
             return <button disabled>Creating stub…</button>;
-        case "unbridge":
-            return (
-                <ConfirmUnbridge
-                    state={state}
-                    onCancel={load}
-                    onUnbridge={() => unbridge(state.stub)}
-                />
-            );
         case "unbridging":
             return <button disabled>Deleting stub…</button>;
         case "ready":
-            return (
+            return state.confirming ? (
+                <Confirm
+                    state={state}
+                    onCancel={() => setState({ ...state, confirming: false })}
+                    onCreate={() => create(state)}
+                />
+            ) : (
                 <button
                     class="primary"
-                    onClick={() => setState({ ...state, kind: "confirm" })}
+                    onClick={() => setState({ ...state, confirming: true })}
                 >
                     Bridge to Anki
                 </button>
-            );
-        case "confirm":
-            return (
-                <Confirm
-                    state={state}
-                    onCancel={() => setState({ ...state, kind: "ready" })}
-                    onCreate={() => create(state)}
-                />
             );
     }
 }
@@ -219,7 +212,7 @@ function BunproRow({ review }: { review: ReviewState | null }) {
                         {review.recurringMastered && (
                             <>
                                 <br />
-                                {review.streak === 12
+                                {review.streak === MASTER_STAGE
                                     ? "Master+: comes back on Bunpro's own schedule, maybe before Anki's due date"
                                     : "Master+ review: once mastered, it comes back on Bunpro's own schedule, maybe before Anki's due date"}{" "}
                                 (not tested with the bridge)
@@ -297,7 +290,7 @@ function ConfirmUnbridge({
     onCancel,
     onUnbridge,
 }: {
-    state: Extract<State, { kind: "unbridge" }>;
+    state: Extract<State, { kind: "bridged" }>;
     onCancel: () => void;
     onUnbridge: () => void;
 }) {
@@ -336,7 +329,7 @@ function Confirm({
     onCancel,
     onCreate,
 }: {
-    state: Extract<State, { kind: "confirm" }>;
+    state: Extract<State, { kind: "ready" }>;
     onCancel: () => void;
     onCreate: () => void;
 }) {
@@ -350,10 +343,7 @@ function Confirm({
                     <tr>
                         <th>Anki stub</th>
                         <td>
-                            interval {plan.ivl} d, due{" "}
-                            {plan.dueInDays === 0
-                                ? "today"
-                                : `in ${plan.dueInDays} d`}
+                            interval {plan.ivl} d, due {days(plan.dueInDays)}
                             <br />
                             {plan.difficulty === null
                                 ? `ease ${plan.factor / 1000} (preset has no FSRS-6 parameters)`

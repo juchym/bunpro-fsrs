@@ -4,7 +4,7 @@
  * doesn't show it before Anki wants it. The script makes it due on Bunpro when
  * the stub comes due (a later step).
  */
-import { ankiToday, cardState, daysBetween, localDate } from "@/anki/stubs";
+import { type AnkiDue, cardState, daysBetween, localDate } from "@/anki/stubs";
 import { fetchReviewsFor, type ReviewState } from "@/bunpro/items";
 import { isReviewableType, type ReviewableType } from "@/bunpro/reviews";
 import { MASTER_STAGE, STAGE_SECONDS } from "@/bunpro/stages";
@@ -20,13 +20,9 @@ export function stageForSeconds(seconds: number): number {
 }
 
 /** Lowest stage whose interval is at least `days` days; Master above 730 d. */
-export const stageFor = (days: number) => stageForSeconds(days * 86_400);
+const stageFor = (days: number) => stageForSeconds(days * 86_400);
 
-/** When Anki next wants the stub: a day (review) or a time ((re)learning step). */
-export type AnkiDue =
-    { kind: "day"; date: string } | { kind: "time"; at: number };
-
-export interface Reparked {
+interface Reparked {
     stage: number;
     nextReview: string | null;
 }
@@ -80,12 +76,6 @@ async function reviewOf(
     return review;
 }
 
-const TYPE_NAMES: Record<number, string> = {
-    1: "learning",
-    2: "review",
-    3: "relearning",
-};
-
 const formatTime = (ms: number) =>
     new Date(ms).toLocaleTimeString(undefined, { timeStyle: "short" });
 
@@ -120,13 +110,7 @@ export async function followAnki(
     label: string,
     correct: boolean,
 ): Promise<string> {
-    const state = await cardState(stub.cardId);
-    const where = TYPE_NAMES[state.type] ?? `type ${state.type}`;
-    const due: AnkiDue | null = state.dueDate
-        ? { kind: "day", date: state.dueDate }
-        : state.dueAt
-          ? { kind: "time", at: state.dueAt }
-          : null;
+    const { type, interval, due, today } = await cardState(stub.cardId);
     let bunpro = "";
     if (correct && due && isReviewableType(stub.reviewableType)) {
         try {
@@ -134,7 +118,7 @@ export async function followAnki(
                 { type: stub.reviewableType, id: stub.reviewableId },
                 reviewId,
                 due,
-                await ankiToday(),
+                today,
             );
             bunpro = ` · Bunpro stage ${parked.stage}${parked.nextReview ? `, next ${formatDay(parked.nextReview)}` : ""}`;
         } catch (error) {
@@ -145,10 +129,10 @@ export async function followAnki(
         }
     }
     const when =
-        state.type === 2
-            ? `, ${state.interval} d`
-            : state.dueAt
-              ? `, next step ${formatTime(state.dueAt)}`
+        type === "review"
+            ? `, ${interval} d`
+            : due?.kind === "time"
+              ? `, next step ${formatTime(due.at)}`
               : "";
-    return `${label} → ${where}${when}${bunpro}`;
+    return `${label} → ${type}${when}${bunpro}`;
 }

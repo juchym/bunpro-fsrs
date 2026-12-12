@@ -10,13 +10,19 @@
  * miss: the item waits in Bunpro's wrap-up).
  */
 import { anki } from "@/anki/connect";
-import { ankiToday, localDate } from "@/anki/stubs";
+import {
+    ankiToday,
+    localDate,
+    type NoteFields,
+    stubFields,
+} from "@/anki/stubs";
 import { fetchReviewsFor } from "@/bunpro/items";
 import { isReviewableType, type ReviewableType } from "@/bunpro/reviews";
 import { setStreak } from "@/bunpro/streak";
 import { GM_getValue, GM_setValue } from "$";
 import { loadLink } from "@/storage";
 import { notify } from "@/ui/notice";
+import { onPathChange } from "@/ui/page";
 
 const LAST_RUN_KEY = "makeDueLastRun";
 /** Polling interval while the tab is visible. */
@@ -48,9 +54,7 @@ export async function makeDue(
     };
     const link = loadLink();
     if (import.meta.env.DEV) {
-        const ago = Math.round(
-            (Date.now() - GM_getValue<number>(LAST_RUN_KEY, 0)) / 1000,
-        );
+        const ago = Math.round((Date.now() - lastMakeDueRun()) / 1000);
         console.debug(
             `[bunpro-fsrs] making due: linked ${!!link}, running ${running}, last run ${ago} s ago`,
         );
@@ -84,7 +88,7 @@ export async function makeDue(
                 cardId: number;
                 queue: number;
                 due: number;
-                fields: Record<string, { value: string }>;
+                fields: NoteFields;
             }[]
         >("cardsInfo", { cards });
 
@@ -97,16 +101,16 @@ export async function makeDue(
             name: string;
         }[] = [];
         for (const card of info) {
-            const type = card.fields.ReviewableType?.value.trim() ?? "";
-            if (!isReviewableType(type)) continue;
+            const f = stubFields(card.fields);
+            if (!isReviewableType(f.reviewableType)) continue;
             stubs.push({
-                reviewId: Number(card.fields.ReviewId?.value),
-                type,
+                reviewId: f.reviewId,
+                type: f.reviewableType,
                 // Queue 1: intraday step, `due` in epoch seconds. Interday
                 // steps (queue 3) are due on a day, like reviews.
                 stepAt: card.queue === 1 ? card.due * 1000 : null,
-                id: Number(card.fields.ReviewableId?.value),
-                name: card.fields.Name?.value ?? "",
+                id: f.reviewableId,
+                name: f.name,
             });
         }
         const [reviews, today] = await Promise.all([
@@ -211,12 +215,7 @@ const isReviewPage = (path: string) =>
 export function watchMakeDue(): void {
     const run = () => void makeDue();
     run();
-    let path = location.pathname;
-    setInterval(() => {
-        if (location.pathname === path) return;
-        path = location.pathname;
-        run();
-    }, 500);
+    onPathChange(run);
     setInterval(() => {
         if (document.visibilityState === "visible") run();
     }, POLL_MS);

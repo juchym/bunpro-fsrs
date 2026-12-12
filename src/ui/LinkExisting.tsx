@@ -7,8 +7,10 @@ import {
     type LinkCheck,
     listDecks,
 } from "@/anki/link";
-import { readCookie, TOKEN_COOKIE } from "@/bunpro/api";
+import { signedIn } from "@/bunpro/api";
 import type { AnkiLink } from "@/storage";
+
+import { Failed } from "./Failed";
 
 type Phase =
     | { kind: "loading" }
@@ -31,7 +33,7 @@ export function LinkExisting({
 
     const load = () => {
         setPhase({ kind: "loading" });
-        if (!readCookie(TOKEN_COOKIE)) {
+        if (!signedIn()) {
             setPhase({ kind: "failed", message: "Sign in to Bunpro first." });
             return;
         }
@@ -77,15 +79,11 @@ export function LinkExisting({
             return <p>Linking…</p>;
         case "failed":
             return (
-                <>
-                    <p class="error">{phase.message}</p>
-                    <div class="buttons">
-                        <button onClick={onCancel}>Cancel</button>
-                        <button class="primary" onClick={load}>
-                            Try again
-                        </button>
-                    </div>
-                </>
+                <Failed
+                    message={phase.message}
+                    onCancel={onCancel}
+                    onRetry={load}
+                />
             );
         case "pick":
             return (

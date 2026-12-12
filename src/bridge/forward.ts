@@ -11,7 +11,7 @@
  * it can't hold up the others.
  */
 import { AnkiError } from "@/anki/connect";
-import { answerStub, findStubByReviewId, stubBlocked } from "@/anki/stubs";
+import { answerStub, blockedBy, findStubByReviewId } from "@/anki/stubs";
 import type { BunproAnswer } from "@/bunpro/answers";
 
 import { bridgeLesson } from "./autoBridge";
@@ -32,12 +32,12 @@ let chain: Promise<void> = Promise.resolve();
 const LOCK_NAME = "bunpro-fsrs-forward";
 
 /** Runs `task` while no other Bunpro tab is forwarding answers. */
-async function exclusive(task: () => Promise<void>): Promise<void> {
+async function exclusive<T>(task: () => Promise<T>): Promise<T> {
     // Web Locks are per origin, so every bunpro.jp tab shares this one.
     if (!("locks" in navigator)) return task();
     let ran = false;
     try {
-        await navigator.locks.request(LOCK_NAME, () => {
+        return await navigator.locks.request(LOCK_NAME, () => {
             ran = true;
             return task();
         });
@@ -46,8 +46,18 @@ async function exclusive(task: () => Promise<void>): Promise<void> {
         // No lock here (e.g. a sandbox refusing it): one tab at a time is
         // better than none forwarding at all.
         console.warn("bunpro-fsrs: no Web Lock, forwarding without one", error);
-        await task();
+        return task();
     }
+}
+
+/** Runs `task` after the ones before it, under the lock. */
+function enqueue(task: () => Promise<unknown>): void {
+    chain = chain
+        .then(() => exclusive(task))
+        .then(
+            () => undefined,
+            (error: unknown) => console.error(error),
+        );
 }
 
 export function forwardAnswer(answer: BunproAnswer): void {
@@ -56,19 +66,11 @@ export function forwardAnswer(answer: BunproAnswer): void {
         correct: answer.correct,
         at: answer.at,
     };
-    chain = chain
-        .then(() => exclusive(() => run(pending)))
-        .catch((error: unknown) => console.error(error));
+    enqueue(() => run(pending));
 }
 
 export function retryPending(): void {
-    chain = chain
-        .then(() =>
-            exclusive(async () => {
-                await flushPending();
-            }),
-        )
-        .catch((error: unknown) => console.error(error));
+    enqueue(flushPending);
 }
 
 async function run(answer: PendingAnswer): Promise<void> {
@@ -77,8 +79,7 @@ async function run(answer: PendingAnswer): Promise<void> {
         if (loadLink()) queue(answer);
         return;
     }
-    const result = await forward(answer);
-    if (result === "retry") queue(answer);
+    if (!(await forward(answer))) queue(answer);
 }
 
 /** Forwards waiting answers; false if some still can't go through. */
@@ -95,7 +96,7 @@ async function flushPending(): Promise<boolean> {
         savePending(pending);
     }
     while (pending.length > 0) {
-        if ((await forward(pending[0])) === "retry") return false;
+        if (!(await forward(pending[0]))) return false;
         pending = pending.slice(1);
         savePending(pending);
     }
@@ -106,11 +107,10 @@ function queue(answer: PendingAnswer) {
     savePending([...loadPending(), answer]);
 }
 
-async function forward(
-    answer: PendingAnswer,
-): Promise<"done" | "skip" | "retry"> {
+/** Sends one answer to its stub; false if it should wait and be retried. */
+async function forward(answer: PendingAnswer): Promise<boolean> {
     const link = loadLink();
-    if (!link) return "skip";
+    if (!link) return true;
     const label = answer.correct ? "Good" : "Again";
     let stub: Awaited<ReturnType<typeof findStubByReviewId>>;
     try {
@@ -118,22 +118,22 @@ async function forward(
         if (!stub) {
             // Not bridged; a new lesson may get its stub now.
             await bridgeLesson(answer.reviewId, answer.correct);
-            return "skip";
+            return true;
         }
         if (!(await answerStub(stub.cardId, answer.correct ? 3 : 1))) {
-            const blocked = await stubBlocked(stub.cardId);
+            const blocked = blockedBy(stub.queue);
             if (blocked) {
                 notify(
                     "warn",
                     `${stub.name}: the stub is ${blocked} in Anki, so ${label} wasn't sent. Unsuspend or unbury it to keep it in step.`,
                 );
-                return "skip";
+                return true;
             }
             notify(
                 "warn",
                 `${stub.name}: Anki refused ${label} (card open in Anki's reviewer?). Will retry.`,
             );
-            return "retry";
+            return false;
         }
     } catch (error) {
         notify(
@@ -142,7 +142,7 @@ async function forward(
                 ? `Answer not sent to Anki yet: ${error.message} It will be retried.`
                 : `Answer not sent to Anki yet: ${String(error)}`,
         );
-        return "retry";
+        return false;
     }
     // Anki has the answer now: whatever fails from here, never send it again.
     try {
@@ -156,5 +156,5 @@ async function forward(
             `${stub.name}: ${label} sent to Anki, but couldn't follow it on Bunpro: ${String(error)}`,
         );
     }
-    return "done";
+    return true;
 }

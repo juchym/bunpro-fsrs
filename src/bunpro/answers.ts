@@ -67,14 +67,10 @@ const Detail = z.object({
     body: z.string(),
 });
 
-const AnswerBody = z.object({
-    review_session_id: z.number(),
-    correct: z.boolean(),
-});
+const AnswerBody = z.object({ correct: z.boolean() });
 
 export interface BunproAnswer {
     reviewId: number;
-    sessionId: number;
     correct: boolean;
     /** When Bunpro confirmed the answer (ms since epoch). */
     at: number;
@@ -98,35 +94,33 @@ export type LessonItem = z.infer<typeof LessonItems>[number];
  * reviews; that answer makes the review active.
  */
 export function watchLessons(onLessons: (items: LessonItem[]) => void): void {
-    document.addEventListener(LESSON_EVENT, (event) => {
+    listen(LESSON_EVENT, LessonItems, "lesson items", onLessons);
+}
+
+/** Handles the page hook's `event`: its detail is JSON matching `schema`. */
+function listen<S extends z.ZodMiniType>(
+    event: string,
+    schema: S,
+    what: string,
+    handle: (value: z.infer<S>) => void,
+): void {
+    document.addEventListener(event, (e) => {
         try {
-            onLessons(
-                LessonItems.parse(
-                    JSON.parse(String((event as CustomEvent).detail)),
-                ),
-            );
+            handle(schema.parse(JSON.parse(String((e as CustomEvent).detail))));
         } catch (error) {
-            console.error("[bunpro-fsrs] could not read lesson items", error);
+            console.error(`[bunpro-fsrs] could not read ${what}`, error);
         }
     });
 }
 
 export function watchAnswers(onAnswer: (answer: BunproAnswer) => void): void {
-    document.addEventListener(EVENT, (event) => {
-        try {
-            const detail = Detail.parse(
-                JSON.parse(String((event as CustomEvent).detail)),
-            );
-            const body = AnswerBody.parse(JSON.parse(detail.body));
-            onAnswer({
-                reviewId: detail.reviewId,
-                sessionId: body.review_session_id,
-                correct: body.correct,
-                at: Date.now(),
-            });
-        } catch (error) {
-            console.error("[bunpro-fsrs] could not read an answer", error);
-        }
+    listen(EVENT, Detail, "an answer", (detail) => {
+        const body = AnswerBody.parse(JSON.parse(detail.body));
+        onAnswer({
+            reviewId: detail.reviewId,
+            correct: body.correct,
+            at: Date.now(),
+        });
     });
 
     // Before Bunpro's app loads (@run-at document-start).

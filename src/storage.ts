@@ -2,6 +2,16 @@
 import { z } from "zod/mini";
 import { GM_getValue, GM_setValue } from "$";
 
+/** The stored value under `key` if it matches `schema`, else `fallback`. */
+function load<S extends z.ZodMiniType, F>(
+    key: string,
+    schema: S,
+    fallback: F,
+): z.infer<S> | F {
+    const parsed = schema.safeParse(GM_getValue<unknown>(key, null));
+    return parsed.success ? parsed.data : fallback;
+}
+
 const AnkiLinkSchema = z.object({
     deckId: z.number(),
     deckName: z.string(),
@@ -13,15 +23,11 @@ export type AnkiLink = z.infer<typeof AnkiLinkSchema>;
 
 const LINK_KEY = "ankiLink";
 
-export function loadLink(): AnkiLink | null {
-    const parsed = AnkiLinkSchema.safeParse(
-        GM_getValue<unknown>(LINK_KEY, null),
-    );
-    return parsed.success ? parsed.data : null;
-}
+export const loadLink = (): AnkiLink | null =>
+    load(LINK_KEY, AnkiLinkSchema, null);
 
 /** Dispatched on `window` when a link is saved or removed, so open panels can reload. */
-export const LINK_EVENT = "bunpro-fsrs:linked";
+const LINK_EVENT = "bunpro-fsrs:linked";
 
 export function saveLink(link: AnkiLink): void {
     GM_setValue(LINK_KEY, link);
@@ -51,12 +57,8 @@ export type PendingAnswer = z.infer<typeof PendingAnswerSchema>;
 
 const PENDING_KEY = "pendingAnswers";
 
-export function loadPending(): PendingAnswer[] {
-    const parsed = z
-        .array(PendingAnswerSchema)
-        .safeParse(GM_getValue<unknown>(PENDING_KEY, []));
-    return parsed.success ? parsed.data : [];
-}
+export const loadPending = (): PendingAnswer[] =>
+    load(PENDING_KEY, z.array(PendingAnswerSchema), []);
 
 export function savePending(pending: PendingAnswer[]): void {
     GM_setValue(PENDING_KEY, pending);
@@ -78,12 +80,11 @@ export type AutoBridge = z.infer<typeof AutoBridgeSchema>;
 
 const AUTO_BRIDGE_KEY = "autoBridge";
 
-export function loadAutoBridge(): AutoBridge {
-    const parsed = AutoBridgeSchema.safeParse(
-        GM_getValue<unknown>(AUTO_BRIDGE_KEY, null),
-    );
-    return parsed.success ? parsed.data : { GrammarPoint: false, Vocab: false };
-}
+export const loadAutoBridge = (): AutoBridge =>
+    load(AUTO_BRIDGE_KEY, AutoBridgeSchema, {
+        GrammarPoint: false,
+        Vocab: false,
+    });
 
 export function saveAutoBridge(value: AutoBridge): void {
     GM_setValue(AUTO_BRIDGE_KEY, value);

@@ -11,6 +11,10 @@
   two open tabs can't send the same one twice.
 - Looking up Anki's day number skips relearning cards, which made it fail and
   quietly skip moving the item on Bunpro.
+- Bridging a deck deletes a batch's new notes if a request fails midway,
+  instead of leaving half-made stubs behind.
+- Internal cleanup: shared helpers for stub lookup, note creation and page
+  mounting; one stub-creation path; dead code removed.
 
 ## 0.1.1
 

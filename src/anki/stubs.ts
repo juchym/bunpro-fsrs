@@ -69,11 +69,10 @@ export function planStub(
     const lapses = Math.round(reps * (1 - review.accuracy / 100));
     const mastered = review.streak >= MASTER_STAGE;
 
-    const params = Array.isArray(preset.fsrsParams6) ? preset.fsrsParams6 : [];
+    const fsrs = presetFsrs(preset);
     let difficulty: number | null = null;
     let factor = DEFAULT_FACTOR;
-    if (params.length === 21) {
-        const fsrs = new Fsrs6(params, Number(preset.sm2Retention ?? 0.9));
+    if (fsrs) {
         difficulty = fsrs.replayD(reps, lapses);
         factor = Math.max(
             MIN_FACTOR,
@@ -105,23 +104,35 @@ export function planStub(
     };
 }
 
-export interface StubInfo {
+export type NoteFields = Record<string, { value: string } | undefined>;
+
+/** Which Bunpro review and item a stub note stands for. */
+export function stubFields(fields: NoteFields) {
+    const field = (name: string) => fields[name]?.value.trim() ?? "";
+    return {
+        reviewId: Number(field("ReviewId")),
+        reviewableType: field("ReviewableType"),
+        reviewableId: Number(field("ReviewableId")),
+        name: field("Name"),
+    };
+}
+
+export interface StubInfo extends ReturnType<typeof stubFields> {
     noteId: number;
     cardId: number;
-    reviewId: number;
     /** Anki's interval in days. */
     interval: number;
     type: number;
     queue: number;
 }
 
-/** The stub for an item, if there is one. */
-export async function findStub(
+/** The first stub card matching `query` (within the linked note type). */
+async function findStubCard(
     link: AnkiLink,
-    item: Item,
+    query: string,
 ): Promise<StubInfo | null> {
     const cards = await anki<number[]>("findCards", {
-        query: `mid:${link.noteTypeId} "ReviewableType:${item.type}" "ReviewableId:${item.id}"`,
+        query: `mid:${link.noteTypeId} ${query}`,
     });
     if (cards.length === 0) return null;
     // cardsInfo includes the note's fields: one request instead of notesInfo + cardsInfo.
@@ -129,20 +140,39 @@ export async function findStub(
         {
             cardId: number;
             note: number;
-            fields: Record<string, { value: string }>;
+            fields: NoteFields;
             interval: number;
             type: number;
             queue: number;
         }[]
     >("cardsInfo", { cards: [cards[0]] });
     return {
+        ...stubFields(card.fields),
         noteId: card.note,
         cardId: card.cardId,
-        reviewId: Number(card.fields.ReviewId?.value),
         interval: card.interval,
         type: card.type,
         queue: card.queue,
     };
+}
+
+/** The stub for an item, if there is one. */
+export const findStub = (link: AnkiLink, item: Item) =>
+    findStubCard(
+        link,
+        `"ReviewableType:${item.type}" "ReviewableId:${item.id}"`,
+    );
+
+/** The stub for a Bunpro review ID, by its ReviewId field. */
+export const findStubByReviewId = (link: AnkiLink, reviewId: number) =>
+    findStubCard(link, `"ReviewId:${reviewId}"`);
+
+/** "suspended" or "buried" if Anki won't take answers for a card in `queue`. */
+export function blockedBy(queue: number): "suspended" | "buried" | null {
+    // Anki's queues: -1 suspended, -2 buried by a sibling, -3 buried by hand.
+    if (queue === -1) return "suspended";
+    if (queue === -2 || queue === -3) return "buried";
+    return null;
 }
 
 /** Reads what the plan needs from the linked deck's preset. */
@@ -154,33 +184,45 @@ export async function readLinkedPreset(link: AnkiLink) {
     return { deckName, config };
 }
 
-/** Creates the stub. Removes the note again if any later step fails. */
+/** The linked deck's and note type's current names. */
+async function linkNames(link: AnkiLink) {
+    const [deckName, modelName] = await ankiMulti<string>([
+        { action: "deckNameFromId", params: { deckId: link.deckId } },
+        { action: "modelNameFromId", params: { modelId: link.noteTypeId } },
+    ]);
+    if (!deckName || !modelName)
+        throw new AnkiError(
+            "The linked deck or note type is gone from Anki. Open Settings to link again.",
+        );
+    return { deckName, modelName };
+}
+
+/** `addNote`'s note for a stub. */
+const stubNote = (
+    names: { deckName: string; modelName: string },
+    item: Item,
+    review: ReviewState,
+) => ({
+    ...names,
+    fields: {
+        ReviewId: String(review.id),
+        ReviewableType: item.type,
+        ReviewableId: String(item.id),
+        Name: item.title,
+        Link: itemLink(item),
+    },
+    options: { allowDuplicate: true },
+    tags: ["bunpro-fsrs"],
+});
+
 /** Adds a stub note (a new card) for the review; returns its note and card. */
 export async function addStubNote(
     link: AnkiLink,
     item: Item,
     review: ReviewState,
 ): Promise<{ noteId: number; cardId: number }> {
-    const deckName = await anki<string>("deckNameFromId", {
-        deckId: link.deckId,
-    });
-    const modelName = await anki<string>("modelNameFromId", {
-        modelId: link.noteTypeId,
-    });
     const noteId = await anki<number>("addNote", {
-        note: {
-            deckName,
-            modelName,
-            fields: {
-                ReviewId: String(review.id),
-                ReviewableType: item.type,
-                ReviewableId: String(item.id),
-                Name: item.title,
-                Link: itemLink(item),
-            },
-            options: { allowDuplicate: true },
-            tags: ["bunpro-fsrs"],
-        },
+        note: stubNote(await linkNames(link), item, review),
     });
     const [cardId] = await anki<number[]>("findCards", {
         query: `nid:${noteId}`,
@@ -188,38 +230,26 @@ export async function addStubNote(
     return { noteId, cardId };
 }
 
+/** Creates one stub as createStubs does; throws if it already has one or it fails. */
 export async function createStub(
     link: AnkiLink,
-    item: Item,
-    review: ReviewState,
-    plan: StubPlan,
-): Promise<StubInfo> {
-    if (await findStub(link, item))
-        throw new AnkiError(`"${item.title}" already has a stub.`);
-    const { noteId, cardId } = await addStubNote(link, item, review);
-    try {
-        await anki("setDueDate", {
-            cards: [cardId],
-            days: String(plan.dueInDays),
-        });
-        // warning_check is required for ivl/factor; values must be integers.
-        const set = await anki<boolean[]>("setSpecificValueOfCard", {
-            card: cardId,
-            keys: ["ivl", "factor", "reps", "lapses"],
-            newValues: [plan.ivl, plan.factor, plan.reps, plan.lapses],
-            warning_check: true,
-        });
-        if (!set.every(Boolean))
-            throw new AnkiError("Anki refused the card's scheduling values.");
-        const stub = await findStub(link, item);
-        if (!stub || stub.interval !== plan.ivl || stub.type !== 2) {
-            throw new AnkiError("The stub's scheduling didn't stick.");
-        }
-        return stub;
-    } catch (error) {
-        await anki("deleteNotes", { notes: [noteId] }).catch(() => undefined);
-        throw error;
-    }
+    entry: StubEntry,
+): Promise<void> {
+    if (await findStub(link, entry.item))
+        throw new AnkiError(`"${entry.item.title}" already has a stub.`);
+    const { failed } = await createStubs(link, [entry]);
+    if (failed[0])
+        throw new AnkiError(`Couldn't create the stub: ${failed[0].reason}.`);
+}
+
+/** The preset's FSRS-6 model; null without a full set of parameters. */
+function presetFsrs(
+    preset: Pick<DeckConfig, "fsrsParams6" | "sm2Retention">,
+): Fsrs6 | null {
+    const params = Array.isArray(preset.fsrsParams6) ? preset.fsrsParams6 : [];
+    return params.length === 21
+        ? new Fsrs6(params, Number(preset.sm2Retention ?? 0.9))
+        : null;
 }
 
 export interface StubStatus {
@@ -266,11 +296,7 @@ export async function stubStatus(
             ? await daysUntil(s.due.day, stub.cardId)
             : null;
 
-    const params = Array.isArray(preset.fsrsParams6) ? preset.fsrsParams6 : [];
-    const fsrs =
-        params.length === 21
-            ? new Fsrs6(params, Number(preset.sm2Retention ?? 0.9))
-            : null;
+    const fsrs = presetFsrs(preset);
     let memory: StubStatus["memory"] = null;
     if (s.fsrsMemory) {
         memory = {
@@ -359,6 +385,7 @@ async function lookUpDayNumber(): Promise<number | null> {
     }
     return null;
 }
+
 /** Days until a due day number (negative = overdue). */
 async function daysUntil(
     dueDay: number,
@@ -388,37 +415,6 @@ async function daysUntilDueSearch(cardId: number): Promise<number | null> {
     return lo;
 }
 
-/** The stub for a Bunpro review ID, by its ReviewId field. */
-export async function findStubByReviewId(
-    link: AnkiLink,
-    reviewId: number,
-): Promise<{
-    noteId: number;
-    cardId: number;
-    name: string;
-    reviewableType: string;
-    reviewableId: number;
-} | null> {
-    const cards = await anki<number[]>("findCards", {
-        query: `mid:${link.noteTypeId} "ReviewId:${reviewId}"`,
-    });
-    if (cards.length === 0) return null;
-    const [card] = await anki<
-        {
-            cardId: number;
-            note: number;
-            fields: Record<string, { value: string }>;
-        }[]
-    >("cardsInfo", { cards: [cards[0]] });
-    return {
-        noteId: card.note,
-        cardId: card.cardId,
-        name: card.fields.Name?.value ?? "",
-        reviewableType: card.fields.ReviewableType?.value.trim() ?? "",
-        reviewableId: Number(card.fields.ReviewableId?.value),
-    };
-}
-
 /**
  * Answers the stub as Anki's own reviewer would (AnkiConnect `answerCards`).
  * False if Anki refused: card suspended, buried, or open in Anki's reviewer.
@@ -433,44 +429,30 @@ export async function answerStub(
     return ok === true;
 }
 
-/** "suspended" or "buried" if Anki won't take answers for the card; else null. */
-export async function stubBlocked(
-    cardId: number,
-): Promise<"suspended" | "buried" | null> {
-    const [info] = await anki<({ queue: number } | Record<string, never>)[]>(
-        "cardsInfo",
-        { cards: [cardId] },
-    );
-    const queue = info && "queue" in info ? info.queue : 0;
-    // Anki's queues: -1 suspended, -2 buried by a sibling, -3 buried by hand.
-    if (queue === -1) return "suspended";
-    if (queue === -2 || queue === -3) return "buried";
-    return null;
-}
+/** When Anki next wants a stub: a day (review) or a time ((re)learning step). */
+export type AnkiDue =
+    { kind: "day"; date: string } | { kind: "time"; at: number };
 
-/** Card type, interval and due date (Anki calendar date) after an answer. */
+/** A card's state after an answer, and Anki's today ("2026-12-11"). */
 export async function cardState(cardId: number): Promise<{
-    type: number;
+    /** "learning", "review", "relearning", … as Anki reports it. */
+    type: string;
     interval: number;
-    /** Anki's due date, e.g. "2027-01-07"; null if due at a time ((re)learning). */
-    dueDate: string | null;
-    /** Due time in ms since epoch for (re)learning steps; null if due by day. */
-    dueAt: number | null;
+    /** Null if Anki's day number couldn't be found. */
+    due: AnkiDue | null;
+    today: string;
 }> {
     const [{ scheduling: s }, number, today] = await Promise.all([
         ankiRpc<CardRecord>("cards.get", { id: String(cardId) }),
         ankiDayNumber(),
         ankiToday(),
     ]);
-    const type =
-        { new: 0, learning: 1, review: 2, relearning: 3 }[s.type] ?? -1;
-    const dueDate =
-        s.due?.kind === "day" && s.due.day !== undefined && number !== null
-            ? addDays(today, s.due.day - number)
-            : null;
-    const dueAt =
-        s.due?.kind === "timestamp" && s.due.at ? Date.parse(s.due.at) : null;
-    return { type, interval: s.intervalDays, dueDate, dueAt };
+    let due: AnkiDue | null = null;
+    if (s.due?.kind === "day" && s.due.day !== undefined && number !== null)
+        due = { kind: "day", date: addDays(today, s.due.day - number) };
+    else if (s.due?.kind === "timestamp" && s.due.at)
+        due = { kind: "time", at: Date.parse(s.due.at) };
+    return { type: s.type, interval: s.intervalDays, due, today };
 }
 
 export interface StubNote {
@@ -482,34 +464,44 @@ export interface StubNote {
 export async function bridgedItems(
     link: AnkiLink,
 ): Promise<Map<string, StubNote>> {
-    const notes = await anki<number[]>("findNotes", {
-        query: `mid:${link.noteTypeId}`,
-    });
     const stubs = new Map<string, StubNote>();
-    for (let i = 0; i < notes.length; i += 500) {
-        const info = await anki<
-            { noteId: number; fields: Record<string, { value: string }> }[]
-        >("notesInfo", { notes: notes.slice(i, i + 500) });
+    for (const notes of chunks(await stubNoteIds(link), 500)) {
+        const info = await anki<{ noteId: number; fields: NoteFields }[]>(
+            "notesInfo",
+            { notes },
+        );
         for (const note of info) {
-            const type = note.fields.ReviewableType?.value.trim();
-            const id = Number(note.fields.ReviewableId?.value);
-            if (type && id)
-                stubs.set(`${type}:${id}`, {
+            const f = stubFields(note.fields);
+            if (f.reviewableType && f.reviewableId)
+                stubs.set(`${f.reviewableType}:${f.reviewableId}`, {
                     noteId: note.noteId,
-                    reviewId: Number(note.fields.ReviewId?.value),
+                    reviewId: f.reviewId,
                 });
         }
     }
     return stubs;
 }
 
-/** How many stubs the linked note type has. */
-export async function countStubs(link: AnkiLink): Promise<number> {
-    const notes = await anki<number[]>("findNotes", {
-        query: `mid:${link.noteTypeId}`,
-    });
-    return notes.length;
+/** `list` in slices of `size`. */
+export function chunks<T>(list: readonly T[], size: number): T[][] {
+    const out: T[][] = [];
+    for (let i = 0; i < list.length; i += size)
+        out.push(list.slice(i, i + size));
+    return out;
 }
+
+/** Every note of the linked stub note type. */
+const stubNoteIds = (link: AnkiLink) =>
+    anki<number[]>("findNotes", { query: `mid:${link.noteTypeId}` });
+
+async function deleteNotes(noteIds: number[]): Promise<void> {
+    for (const notes of chunks(noteIds, 500))
+        await anki("deleteNotes", { notes });
+}
+
+/** How many stubs the linked note type has. */
+export const countStubs = async (link: AnkiLink) =>
+    (await stubNoteIds(link)).length;
 
 /**
  * Unbridges: deletes the stubs (their Anki review history goes with them) and
@@ -517,24 +509,13 @@ export async function countStubs(link: AnkiLink): Promise<number> {
  * stage and next review, so Bunpro takes over from Anki's last due date.
  */
 export async function deleteStubs(stubs: StubNote[]): Promise<void> {
-    for (let i = 0; i < stubs.length; i += 500) {
-        await anki("deleteNotes", {
-            notes: stubs.slice(i, i + 500).map((s) => s.noteId),
-        });
-    }
+    await deleteNotes(stubs.map((s) => s.noteId));
     dropPending(new Set(stubs.map((s) => s.reviewId)));
 }
 
-/** Deletes every note of the linked stub note type; returns how many. */
-export async function deleteAllStubs(link: AnkiLink): Promise<number> {
-    const notes = await anki<number[]>("findNotes", {
-        query: `mid:${link.noteTypeId}`,
-    });
-    for (let i = 0; i < notes.length; i += 500) {
-        await anki("deleteNotes", { notes: notes.slice(i, i + 500) });
-    }
-    return notes.length;
-}
+/** Deletes every note of the linked stub note type. */
+export const deleteAllStubs = async (link: AnkiLink) =>
+    deleteNotes(await stubNoteIds(link));
 
 export interface StubEntry {
     item: Item;
@@ -551,45 +532,26 @@ export interface BulkResult {
 const BULK_BATCH = 50;
 
 /**
- * Creates many stubs, BULK_BATCH at a time, each as createStub does it (add,
- * due date, scheduling values, read back). A stub whose values didn't stick
- * is deleted and reported; the rest are kept. Callers skip items that already
- * have a stub.
+ * Creates stubs, BULK_BATCH at a time: add the notes, set the due dates and
+ * scheduling values, read them back. A stub whose values didn't stick is
+ * deleted and reported; the rest are kept. If a request fails midway, the
+ * batch's new notes are deleted before the error is passed on. Callers skip
+ * items that already have a stub.
  */
 export async function createStubs(
     link: AnkiLink,
     entries: StubEntry[],
     onProgress?: (done: number, total: number) => void,
 ): Promise<BulkResult> {
-    const deckName = await anki<string>("deckNameFromId", {
-        deckId: link.deckId,
-    });
-    const modelName = await anki<string>("modelNameFromId", {
-        modelId: link.noteTypeId,
-    });
+    const names = await linkNames(link);
     const result: BulkResult = { created: 0, failed: [] };
 
-    for (let start = 0; start < entries.length; start += BULK_BATCH) {
-        onProgress?.(start, entries.length);
-        const batch = entries.slice(start, start + BULK_BATCH);
+    for (const [n, batch] of chunks(entries, BULK_BATCH).entries()) {
+        onProgress?.(n * BULK_BATCH, entries.length);
         const noteIds = await ankiMulti<number>(
             batch.map(({ item, review }) => ({
                 action: "addNote",
-                params: {
-                    note: {
-                        deckName,
-                        modelName,
-                        fields: {
-                            ReviewId: String(review.id),
-                            ReviewableType: item.type,
-                            ReviewableId: String(item.id),
-                            Name: item.title,
-                            Link: itemLink(item),
-                        },
-                        options: { allowDuplicate: true },
-                        tags: ["bunpro-fsrs"],
-                    },
-                },
+                params: { note: stubNote(names, item, review) },
             })),
         );
         const added: (StubEntry & { noteId: number })[] = [];
@@ -604,69 +566,86 @@ export async function createStubs(
         });
         if (added.length === 0) continue;
 
-        const cardIds = await anki<number[]>("findCards", {
-            query: `nid:${added.map((a) => a.noteId).join(",")}`,
-        });
-        const cards = await anki<{ cardId: number; note: number }[]>(
-            "cardsInfo",
-            { cards: cardIds },
-        );
-        const cardOf = new Map(cards.map((c) => [c.note, c.cardId]));
-
-        // One setDueDate per distinct number of days.
-        const byDays = new Map<number, number[]>();
-        for (const a of added) {
-            const card = cardOf.get(a.noteId);
-            if (card === undefined) continue;
-            byDays.set(a.plan.dueInDays, [
-                ...(byDays.get(a.plan.dueInDays) ?? []),
-                card,
-            ]);
-        }
-        await ankiMulti(
-            [...byDays].map(([days, cards]) => ({
-                action: "setDueDate",
-                params: { cards, days: String(days) },
-            })),
-        );
-        // After setDueDate, which resets the interval.
-        await ankiMulti(
-            added.map((a) => ({
-                action: "setSpecificValueOfCard",
-                params: {
-                    card: cardOf.get(a.noteId),
-                    keys: ["ivl", "factor", "reps", "lapses"],
-                    newValues: [
-                        a.plan.ivl,
-                        a.plan.factor,
-                        a.plan.reps,
-                        a.plan.lapses,
-                    ],
-                    warning_check: true,
-                },
-            })),
-        );
-
-        const check = await anki<
-            { cardId: number; note: number; type: number; interval: number }[]
-        >("cardsInfo", { cards: cardIds });
-        const state = new Map(check.map((c) => [c.note, c]));
-        const bad: number[] = [];
-        for (const a of added) {
-            const card = state.get(a.noteId);
-            if (card && card.type === 2 && card.interval === a.plan.ivl) {
-                result.created++;
-            } else {
-                bad.push(a.noteId);
-                result.failed.push({
-                    title: a.item.title,
-                    reason: "its scheduling didn't stick",
-                });
+        try {
+            const bad = await scheduleStubs(added);
+            for (const a of added) {
+                if (!bad.has(a.noteId)) result.created++;
+                else
+                    result.failed.push({
+                        title: a.item.title,
+                        reason: "its scheduling didn't stick",
+                    });
             }
+            if (bad.size > 0)
+                await deleteNotes([...bad]).catch(() => undefined);
+        } catch (error) {
+            await deleteNotes(added.map((a) => a.noteId)).catch(
+                () => undefined,
+            );
+            throw error;
         }
-        if (bad.length > 0)
-            await anki("deleteNotes", { notes: bad }).catch(() => undefined);
     }
     onProgress?.(entries.length, entries.length);
     return result;
+}
+
+/** Sets new stubs' due dates and values; returns the notes whose values didn't stick. */
+async function scheduleStubs(
+    added: (StubEntry & { noteId: number })[],
+): Promise<Set<number>> {
+    const cardIds = await anki<number[]>("findCards", {
+        query: `nid:${added.map((a) => a.noteId).join(",")}`,
+    });
+    const cards = await anki<{ cardId: number; note: number }[]>("cardsInfo", {
+        cards: cardIds,
+    });
+    const cardOf = new Map(cards.map((c) => [c.note, c.cardId]));
+
+    // One setDueDate per distinct number of days.
+    const byDays = new Map<number, number[]>();
+    for (const a of added) {
+        const card = cardOf.get(a.noteId);
+        if (card === undefined) continue;
+        byDays.set(a.plan.dueInDays, [
+            ...(byDays.get(a.plan.dueInDays) ?? []),
+            card,
+        ]);
+    }
+    await ankiMulti(
+        [...byDays].map(([days, cards]) => ({
+            action: "setDueDate",
+            params: { cards, days: String(days) },
+        })),
+    );
+    // After setDueDate, which resets the interval. warning_check is required
+    // for ivl/factor; values must be integers.
+    await ankiMulti(
+        added.map((a) => ({
+            action: "setSpecificValueOfCard",
+            params: {
+                card: cardOf.get(a.noteId),
+                keys: ["ivl", "factor", "reps", "lapses"],
+                newValues: [
+                    a.plan.ivl,
+                    a.plan.factor,
+                    a.plan.reps,
+                    a.plan.lapses,
+                ],
+                warning_check: true,
+            },
+        })),
+    );
+
+    const check = await anki<
+        { cardId: number; note: number; type: number; interval: number }[]
+    >("cardsInfo", { cards: cardIds });
+    const state = new Map(check.map((c) => [c.note, c]));
+    return new Set(
+        added
+            .filter((a) => {
+                const card = state.get(a.noteId);
+                return !card || card.type !== 2 || card.interval !== a.plan.ivl;
+            })
+            .map((a) => a.noteId),
+    );
 }

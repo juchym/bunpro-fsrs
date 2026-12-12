@@ -39,10 +39,14 @@ type State =
     | { kind: "error"; message: string }
     | { kind: "summary"; summary: Summary }
     | { kind: "bridging"; done: number; total: number }
-    | { kind: "done"; deck: DeckInfo; result: BulkResult }
+    | {
+          kind: "finished";
+          deck: DeckInfo;
+          text: string;
+          failed?: BulkResult["failed"];
+      }
     | { kind: "confirm-unbridge"; summary: Summary }
-    | { kind: "unbridging"; total: number }
-    | { kind: "unbridged"; deck: DeckInfo; count: number };
+    | { kind: "unbridging"; total: number };
 
 export function DeckBridge({ code }: { code: string }) {
     const [state, setState] = useState<State>({ kind: "idle" });
@@ -127,7 +131,13 @@ export function DeckBridge({ code }: { code: string }) {
         createStubs(link, summary.entries, (done) =>
             setState({ kind: "bridging", done, total }),
         ).then(
-            (result) => setState({ kind: "done", deck: summary.deck, result }),
+            ({ created, failed }) =>
+                setState({
+                    kind: "finished",
+                    deck: summary.deck,
+                    text: `Bridged ${countItems(created)}.`,
+                    failed,
+                }),
             (error: unknown) =>
                 setState({ kind: "error", message: String(error) }),
         );
@@ -138,9 +148,9 @@ export function DeckBridge({ code }: { code: string }) {
         deleteStubs(summary.stubs).then(
             () =>
                 setState({
-                    kind: "unbridged",
+                    kind: "finished",
                     deck: summary.deck,
-                    count: summary.stubs.length,
+                    text: `Unbridged ${countItems(summary.stubs.length)}.`,
                 }),
             (error: unknown) =>
                 setState({ kind: "error", message: String(error) }),
@@ -219,42 +229,24 @@ export function DeckBridge({ code }: { code: string }) {
         }
         case "unbridging":
             return <button disabled>Deleting {state.total} stubs…</button>;
-        case "unbridged":
-            return (
-                <div class="panel">
-                    <h3>{state.deck.title}</h3>
-                    <p>
-                        Unbridged {state.count} item
-                        {state.count === 1 ? "" : "s"}.
-                    </p>
-                    <div class="buttons">
-                        <button onClick={() => setState({ kind: "idle" })}>
-                            Close
-                        </button>
-                    </div>
-                </div>
-            );
         case "bridging":
             return (
                 <button disabled>
                     Bridging {state.done} of {state.total}…
                 </button>
             );
-        case "done":
+        case "finished":
             return (
                 <div class="panel">
                     <h3>{state.deck.title}</h3>
-                    <p>
-                        Bridged {state.result.created} item
-                        {state.result.created === 1 ? "" : "s"}.
-                    </p>
-                    {state.result.failed.length > 0 && (
+                    <p>{state.text}</p>
+                    {state.failed && state.failed.length > 0 && (
                         <details>
                             <summary class="error">
-                                {state.result.failed.length} failed
+                                {state.failed.length} failed
                             </summary>
                             <ul>
-                                {state.result.failed.map((f, i) => (
+                                {state.failed.map((f, i) => (
                                     <li key={i}>
                                         {f.title}: {f.reason}
                                     </li>
@@ -271,6 +263,8 @@ export function DeckBridge({ code }: { code: string }) {
             );
     }
 }
+
+const countItems = (n: number) => `${n} item${n === 1 ? "" : "s"}`;
 
 function SummaryPanel({
     summary: s,

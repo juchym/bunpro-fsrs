@@ -8,6 +8,7 @@ import { parseItemPath } from "@/bunpro/items";
 
 import { Bridge } from "./Bridge";
 import { DeckBridge } from "./DeckBridge";
+import { mountShadow, onPathChange } from "./page";
 import { DIALOG_CSS } from "./styles";
 
 const BRIDGE_CSS = `
@@ -58,15 +59,13 @@ function update() {
         return;
     }
     if (!host) {
-        host = document.createElement("div");
-        host.id = "bunpro-fsrs-bridge";
-        const root = host.attachShadow({ mode: "open" });
-        const style = document.createElement("style");
-        style.textContent = DIALOG_CSS + BRIDGE_CSS;
         container = document.createElement("div");
         container.className = "bridge";
-        root.append(style, container);
-        document.body.append(host);
+        host = mountShadow(
+            "bunpro-fsrs-bridge",
+            DIALOG_CSS + BRIDGE_CSS,
+            container,
+        );
     }
     render(
         item ? (
@@ -81,7 +80,7 @@ function update() {
 export function watchItemPages(): void {
     const start = () => {
         update();
-        setInterval(update, 500);
+        onPathChange(update);
     };
     if (document.body) start();
     else document.addEventListener("DOMContentLoaded", start, { once: true });

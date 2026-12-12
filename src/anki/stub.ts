@@ -32,7 +32,6 @@ export const STUB_CSS = `.card {
 }
 `;
 
-/** A miss is Again then the wrap-up's Good: exactly one step graduates the stub. */
 /** Defaults for a new preset; the user may change them (the bridge doesn't depend on them). */
 export const LEARN_STEP_MINUTES = 3;
 export const RELEARN_STEP_MINUTES = 10;

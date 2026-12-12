@@ -10,7 +10,7 @@ import {
 } from "@/anki/setup";
 import { countStubs, deleteAllStubs } from "@/anki/stubs";
 import { type MakeDueReport, lastMakeDueRun, makeDue } from "@/bridge/makeDue";
-import { readCookie, TOKEN_COOKIE } from "@/bunpro/api";
+import { signedIn } from "@/bunpro/api";
 import { masterPlusWarning } from "@/bunpro/settings";
 import {
     type AnkiLink,
@@ -22,6 +22,7 @@ import {
     saveLink,
 } from "@/storage";
 
+import { Failed } from "./Failed";
 import { LinkExisting } from "./LinkExisting";
 
 const DEFAULTS = {
@@ -223,22 +224,21 @@ function AutoBridgeSettings() {
     return (
         <div class="auto-bridge">
             <p>Bridge new lessons automatically:</p>
-            <label class="check">
-                <input
-                    type="checkbox"
-                    checked={value.GrammarPoint}
-                    onChange={() => toggle("GrammarPoint")}
-                />{" "}
-                Grammar
-            </label>
-            <label class="check">
-                <input
-                    type="checkbox"
-                    checked={value.Vocab}
-                    onChange={() => toggle("Vocab")}
-                />{" "}
-                Vocab
-            </label>
+            {(
+                [
+                    ["GrammarPoint", "Grammar"],
+                    ["Vocab", "Vocab"],
+                ] as const
+            ).map(([type, label]) => (
+                <label class="check" key={type}>
+                    <input
+                        type="checkbox"
+                        checked={value[type]}
+                        onChange={() => toggle(type)}
+                    />{" "}
+                    {label}
+                </label>
+            ))}
             <p class="hint">
                 Each item you learn on Bunpro gets its stub right after its
                 lesson answer. Items learned earlier stay as they are: bridge
@@ -323,7 +323,7 @@ function CreateNew({ onDone, onCancel }: SetupProps) {
     const check = () => {
         setPhase({ kind: "checking" });
         masterPlusWarning().then(setMasterPlus, () => setMasterPlus(null));
-        if (!readCookie(TOKEN_COOKIE)) {
+        if (!signedIn()) {
             setPhase({ kind: "failed", message: "Sign in to Bunpro first." });
             return;
         }
@@ -342,19 +342,14 @@ function CreateNew({ onDone, onCancel }: SetupProps) {
     useEffect(check, []);
 
     if (phase.kind === "checking") return <p>Checking Anki…</p>;
-    if (phase.kind === "failed") {
+    if (phase.kind === "failed")
         return (
-            <>
-                <p class="error">{phase.message}</p>
-                <div class="buttons">
-                    <button onClick={onCancel}>Cancel</button>
-                    <button class="primary" onClick={check}>
-                        Try again
-                    </button>
-                </div>
-            </>
+            <Failed
+                message={phase.message}
+                onCancel={onCancel}
+                onRetry={check}
+            />
         );
-    }
     if (phase.kind === "creating" || phase.kind === "error") {
         return (
             <>

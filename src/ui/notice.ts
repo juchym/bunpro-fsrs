@@ -1,4 +1,6 @@
 /** Small notices in the bottom-left corner, above the bridge button. */
+import { mountShadow } from "./page";
+
 let box: HTMLElement | null = null;
 
 const CSS = `
@@ -28,15 +30,9 @@ const CSS = `
 
 function container(): HTMLElement {
     if (box?.isConnected) return box;
-    const host = document.createElement("div");
-    host.id = "bunpro-fsrs-notices";
-    const root = host.attachShadow({ mode: "open" });
-    const style = document.createElement("style");
-    style.textContent = CSS;
     box = document.createElement("div");
     box.className = "notices";
-    root.append(style, box);
-    document.body.append(host);
+    mountShadow("bunpro-fsrs-notices", CSS, box);
     return box;
 }
 

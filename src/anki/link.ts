@@ -5,6 +5,7 @@
 import { anki, ankiMulti, AnkiError } from "./connect";
 import { checkAccess } from "./setup";
 import { STUB_FIELDS } from "./stub";
+import { stubFields } from "./stubs";
 import { fetchReviewsFor } from "@/bunpro/items";
 import { isReviewableType, type ReviewableType } from "@/bunpro/reviews";
 import { masterPlusWarning } from "@/bunpro/settings";
@@ -161,13 +162,10 @@ async function stubNoteTypes(
 }
 
 async function checkAccount(stubs: NoteInfo[], check: LinkCheck) {
-    const field = (note: NoteInfo, name: string) =>
-        note.fields[name]?.value.trim() ?? "";
+    const parsed = stubs.map((note) => ({ note, ...stubFields(note.fields) }));
     // Only the stubs' own items: one small request per 100 stubs.
     const items: { type: ReviewableType; id: number }[] = [];
-    for (const note of stubs) {
-        const type = field(note, "ReviewableType");
-        const id = Number(field(note, "ReviewableId"));
+    for (const { reviewableType: type, reviewableId: id } of parsed) {
         if (isReviewableType(type) && Number.isInteger(id))
             items.push({ type, id });
     }
@@ -177,10 +175,15 @@ async function checkAccount(stubs: NoteInfo[], check: LinkCheck) {
         reviews.map((r) => [`${r.reviewableType}:${r.reviewableId}`, r]),
     );
 
-    for (const note of stubs) {
-        const name = field(note, "Name") || `note ${note.noteId}`;
-        const reviewId = Number(field(note, "ReviewId"));
-        const item = `${field(note, "ReviewableType")}:${Number(field(note, "ReviewableId"))}`;
+    for (const {
+        note,
+        reviewId,
+        reviewableType,
+        reviewableId,
+        ...f
+    } of parsed) {
+        const name = f.name || `note ${note.noteId}`;
+        const item = `${reviewableType}:${reviewableId}`;
         const review = byId.get(reviewId);
         if (
             review &&

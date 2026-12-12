@@ -1,6 +1,7 @@
 /** Opens a modal in a shadow root, so Bunpro's styles don't leak in (or ours out). */
 import { render } from "preact";
 
+import { mountShadow } from "./page";
 import { Settings } from "./Settings";
 import { DIALOG_CSS } from "./styles";
 
@@ -10,14 +11,8 @@ export function openSettings(): void {
     if (open) return;
     open = true;
 
-    const host = document.createElement("div");
-    host.id = "bunpro-fsrs-settings";
-    const root = host.attachShadow({ mode: "open" });
-    const style = document.createElement("style");
-    style.textContent = DIALOG_CSS;
     const dialog = document.createElement("dialog");
-    root.append(style, dialog);
-    document.body.append(host);
+    const host = mountShadow("bunpro-fsrs-settings", DIALOG_CSS, dialog);
 
     const close = () => {
         render(null, dialog);

@@ -5,7 +5,7 @@
 import { requestJson } from "@/http";
 
 export const API_BASE = "https://api.bunpro.jp/api/frontend";
-export const TOKEN_COOKIE = "frontend_api_token";
+const TOKEN_COOKIE = "frontend_api_token";
 
 export class BunproError extends Error {
     override name = "BunproError";
@@ -36,7 +36,10 @@ export async function bunproRequest<T>(
     return res.body as T;
 }
 
-export function readCookie(name: string): string | null {
+/** Whether Bunpro's API token cookie is there (signed in, as far as we can tell). */
+export const signedIn = () => readCookie(TOKEN_COOKIE) !== null;
+
+function readCookie(name: string): string | null {
     for (const pair of document.cookie.split(";")) {
         const i = pair.indexOf("=");
         if (i !== -1 && pair.slice(0, i).trim() === name) {
