@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- An answer Anki accepted is never sent again: before, if reading the stub's
+  new schedule afterwards failed (e.g. a timeout while Anki synced), the answer
+  was queued and later applied a second time.
+- A suspended or buried stub no longer holds up every later answer (and gets
+  them all dropped after a day): its answer is skipped with a warning.
+- Answers waiting for Anki are sent by one Bunpro tab at a time (Web Lock), so
+  two open tabs can't send the same one twice.
+- Looking up Anki's day number skips relearning cards, which made it fail and
+  quietly skip moving the item on Bunpro.
+
 ## 0.1.1
 
 - Making due compares calendar dates: an item due in Anki today is made due on Bunpro

@@ -338,18 +338,24 @@ async function lookUpDayNumber(): Promise<number | null> {
         const found = await ankiMulti<number[]>(
             offsets.map((k) => ({
                 action: "findCards",
-                params: { query: `is:review prop:due=${k}` },
+                // prop:due also matches (re)learning cards due within the
+                // day, which have a time, not a day number; skip them.
+                params: { query: `is:review -is:learn prop:due=${k}` },
             })),
         );
-        const index = found.findIndex((cards) => cards && cards.length > 0);
-        if (index === -1) continue;
-        const { scheduling } = await ankiRpc<CardRecord>("cards.get", {
-            id: String(found[index]![0]),
-        });
-        if (scheduling.due?.kind !== "day" || scheduling.due.day === undefined)
-            return null;
-        today = { number: scheduling.due.day - offsets[index], until };
-        return today.number;
+        for (const [index, cards] of found.entries()) {
+            if (!cards || cards.length === 0) continue;
+            const { scheduling } = await ankiRpc<CardRecord>("cards.get", {
+                id: String(cards[0]),
+            });
+            if (
+                scheduling.due?.kind !== "day" ||
+                scheduling.due.day === undefined
+            )
+                continue;
+            today = { number: scheduling.due.day - offsets[index], until };
+            return today.number;
+        }
     }
     return null;
 }
@@ -425,6 +431,21 @@ export async function answerStub(
         answers: [{ cardId, ease }],
     });
     return ok === true;
+}
+
+/** "suspended" or "buried" if Anki won't take answers for the card; else null. */
+export async function stubBlocked(
+    cardId: number,
+): Promise<"suspended" | "buried" | null> {
+    const [info] = await anki<({ queue: number } | Record<string, never>)[]>(
+        "cardsInfo",
+        { cards: [cardId] },
+    );
+    const queue = info && "queue" in info ? info.queue : 0;
+    // Anki's queues: -1 suspended, -2 buried by a sibling, -3 buried by hand.
+    if (queue === -1) return "suspended";
+    if (queue === -2 || queue === -3) return "buried";
+    return null;
 }
 
 /** Card type, interval and due date (Anki calendar date) after an answer. */

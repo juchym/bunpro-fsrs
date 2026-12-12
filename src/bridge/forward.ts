@@ -3,12 +3,15 @@
  * into its one relearning step, like Bunpro's wrap-up), a correct answer is
  * Good (a wrap-up answer graduates the stub back to review).
  *
- * Answers go one at a time, in order. If Anki can't take one (not running, or
- * the card is suspended, buried or open in Anki's reviewer), it waits in
- * Tampermonkey's storage and is retried with the next answer or page load.
+ * Answers go one at a time, in order, across all Bunpro tabs (a Web Lock:
+ * the waiting answers are shared, so two tabs must not send the same one). If
+ * Anki can't take one (not running, or the card is open in Anki's reviewer),
+ * it waits in Tampermonkey's storage and is retried with the next answer or
+ * page load. A suspended or buried stub's answer is dropped with a warning, so
+ * it can't hold up the others.
  */
 import { AnkiError } from "@/anki/connect";
-import { answerStub, findStubByReviewId } from "@/anki/stubs";
+import { answerStub, findStubByReviewId, stubBlocked } from "@/anki/stubs";
 import type { BunproAnswer } from "@/bunpro/answers";
 
 import { bridgeLesson } from "./autoBridge";
@@ -26,6 +29,27 @@ const PENDING_MAX_AGE_MS = 24 * 3600 * 1000;
 
 let chain: Promise<void> = Promise.resolve();
 
+const LOCK_NAME = "bunpro-fsrs-forward";
+
+/** Runs `task` while no other Bunpro tab is forwarding answers. */
+async function exclusive(task: () => Promise<void>): Promise<void> {
+    // Web Locks are per origin, so every bunpro.jp tab shares this one.
+    if (!("locks" in navigator)) return task();
+    let ran = false;
+    try {
+        await navigator.locks.request(LOCK_NAME, () => {
+            ran = true;
+            return task();
+        });
+    } catch (error) {
+        if (ran) throw error;
+        // No lock here (e.g. a sandbox refusing it): one tab at a time is
+        // better than none forwarding at all.
+        console.warn("bunpro-fsrs: no Web Lock, forwarding without one", error);
+        await task();
+    }
+}
+
 export function forwardAnswer(answer: BunproAnswer): void {
     const pending: PendingAnswer = {
         reviewId: answer.reviewId,
@@ -33,15 +57,17 @@ export function forwardAnswer(answer: BunproAnswer): void {
         at: answer.at,
     };
     chain = chain
-        .then(() => run(pending))
+        .then(() => exclusive(() => run(pending)))
         .catch((error: unknown) => console.error(error));
 }
 
 export function retryPending(): void {
     chain = chain
-        .then(async () => {
-            await flushPending();
-        })
+        .then(() =>
+            exclusive(async () => {
+                await flushPending();
+            }),
+        )
         .catch((error: unknown) => console.error(error));
 }
 
@@ -86,25 +112,29 @@ async function forward(
     const link = loadLink();
     if (!link) return "skip";
     const label = answer.correct ? "Good" : "Again";
+    let stub: Awaited<ReturnType<typeof findStubByReviewId>>;
     try {
-        const stub = await findStubByReviewId(link, answer.reviewId);
+        stub = await findStubByReviewId(link, answer.reviewId);
         if (!stub) {
             // Not bridged; a new lesson may get its stub now.
             await bridgeLesson(answer.reviewId, answer.correct);
             return "skip";
         }
         if (!(await answerStub(stub.cardId, answer.correct ? 3 : 1))) {
+            const blocked = await stubBlocked(stub.cardId);
+            if (blocked) {
+                notify(
+                    "warn",
+                    `${stub.name}: the stub is ${blocked} in Anki, so ${label} wasn't sent. Unsuspend or unbury it to keep it in step.`,
+                );
+                return "skip";
+            }
             notify(
                 "warn",
-                `${stub.name}: Anki refused ${label} (card open in Anki's reviewer, suspended or buried?). Will retry.`,
+                `${stub.name}: Anki refused ${label} (card open in Anki's reviewer?). Will retry.`,
             );
             return "retry";
         }
-        notify(
-            "ok",
-            `${stub.name}: ${await followAnki(stub, answer.reviewId, label, answer.correct)}`,
-        );
-        return "done";
     } catch (error) {
         notify(
             "warn",
@@ -114,4 +144,17 @@ async function forward(
         );
         return "retry";
     }
+    // Anki has the answer now: whatever fails from here, never send it again.
+    try {
+        notify(
+            "ok",
+            `${stub.name}: ${await followAnki(stub, answer.reviewId, label, answer.correct)}`,
+        );
+    } catch (error) {
+        notify(
+            "warn",
+            `${stub.name}: ${label} sent to Anki, but couldn't follow it on Bunpro: ${String(error)}`,
+        );
+    }
+    return "done";
 }
