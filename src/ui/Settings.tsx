@@ -201,7 +201,13 @@ export function LinkInfo({ link }: { link: AnkiLink }) {
             <p>
                 Linked to deck <b>{link.deckName}</b> (
                 <code>did:{link.deckId}</code>) and note type{" "}
-                <b>{link.noteTypeName}</b> (<code>mid:{link.noteTypeId}</code>).
+                <b>{link.noteTypeName}</b> (<code>mid:{link.noteTypeId}</code>)
+                {link.bunproUsername && (
+                    <>
+                        , for Bunpro account <b>{link.bunproUsername}</b>
+                    </>
+                )}
+                .
             </p>
             <p class="hint">
                 Renaming them in Anki is fine; deleting them breaks the link.

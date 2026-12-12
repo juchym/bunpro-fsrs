@@ -16,6 +16,7 @@ import {
     type NoteFields,
     stubFields,
 } from "@/anki/stubs";
+import { accountMismatch, pausedForAccount } from "@/bunpro/account";
 import { fetchReviewsFor } from "@/bunpro/items";
 import { isReviewableType, type ReviewableType } from "@/bunpro/reviews";
 import { setStreak } from "@/bunpro/streak";
@@ -25,6 +26,8 @@ import { notify } from "@/ui/notice";
 import { onPathChange } from "@/ui/page";
 
 const LAST_RUN_KEY = "makeDueLastRun";
+/** Problems already reported by automatic runs ("reviewId:kind"), so each shows once. */
+const WARNED_KEY = "makeDueWarned";
 /** Polling interval while the tab is visible. */
 const POLL_MS = 60 * 1000;
 
@@ -69,6 +72,15 @@ export async function makeDue(
             report("warn", "Already checking for due items in this tab.");
         return reports;
     }
+    if (options.manual) {
+        const mismatch = await accountMismatch(link);
+        if (mismatch) {
+            report("warn", mismatch);
+            return reports;
+        }
+    } else if (await pausedForAccount(link, (text) => report("warn", text))) {
+        return reports;
+    }
     const now = Date.now();
     running = true;
     try {
@@ -86,6 +98,7 @@ export async function makeDue(
         const info = await anki<
             {
                 cardId: number;
+                note: number;
                 queue: number;
                 due: number;
                 fields: NoteFields;
@@ -93,6 +106,7 @@ export async function makeDue(
         >("cardsInfo", { cards });
 
         const stubs: {
+            noteId: number;
             reviewId: number;
             type: ReviewableType;
             /** An intraday (re)learning step's due time (ms); null if due on a day. */
@@ -104,6 +118,7 @@ export async function makeDue(
             const f = stubFields(card.fields);
             if (!isReviewableType(f.reviewableType)) continue;
             stubs.push({
+                noteId: card.note,
                 reviewId: f.reviewId,
                 type: f.reviewableType,
                 // Queue 1: intraday step, `due` in epoch seconds. Interday
@@ -131,14 +146,30 @@ export async function makeDue(
 
         const made: string[] = [];
         let waitingCount = 0;
-        const problems: string[] = [];
+        const problems: { key: string; text: string }[] = [];
         for (const stub of stubs) {
             const review = byItem.get(`${stub.type}:${stub.id}`);
-            if (!review || review.id !== stub.reviewId) {
-                problems.push(
-                    `${stub.name} (no matching Bunpro review; try Link existing)`,
-                );
+            if (!review) {
+                problems.push({
+                    key: `${stub.reviewId}:removed`,
+                    text: `${stub.name} (not in your Bunpro reviews any more; unbridge it from its page if you removed it)`,
+                });
                 continue;
+            }
+            if (review.id !== stub.reviewId) {
+                // Same item, new review (e.g. reset, or removed and added
+                // again; the account was checked above): follow it, as Link
+                // existing would.
+                await anki("updateNoteFields", {
+                    note: {
+                        id: stub.noteId,
+                        fields: { ReviewId: String(review.id) },
+                    },
+                });
+                report(
+                    "ok",
+                    `${stub.name}: Bunpro gave it a new review, so its stub now follows that one.`,
+                );
             }
             // A step is due at a time (is:due includes Anki's learn-ahead
             // window, so it may be minutes ahead): Bunpro showing it by then
@@ -159,7 +190,10 @@ export async function makeDue(
                 continue;
             }
             if (review.streak <= 0) {
-                problems.push(`${stub.name} (already at stage 0)`);
+                problems.push({
+                    key: `${review.id}:stage0`,
+                    text: `${stub.name} (already at stage 0)`,
+                });
                 continue;
             }
             await setStreak(review.id, review.streak - 1);
@@ -178,8 +212,21 @@ export async function makeDue(
                 `Made ${made.length} item${made.length === 1 ? "" : "s"} due on Bunpro (${made.join(", ")}).${hint}`,
             );
         }
-        if (problems.length > 0)
-            report("warn", `Not made due: ${problems.join("; ")}`);
+        // Automatic runs report each problem once; a manual run lists them all.
+        const warned = new Set(GM_getValue<string[]>(WARNED_KEY, []));
+        const shown = options.manual
+            ? problems
+            : problems.filter((p) => !warned.has(p.key));
+        if (shown.length > 0)
+            report(
+                "warn",
+                `Not made due: ${shown.map((p) => p.text).join("; ")}`,
+            );
+        // Only the current problems: a fixed one is reported again if it recurs.
+        GM_setValue(
+            WARNED_KEY,
+            problems.map((p) => p.key),
+        );
         if (options.manual && made.length === 0 && problems.length === 0)
             report(
                 "ok",

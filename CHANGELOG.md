@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- The link remembers which Bunpro account its stubs belong to (an existing
+  link adopts the signed-in account; Settings shows it). Signed in as another
+  account, the bridge pauses with one notice instead of dropping answers and
+  auto-bridging that account's lessons into the deck.
+- Making due no longer repeats the same warning every minute: each problem is
+  reported once (a manual check still lists them all).
+- If an item has a new Bunpro review (reset, or removed and added again), its
+  stub follows it automatically instead of being reported.
+
 ## 0.1.2
 
 - An answer Anki accepted is never sent again: before, if reading the stub's

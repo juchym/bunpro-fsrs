@@ -6,6 +6,7 @@ import { anki, ankiMulti, AnkiError } from "./connect";
 import { checkAccess } from "./setup";
 import { STUB_FIELDS } from "./stub";
 import { stubFields } from "./stubs";
+import { linkAccount } from "@/bunpro/account";
 import { fetchReviewsFor } from "@/bunpro/items";
 import { isReviewableType, type ReviewableType } from "@/bunpro/reviews";
 import { masterPlusWarning } from "@/bunpro/settings";
@@ -232,5 +233,6 @@ export async function link(check: LinkCheck): Promise<AnkiLink> {
         noteTypeId: check.noteType.id,
         noteTypeName: check.noteType.name,
         linkedAt: new Date().toISOString(),
+        ...(await linkAccount()),
     };
 }

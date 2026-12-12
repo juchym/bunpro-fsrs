@@ -12,6 +12,7 @@
  */
 import { AnkiError } from "@/anki/connect";
 import { answerStub, blockedBy, findStubByReviewId } from "@/anki/stubs";
+import { pausedForAccount } from "@/bunpro/account";
 import type { BunproAnswer } from "@/bunpro/answers";
 
 import { bridgeLesson } from "./autoBridge";
@@ -111,6 +112,9 @@ function queue(answer: PendingAnswer) {
 async function forward(answer: PendingAnswer): Promise<boolean> {
     const link = loadLink();
     if (!link) return true;
+    // Another account's answers don't belong to these stubs.
+    if (await pausedForAccount(link, (text) => notify("warn", text)))
+        return true;
     const label = answer.correct ? "Good" : "Again";
     let stub: Awaited<ReturnType<typeof findStubByReviewId>>;
     try {

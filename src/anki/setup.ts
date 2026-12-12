@@ -9,6 +9,7 @@ import {
     STUB_FIELDS,
     STUB_TEMPLATE,
 } from "./stub";
+import { linkAccount } from "@/bunpro/account";
 import type { AnkiLink } from "@/storage";
 
 /** The parts of a legacy preset dict that setup reads or writes. */
@@ -270,6 +271,7 @@ export async function createNew(
         noteTypeId,
         noteTypeName,
         linkedAt: new Date().toISOString(),
+        ...(await linkAccount()),
     };
 }
 

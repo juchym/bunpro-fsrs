@@ -16,6 +16,7 @@ import {
     type StubNote,
 } from "@/anki/stubs";
 import { type DeckInfo, fetchDeck, fetchDeckItems } from "@/bunpro/decks";
+import { accountMismatch } from "@/bunpro/account";
 import { fetchReviewsFor } from "@/bunpro/items";
 import { loadLink, onLinkChanged } from "@/storage";
 
@@ -58,6 +59,8 @@ export function DeckBridge({ code }: { code: string }) {
         if (!link) return openSettings();
         setState({ kind: "checking", step: "Reading the deck…" });
         (async () => {
+            const mismatch = await accountMismatch(link);
+            if (mismatch) return setState({ kind: "error", message: mismatch });
             const presetP = readLinkedPreset(link);
             const deck = await fetchDeck(code);
             const items = await fetchDeckItems(code, (done, units) =>

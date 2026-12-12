@@ -21,6 +21,7 @@ import {
     type ReviewState,
 } from "@/bunpro/items";
 import type { ReviewableType } from "@/bunpro/reviews";
+import { accountMismatch } from "@/bunpro/account";
 import { MASTER_STAGE } from "@/bunpro/stages";
 import { loadLink, onLinkChanged } from "@/storage";
 
@@ -60,6 +61,8 @@ export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
         (async () => {
             // Independent requests in parallel: each AnkiConnect request costs
             // 150–250 ms through Tampermonkey.
+            const mismatch = await accountMismatch(link);
+            if (mismatch) return setState({ kind: "error", message: mismatch });
             const presetP = readLinkedPreset(link);
             void ankiDayNumber().catch(() => null); // cached for stubStatus
             const item = await fetchItem(type, slug);

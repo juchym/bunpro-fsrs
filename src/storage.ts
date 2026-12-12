@@ -18,6 +18,9 @@ const AnkiLinkSchema = z.object({
     noteTypeId: z.number(),
     noteTypeName: z.string(),
     linkedAt: z.string(),
+    /** The Bunpro account the stubs belong to (missing in links before 0.1.3). */
+    bunproUserId: z.optional(z.number()),
+    bunproUsername: z.optional(z.string()),
 });
 export type AnkiLink = z.infer<typeof AnkiLinkSchema>;
 
@@ -29,9 +32,10 @@ export const loadLink = (): AnkiLink | null =>
 /** Dispatched on `window` when a link is saved or removed, so open panels can reload. */
 const LINK_EVENT = "bunpro-fsrs:linked";
 
-export function saveLink(link: AnkiLink): void {
+/** Saves the link; `quiet` skips telling open panels (nothing they show changed). */
+export function saveLink(link: AnkiLink, { quiet = false } = {}): void {
     GM_setValue(LINK_KEY, link);
-    window.dispatchEvent(new Event(LINK_EVENT));
+    if (!quiet) window.dispatchEvent(new Event(LINK_EVENT));
 }
 
 /** Unlink: forget the deck and any answers still waiting for it. */
