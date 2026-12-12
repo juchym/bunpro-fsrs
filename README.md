@@ -29,23 +29,70 @@ Open the latest `bunpro-fsrs.user.js` from
    next date, and the script moves the Bunpro item so it comes back on that date. A
    notice in the bottom-left corner shows what happened.
 
+While a bunpro.jp tab is open, the script keeps Bunpro in step with Anki, one way:
+
+- an item due in Anki is due on Bunpro;
+- an item that isn't due in Anki isn't due on Bunpro (it's moved to Anki's date);
+- answers given on another device or in a browser without the script (tested with
+  bunpro.jp on a phone; Bunpro's mobile apps should work the same, untested) are sent
+  to Anki (needs the
+  stubs' `BunproCounts` field: set-ups from before 0.1.4 add it in Settings, which
+  makes Anki ask for a one-way sync once).
+
+It checks the items due in Anki every minute and every bridged item once an hour;
+_Settings → Sync now_ (or the Tampermonkey menu) does a full check at once.
+
 _In Anki ✓_ on an item page shows both schedules side by side and has _Unbridge…_,
 which deletes the stub and hands the item back to Bunpro's own schedule. Deck pages can
 unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
 
-Things to know:
+Things to know (also in Settings):
 
-- Anki has to be running while you review. Answers it can't take wait in Tampermonkey
-  and go through later, for up to a day.
+- Anki has to be running while you review. Answers in the browser go to Anki at once;
+  ones it can't take wait in Tampermonkey (even if you close the tab) and go through
+  later, for up to a day.
 - Don't study the Bunpro deck in Anki: the stubs are only there for FSRS to schedule.
   Its preset is yours to tune (steps, retention, FSRS parameters).
-- Review in the browser. Bunpro's mobile apps bypass the script; an item due in Anki
-  shows up there only after a bunpro.jp page has made it due.
 - Items you haven't bridged keep Bunpro's own schedule.
+- Answers given elsewhere (another device or browser) reach Anki at the next sync on
+  bunpro.jp, dated then (AnkiConnect can't backdate an answer). With FSRS-6 defaults at
+  0.85 retention:
+
+    | Card (stability) | Synced late by | Next interval | Recall when it comes due |
+    | ---------------- | -------------- | ------------- | ------------------------ |
+    | Young (5 days)   | 3 days         | +13%          | 83.5%                    |
+    |                  | 7 days         | +27%          | 81.9%                    |
+    | Middle (20 days) | 7 days         | +8%           | 84.0%                    |
+    | Mature (60 days) | 14 days        | +5%           | 84.3%                    |
+
+    A sync on the same Anki day changes nothing, misses barely matter (stability resets
+    either way), and the next review corrects the error. Prefer the browser if most of
+    your reviews would otherwise be late: late dates are also noise for FSRS's optimizer.
+
+- Bunpro doesn't record which answers were misses, so the script estimates them as
+  answers × (1 − accuracy), with accuracy truncated to a whole percent. That's exact
+  up to 100 answers to an item; past that, an answer from another device can now and
+  then be taken as the wrong grade. Answers in the browser are seen as given, and each
+  reaches Anki once, even if you close the tab while it's being sent.
+- A missed answer reaches Anki as Again, then Good for its wrap-up, as in the browser
+  (Bunpro counts the two as one answer). Several answers to one item between syncs
+  reach Anki as one: their order is unknown.
+- Not supported yet: missing an item elsewhere and finishing its wrap-up in a browser
+  with the script (Anki gets only the Good), and missing a wrap-up re-ask several times
+  in a browser with the script (may reach Anki as several Agains, where Bunpro's count
+  gives one miss).
+- An item that comes due in Anki is due on Bunpro within a minute (while a bunpro.jp
+  tab is open). One that Bunpro brings back early is moved back at the next full check,
+  within an hour. Until a sync runs, other devices show what Bunpro has due. After a sync
+  that changed something, the script has Bunpro refresh its review button and badge.
 - Bunpro has no way to set a review date, so the script sets the stage whose interval
-  reaches Anki's date and makes the item due when Anki wants it. It assumes Bunpro's
-  default interval modifier (1.0).
-- Master+ hasn't been tested with the bridge.
+  reaches Anki's date and makes the item due when Anki wants it. Bunpro's stage, level
+  and stats don't mean much for bridged items. It assumes Bunpro's default interval
+  modifier (1.0).
+- The script never moves an item to Master on Bunpro (FSRS doesn't retire cards):
+  intervals past 176 days park at stage 11 and are moved again when Bunpro brings them
+  back. So Master+ doesn't affect bridged items, except one bridged while already at
+  Master, which stays there until Anki wants it.
 
 ## Development
 

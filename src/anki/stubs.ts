@@ -9,6 +9,7 @@
 import { anki, ankiMulti, ankiRpc, AnkiError } from "./connect";
 import { Fsrs6 } from "./fsrs";
 import type { DeckConfig } from "./setup";
+import { COUNTS_FIELD } from "./stub";
 import { type Item, itemLink, type ReviewState } from "@/bunpro/items";
 import { MASTER_STAGE, stageDays } from "@/bunpro/stages";
 import { type AnkiLink, dropPending } from "@/storage";
@@ -106,6 +107,48 @@ export function planStub(
 
 export type NoteFields = Record<string, { value: string } | undefined>;
 
+/**
+ * Bunpro's answer and miss counts for a review, as the stub last recorded
+ * them; stored in the stub's field as "14/1", or "14/1 1797096693993" with
+ * `forwardedAt`.
+ */
+export interface BunproCounts {
+    studied: number;
+    misses: number;
+    /**
+     * When the last answer given in this browser and sent to the stub was
+     * captured (ms since epoch). Kept in Anki, so every tab and page load sees
+     * it at once: an answer captured no later than this has gone through.
+     */
+    forwardedAt?: number;
+}
+
+/**
+ * Bunpro's answer and miss counts. Bunpro gives no miss count, only accuracy,
+ * truncated to a whole percent (4 of 6 shows 66): the misses are the one whole
+ * number that fits, exact up to 100 answers (the epsilon absorbs float error).
+ */
+export const countsOf = (review: ReviewState): BunproCounts => ({
+    studied: review.timesStudied,
+    misses: Math.floor(
+        review.timesStudied * (1 - review.accuracy / 100) + 1e-9,
+    ),
+});
+
+const formatCounts = (c: BunproCounts) =>
+    `${c.studied}/${c.misses}${c.forwardedAt ? ` ${c.forwardedAt}` : ""}`;
+
+function parseCounts(text: string): BunproCounts | null {
+    const m = /^(\d+)\/(\d+)(?:\s+(\d+))?$/.exec(text);
+    if (!m) return null;
+    const counts: BunproCounts = {
+        studied: Number(m[1]),
+        misses: Number(m[2]),
+    };
+    if (m[3]) counts.forwardedAt = Number(m[3]);
+    return counts;
+}
+
 /** Which Bunpro review and item a stub note stands for. */
 export function stubFields(fields: NoteFields) {
     const field = (name: string) => fields[name]?.value.trim() ?? "";
@@ -114,7 +157,53 @@ export function stubFields(fields: NoteFields) {
         reviewableType: field("ReviewableType"),
         reviewableId: Number(field("ReviewableId")),
         name: field("Name"),
+        /** Null if never recorded (or the note type has no counts field yet). */
+        counts: parseCounts(field(COUNTS_FIELD)),
     };
+}
+
+/** Records Bunpro's counts on the stub (a no-op without the counts field). */
+export async function writeCounts(
+    noteId: number,
+    counts: BunproCounts,
+): Promise<void> {
+    await anki("updateNoteFields", {
+        note: { id: noteId, fields: { [COUNTS_FIELD]: formatCounts(counts) } },
+    });
+}
+
+const countsField = new Map<number, Promise<boolean>>();
+
+/** Whether the linked note type has the counts field (older ones don't); once found, not asked again. */
+export function hasCountsField(link: AnkiLink): Promise<boolean> {
+    let known = countsField.get(link.noteTypeId);
+    if (!known) {
+        known = (async () => {
+            const modelName = await anki<string>("modelNameFromId", {
+                modelId: link.noteTypeId,
+            });
+            const fields = await anki<string[]>("modelFieldNames", {
+                modelName,
+            });
+            return fields.includes(COUNTS_FIELD);
+        })();
+        // Only "it has the field" is kept: it may be added from another tab.
+        known.then(
+            (has) => has || countsField.delete(link.noteTypeId),
+            () => countsField.delete(link.noteTypeId),
+        );
+        countsField.set(link.noteTypeId, known);
+    }
+    return known;
+}
+
+/** Adds the counts field to the linked note type (Anki then needs a full sync). */
+export async function addCountsField(link: AnkiLink): Promise<void> {
+    const modelName = await anki<string>("modelNameFromId", {
+        modelId: link.noteTypeId,
+    });
+    await anki("modelFieldAdd", { modelName, fieldName: COUNTS_FIELD });
+    countsField.delete(link.noteTypeId);
 }
 
 export interface StubInfo extends ReturnType<typeof stubFields> {
@@ -210,6 +299,7 @@ const stubNote = (
         ReviewableId: String(item.id),
         Name: item.title,
         Link: itemLink(item),
+        [COUNTS_FIELD]: formatCounts(countsOf(review)),
     },
     options: { allowDuplicate: true },
     tags: ["bunpro-fsrs"],
@@ -433,6 +523,19 @@ export async function answerStub(
 export type AnkiDue =
     { kind: "day"; date: string } | { kind: "time"; at: number };
 
+/**
+ * The date of Anki's day `day` (a card's due day number), given today's day
+ * number and date; null if the day number is unknown.
+ */
+export const dueOnDay = (
+    day: number,
+    dayNumber: number | null,
+    today: string,
+): AnkiDue | null =>
+    dayNumber === null
+        ? null
+        : { kind: "day", date: addDays(today, day - dayNumber) };
+
 /** A card's state after an answer, and Anki's today ("2026-12-11"). */
 export async function cardState(cardId: number): Promise<{
     /** "learning", "review", "relearning", … as Anki reports it. */
@@ -448,8 +551,8 @@ export async function cardState(cardId: number): Promise<{
         ankiToday(),
     ]);
     let due: AnkiDue | null = null;
-    if (s.due?.kind === "day" && s.due.day !== undefined && number !== null)
-        due = { kind: "day", date: addDays(today, s.due.day - number) };
+    if (s.due?.kind === "day" && s.due.day !== undefined)
+        due = dueOnDay(s.due.day, number, today);
     else if (s.due?.kind === "timestamp" && s.due.at)
         due = { kind: "time", at: Date.parse(s.due.at) };
     return { type: s.type, interval: s.intervalDays, due, today };

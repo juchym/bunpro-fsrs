@@ -38,7 +38,7 @@ button {
 }
 button.primary { background: #2f6fde; border-color: #2f6fde; color: white; }
 button:disabled { opacity: 0.5; cursor: default; }
-.due-check button { margin-left: 12px; }
+.sync-check button { margin-left: 12px; }
 label.check { display: inline-flex; align-items: center; gap: 6px; margin: 4px 16px 4px 0; font-weight: normal; }
 label.check input { width: auto; }
 .error { color: #d33; }

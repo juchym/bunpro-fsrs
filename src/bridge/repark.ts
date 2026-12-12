@@ -1,25 +1,26 @@
 /**
- * Re-parking: after Anki answers a stub, move the Bunpro item to the lowest
- * stage whose interval reaches Anki's due date, counted from now, so Bunpro
- * doesn't show it before Anki wants it. The script makes it due on Bunpro when
- * the stub comes due (a later step).
+ * Re-parking: move the Bunpro item to the lowest stage whose interval reaches
+ * Anki's due date, counted from now, so Bunpro doesn't show it before Anki
+ * wants it; capped at PARK_MAX_STAGE (an interval past 176 d is parked again
+ * when Bunpro brings it back). Syncing makes it due on Bunpro when the stub
+ * comes due.
  */
 import { type AnkiDue, cardState, daysBetween, localDate } from "@/anki/stubs";
 import { fetchReviewsFor, type ReviewState } from "@/bunpro/items";
 import { isReviewableType, type ReviewableType } from "@/bunpro/reviews";
-import { MASTER_STAGE, STAGE_SECONDS } from "@/bunpro/stages";
+import { PARK_MAX_STAGE, STAGE_SECONDS } from "@/bunpro/stages";
 import { setStreak } from "@/bunpro/streak";
 import { notify } from "@/ui/notice";
 
-/** Lowest stage whose interval is at least `seconds`; Master above 730 d. */
-export function stageForSeconds(seconds: number): number {
-    for (let stage = 1; stage < MASTER_STAGE; stage++) {
+/** Lowest stage whose interval is at least `seconds`, up to PARK_MAX_STAGE. */
+function stageForSeconds(seconds: number): number {
+    for (let stage = 1; stage < PARK_MAX_STAGE; stage++) {
         if (STAGE_SECONDS[stage] >= seconds) return stage;
     }
-    return MASTER_STAGE;
+    return PARK_MAX_STAGE;
 }
 
-/** Lowest stage whose interval is at least `days` days; Master above 730 d. */
+/** Lowest stage whose interval is at least `days` days, up to PARK_MAX_STAGE. */
 const stageFor = (days: number) => stageForSeconds(days * 86_400);
 
 interface Reparked {
@@ -52,7 +53,7 @@ export async function repark(
 
     // Bunpro floors to its review hour; if that lands before Anki's date, go one higher.
     while (
-        stage < MASTER_STAGE &&
+        stage < PARK_MAX_STAGE &&
         after.nextReview !== null &&
         early(after.nextReview)
     ) {
@@ -80,7 +81,7 @@ const formatTime = (ms: number) =>
     new Date(ms).toLocaleTimeString(undefined, { timeStyle: "short" });
 
 /** The date, with the time when it's under two days away (the 4 h to 1 d stages). */
-const formatDay = (iso: string) => {
+export const formatDay = (iso: string) => {
     const at = new Date(iso);
     return at.getTime() - Date.now() < 2 * 86_400_000
         ? at.toLocaleString(undefined, {

@@ -215,10 +215,8 @@ function BunproRow({ review }: { review: ReviewState | null }) {
                         {review.recurringMastered && (
                             <>
                                 <br />
-                                {review.streak === MASTER_STAGE
-                                    ? "Master+: comes back on Bunpro's own schedule, maybe before Anki's due date"
-                                    : "Master+ review: once mastered, it comes back on Bunpro's own schedule, maybe before Anki's due date"}{" "}
-                                (not tested with the bridge)
+                                Master+ review: doesn't apply while bridged
+                                (Anki schedules it, so it never reaches Master)
                             </>
                         )}
                     </>

@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+- "Check due items now" becomes syncing: Bunpro follows Anki one way, by three rules.
+    - Due in Anki → due on Bunpro. On Bunpro's side that now means due now, not later
+      today.
+    - Not due in Anki → not due on Bunpro: the item is moved to Anki's date.
+    - Answers given elsewhere (another device or browser) reach Anki: stubs record Bunpro's
+      answer and miss counts (new `BunproCounts` field; Settings adds it to older note
+      types), and new answers are given to the stub, late: a missed one as Again, then
+      Good for its wrap-up (Bunpro counts the two as one). Refused ones are retried
+      unless the stub is suspended or buried.
+- Items due in Anki are checked every minute, every item once an hour (shared by all
+  tabs); syncing runs after waiting answers are sent, under the same lock.
+- Every answer is stored as waiting as soon as it's captured, so syncing (in any tab)
+  never takes an answer on its way to Anki for one given elsewhere and sends it twice,
+  and answers survive closing the tab before they reach Anki.
+- Re-parking stops at stage 11: bridged items never reach Master, so Master+ doesn't
+  apply to them (the Master+ warnings now say so).
+- "Sync with Anki now" (menu) and "Sync now" (Settings) replace "Check due items now";
+  the Settings button is off while a sync runs, and the menu waits for it.
+- Settings lists the bridge's caveats under "Things to know".
+- After a sync that changed something, Bunpro's review button and badge refresh at
+  once (Bunpro re-fetches its due counts on window focus; the script triggers that).
+- Each answer reaches Anki exactly once: it's stored as waiting until Anki takes it,
+  and the stub's `BunproCounts` field records when the last one was given, so a tab
+  closed mid-send or a second tab doesn't send it again.
+- One item failing (a Bunpro or Anki request) no longer stops a sync: it's listed
+  under "Not synced" and the rest go on.
+
 ## 0.1.3
 
 - The link remembers which Bunpro account its stubs belong to (an existing

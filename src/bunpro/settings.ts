@@ -16,8 +16,10 @@ function findHolder(
 }
 
 /**
- * A warning if Master+ (recurring mastered reviews) is on for either type, or
- * null. Untested with the bridge. Seen 2026-12-11: reviews created while
+ * A note if Master+ (recurring mastered reviews) is on for either type, or
+ * null. It doesn't touch bridged items: they're parked at stage 11 at most,
+ * so they never reach Master (and one Bunpro brings back early is moved back
+ * to Anki's date by syncing). Seen 2026-12-11: reviews created while
  * Master+ is on get `is_recurring_mastered` at once (stage 0), older reviews
  * don't (answering or set_streak to stage 12 left the flag false), and "Mark
  * as mastered" sets it. A flagged item at stage 12 comes back on the recurring
@@ -32,5 +34,5 @@ export async function masterPlusWarning(): Promise<string | null> {
         s.allow_recurring_mastered_vocab === true && "vocab",
     ].filter(Boolean);
     if (on.length === 0) return null;
-    return `Master+ is on for ${on.join(" and ")}. The bridge isn't tested with Master+: Master+ items come back on Bunpro on their own schedule, which may be before Anki's due date (their answers still go to Anki, as early reviews).`;
+    return `Master+ is on for ${on.join(" and ")}. It doesn't apply to bridged items: they never reach Master on Bunpro, since Anki schedules them.`;
 }

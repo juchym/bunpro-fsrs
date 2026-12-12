@@ -6,7 +6,7 @@ import {
     LEARN_STEP_MINUTES,
     RELEARN_STEP_MINUTES,
     STUB_CSS,
-    STUB_FIELDS,
+    NEW_STUB_FIELDS,
     STUB_TEMPLATE,
 } from "./stub";
 import { linkAccount } from "@/bunpro/account";
@@ -252,7 +252,7 @@ export async function createNew(
     try {
         const model = await anki<{ id: number }>("createModel", {
             modelName: noteTypeName,
-            inOrderFields: [...STUB_FIELDS],
+            inOrderFields: [...NEW_STUB_FIELDS],
             cardTemplates: [STUB_TEMPLATE],
             css: STUB_CSS,
         });
@@ -323,7 +323,7 @@ async function verify(
     const fields = await anki<string[]>("modelFieldNames", {
         modelName: noteTypeName,
     });
-    if (fields.join("\n") !== STUB_FIELDS.join("\n"))
+    if (fields.join("\n") !== NEW_STUB_FIELDS.join("\n"))
         problems.push("note type fields don't match");
     if (problems.length > 0) {
         throw new AnkiError(

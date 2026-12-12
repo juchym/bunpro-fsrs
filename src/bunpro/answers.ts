@@ -15,11 +15,16 @@ import { z } from "zod/mini";
 
 const EVENT = "bunpro-fsrs:answer";
 const LESSON_EVENT = "bunpro-fsrs:lessons";
+const REFRESH_EVENT = "bunpro-fsrs:refresh-due";
+/** Bunpro re-fetches its due counts on focus at most once per 5 s (SWR's focusThrottleInterval). */
+const FOCUS_THROTTLE_MS = 5000;
 
 /** Runs in the page. Plain JavaScript source with no imports. */
 const PAGE_HOOK = `(() => {
     if (window.__bunproFsrsHook) return;
     window.__bunproFsrsHook = true;
+    // Bunpro re-fetches its due counts (review button, badge) on window focus.
+    document.addEventListener(${JSON.stringify(REFRESH_EVENT)}, () => window.dispatchEvent(new Event("focus")));
     const pageFetch = window.fetch;
     const ANSWER = /^https:\\/\\/api\\.bunpro\\.jp\\/api\\/frontend\\/reviews\\/(\\d+)\\/update(?:\\?|$)/;
     const LESSON = /^https:\\/\\/api\\.bunpro\\.jp\\/api\\/frontend\\/learn\\/quiz(?:\\?|$)/;
@@ -111,6 +116,18 @@ function listen<S extends z.ZodMiniType>(
             console.error(`[bunpro-fsrs] could not read ${what}`, error);
         }
     });
+}
+
+/**
+ * Makes Bunpro re-fetch its due counts, as when you come back to the tab.
+ * Sent twice: the first may fall within 5 s of Bunpro's own fetch on focus
+ * (a sync starts then too) and be ignored. A focus event, not
+ * visibilitychange, so the script's own sync doesn't run again.
+ */
+export function refreshDueCounts(): void {
+    const send = () => document.dispatchEvent(new CustomEvent(REFRESH_EVENT));
+    send();
+    setTimeout(send, FOCUS_THROTTLE_MS + 500);
 }
 
 export function watchAnswers(onAnswer: (answer: BunproAnswer) => void): void {

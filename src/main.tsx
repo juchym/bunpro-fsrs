@@ -1,7 +1,7 @@
 import { GM_registerMenuCommand, GM_xmlhttpRequest } from "$";
 
 import { forwardAnswer, retryPending } from "./bridge/forward";
-import { makeDue, watchMakeDue } from "./bridge/makeDue";
+import { syncDue, watchSyncDue } from "./bridge/syncDue";
 import { rememberLessons } from "./bridge/autoBridge";
 import { watchAnswers, watchLessons } from "./bunpro/answers";
 import { watchLessonMisses } from "./bunpro/lessonMisses";
@@ -14,13 +14,13 @@ function start() {
     watchAnswers(forwardAnswer);
     GM_registerMenuCommand("Settings", openSettings);
     GM_registerMenuCommand(
-        "Check due items now",
-        () => void makeDue({ manual: true }),
+        "Sync with Anki now",
+        () => void syncDue({ manual: true }),
     );
     watchItemPages();
     retryPending();
     // After the page's own start-up requests.
-    const later = () => setTimeout(() => watchMakeDue(), 1500);
+    const later = () => setTimeout(() => watchSyncDue(), 1500);
     if (document.readyState === "loading")
         document.addEventListener("DOMContentLoaded", later, { once: true });
     else later();

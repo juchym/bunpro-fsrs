@@ -31,7 +31,6 @@ interface Summary {
     stubs: StubNote[];
     entries: StubEntry[];
     mastered: number;
-    masterPlus: number;
 }
 
 type State =
@@ -116,9 +115,6 @@ export function DeckBridge({ code }: { code: string }) {
                     stubs,
                     entries,
                     mastered: entries.filter((e) => e.plan.mastered).length,
-                    masterPlus: entries.filter(
-                        (e) => e.review.recurringMastered,
-                    ).length,
                 },
             });
         })().catch((error: unknown) =>
@@ -314,13 +310,6 @@ function SummaryPanel({
                 <p class="hint">
                     {s.mastered} mastered: their stubs are due one interval (730
                     d) from now.
-                </p>
-            )}
-            {s.masterPlus > 0 && (
-                <p class="hint">
-                    {s.masterPlus} Master+ review{s.masterPlus === 1 ? "" : "s"}
-                    : once mastered, they come back on Bunpro's own schedule
-                    (not tested with the bridge).
                 </p>
             )}
             <p class="hint">

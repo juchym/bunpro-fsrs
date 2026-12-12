@@ -8,8 +8,18 @@ import {
     preflight,
     validate,
 } from "@/anki/setup";
-import { countStubs, deleteAllStubs } from "@/anki/stubs";
-import { type MakeDueReport, lastMakeDueRun, makeDue } from "@/bridge/makeDue";
+import {
+    addCountsField,
+    countStubs,
+    deleteAllStubs,
+    hasCountsField,
+} from "@/anki/stubs";
+import {
+    lastSyncRun,
+    type SyncReport,
+    syncDue,
+    syncRunning,
+} from "@/bridge/syncDue";
 import { signedIn } from "@/bunpro/api";
 import { masterPlusWarning } from "@/bunpro/settings";
 import {
@@ -66,7 +76,9 @@ export function Settings({ onClose }: { onClose: () => void }) {
                 link && (
                     <>
                         <LinkInfo link={link} />
-                        <DueCheck />
+                        <CountsField link={link} />
+                        <SyncCheck />
+                        <Caveats />
                         <AutoBridgeSettings />
                         <div class="buttons">
                             <button onClick={() => setUnlinking(true)}>
@@ -263,17 +275,74 @@ function ago(ms: number): string {
     return h < 24 ? `${h} h ago` : `${Math.round(h / 24)} d ago`;
 }
 
-/** Last check (shared by all tabs) and a button to check at once. */
-function DueCheck() {
-    const [last, setLast] = useState(lastMakeDueRun);
+/**
+ * Offers to add the counts field to a note type made before 0.1.4: without
+ * it, answers given on another device or browser can't reach Anki.
+ */
+function CountsField({ link }: { link: AnkiLink }) {
+    const [state, setState] = useState<
+        "checking" | "missing" | "adding" | "added" | "ok" | { error: string }
+    >("checking");
+    useEffect(() => {
+        hasCountsField(link).then(
+            (has) => setState(has ? "ok" : "missing"),
+            () => setState("ok"), // Anki unreachable: nothing to offer now
+        );
+    }, [link]);
+    const add = () => {
+        setState("adding");
+        addCountsField(link).then(
+            () => setState("added"),
+            (e: unknown) => setState({ error: String(e) }),
+        );
+    };
+    if (state === "checking" || state === "ok") return null;
+    if (state === "added")
+        return (
+            <p class="hint">
+                Added. The next time you sync Anki it asks for a one-way sync:
+                choose to upload from this computer.
+            </p>
+        );
+    return (
+        <div>
+            <p>
+                Answers you give on another device or browser can be sent to
+                Anki too, once the note type <b>{link.noteTypeName}</b> has a{" "}
+                <code>BunproCounts</code> field.
+            </p>
+            <p class="hint">
+                Adding a field makes Anki ask for a one-way sync to AnkiWeb
+                once. Sync Anki on your other devices first, so nothing is lost.
+                Close Anki's Browser and editor too.
+            </p>
+            {typeof state === "object" && <p class="error">{state.error}</p>}
+            <div class="buttons">
+                <button
+                    class="primary"
+                    disabled={state === "adding"}
+                    onClick={add}
+                >
+                    {state === "adding" ? "Adding…" : "Add the field"}
+                </button>
+            </div>
+        </div>
+    );
+}
+
+/** Last sync (shared by all tabs) and a button to sync everything at once. */
+function SyncCheck() {
+    const [last, setLast] = useState(lastSyncRun);
     const [now, setNow] = useState(Date.now);
     const [checking, setChecking] = useState(false);
-    const [reports, setReports] = useState<MakeDueReport[]>([]);
+    const [running, setRunning] = useState(syncRunning);
+    const [reports, setReports] = useState<SyncReport[]>([]);
 
     useEffect(() => {
         const timer = setInterval(() => {
             setNow(Date.now());
-            setLast(lastMakeDueRun());
+            setLast(lastSyncRun());
+            setRunning(syncRunning());
         }, 1000);
         return () => clearInterval(timer);
     }, []);
@@ -281,19 +350,28 @@ function DueCheck() {
     const check = async () => {
         setChecking(true);
         setReports([]);
-        setReports(await makeDue({ manual: true, quiet: true }));
-        setLast(lastMakeDueRun());
+        setReports(await syncDue({ manual: true, quiet: true }));
+        setLast(lastSyncRun());
         setNow(Date.now());
         setChecking(false);
     };
 
     return (
-        <div class="due-check">
+        <div class="sync-check">
             <p>
-                Due items last checked: {last ? ago(now - last) : "not yet"}.{" "}
-                <button disabled={checking} onClick={() => void check()}>
-                    {checking ? "Checking…" : "Check now"}
+                Last synced with Anki: {last ? ago(now - last) : "not yet"}.{" "}
+                <button
+                    disabled={checking || running}
+                    onClick={() => void check()}
+                >
+                    {checking || running ? "Syncing…" : "Sync now"}
                 </button>
+            </p>
+            <p class="hint">
+                Items due in Anki are due on Bunpro, items that aren't due in
+                Anki aren't, and answers given on another device or browser are
+                sent to Anki. Checked every minute while a Bunpro tab is open
+                (every item once an hour).
             </p>
             {reports.map((r, i) => (
                 <p key={i} class={r.kind === "warn" ? "error" : "hint"}>
@@ -301,6 +379,60 @@ function DueCheck() {
                 </p>
             ))}
         </div>
+    );
+}
+
+/** The bridge's known limits, in one place (the README has the same list). */
+function Caveats() {
+    return (
+        <details>
+            <summary>Things to know</summary>
+            <ul class="hint">
+                <li>
+                    Answers given on another device or browser (Bunpro's mobile
+                    apps untested) reach Anki at the next sync on bunpro.jp,
+                    dated then (Anki can't backdate an answer). A day late
+                    changes almost nothing. A week late stretches a young card's
+                    next interval by about a quarter (recall when it comes due
+                    about 82% instead of 85%); mature cards barely notice, and
+                    the next review corrects it.
+                </li>
+                <li>
+                    Bunpro doesn't say which of those answers were misses: the
+                    script works them out from its answer count and accuracy
+                    (truncated to a whole percent). That's exact up to 100
+                    answers to an item; past that, one answer can now and then
+                    be taken as the wrong grade.
+                </li>
+                <li>
+                    A missed answer reaches Anki as Again, then Good for its
+                    wrap-up, as in the browser (Bunpro counts the two as one).
+                    Several answers to one item between syncs reach Anki as one,
+                    since their order isn't known. Not supported yet: a miss
+                    elsewhere whose wrap-up you finish here (Anki gets only the
+                    Good), and several misses of a wrap-up re-ask here (may
+                    reach Anki as several Agains).
+                </li>
+                <li>
+                    Answers in this browser go to Anki at once, each exactly
+                    once. Anki has to be running; answers it can't take wait for
+                    up to a day.
+                </li>
+                <li>
+                    An item that comes due in Anki is due on Bunpro within a
+                    minute; one Bunpro brings back early is moved back within an
+                    hour (the full check). Until a sync runs, other devices show
+                    what Bunpro has due. After a sync that changed something,
+                    Bunpro's review button and badge are refreshed.
+                </li>
+                <li>
+                    Bunpro can't set a date, only a stage, so its stage, level
+                    and stats don't mean much for bridged items. Stages assume
+                    Bunpro's default interval modifier (1.0), and bridged items
+                    stop at stage 11, never Master.
+                </li>
+            </ul>
+        </details>
     );
 }
 
