@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.5
 
 - `BunproCounts` is now JSON in Bunpro's naming, with a readable time:
   `{"times_studied":14,"misses":1,"forwarded_at":"2026-12-12T17:31:33.993Z"}`.
