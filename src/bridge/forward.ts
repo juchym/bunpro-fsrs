@@ -160,13 +160,16 @@ async function forward(answer: PendingAnswer): Promise<boolean> {
             await bridgeLesson(answer.reviewId, answer.correct, answer.lesson);
             return true;
         }
+        // The stub's counts record an answer captured then or later: this one
+        // went through already (a tab closed, or another tab sent it before
+        // the waiting list caught up).
+        if ((stub.counts?.forwardedAt ?? 0) >= answer.at) return true;
         const result = await applyToStub(
             stub,
             answer.reviewId,
             [answer.correct ? 3 : 1],
             { capturedAt: answer.at, onTaken: () => unqueue(answer) },
         );
-        if (result.kind === "already") return true;
         if (result.kind === "refused") {
             if (result.blocked) {
                 notify(
@@ -200,8 +203,6 @@ async function forward(answer: PendingAnswer): Promise<boolean> {
 export type Applied =
     /** Anki took none of the answers; `blocked` says why if the stub is suspended or buried. */
     | { kind: "refused"; blocked: string | null }
-    /** Anki already has an answer given at or after `capturedAt`: nothing sent. */
-    | { kind: "already" }
     | {
           kind: "applied";
           /** What happened on Bunpro (or why following failed). */
@@ -217,11 +218,8 @@ export type Applied =
  * Throws only before Anki has taken an answer: once it has, nothing may send
  * it again.
  *
- * - `capturedAt`: when the answer was given in this browser. If the stub's
- *   counts record an answer captured then or later, this one already went
- *   through (a tab closed, or another tab sent it before the waiting list
- *   caught up): nothing is sent. Recorded with the counts right after Anki
- *   takes it.
+ * - `capturedAt`: when the answer was given in this browser, recorded with
+ *   the counts right after Anki takes it.
  * - `onTaken`: called as soon as Anki has taken an answer.
  * - `review`: Bunpro's state of the item, if known: its counts are exact.
  *   Otherwise the stub's counts go up by the answers sent; if that's more than
@@ -239,11 +237,6 @@ export async function applyToStub(
     } = {},
 ): Promise<Applied> {
     const { capturedAt } = options;
-    if (
-        capturedAt !== undefined &&
-        (stub.counts?.forwardedAt ?? 0) >= capturedAt
-    )
-        return { kind: "already" };
     let taken = 0;
     for (const ease of grades) {
         let ok: boolean;

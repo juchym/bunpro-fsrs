@@ -47,7 +47,7 @@ import { refreshDueCounts } from "@/bunpro/answers";
 
 import { afterAnswers, applyToStub } from "./forward";
 import { formatDay, repark } from "./repark";
-import { plural } from "@/util";
+import { messageOf, plural } from "@/util";
 
 const LAST_RUN_KEY = "syncLastRun";
 const LAST_FULL_KEY = "syncLastFull";
@@ -126,10 +126,7 @@ export async function syncDue(
         // Anki not running or Bunpro unreachable: Bunpro keeps its own schedule meanwhile.
         console.warn("[bunpro-fsrs] sync skipped:", error);
         if (options.manual)
-            report(
-                "warn",
-                `Couldn't sync: ${error instanceof Error ? error.message : String(error)}`,
-            );
+            report("warn", `Couldn't sync: ${messageOf(error)}`);
     } finally {
         if (current === mine) current = null;
     }
@@ -239,8 +236,6 @@ async function sync(
                 ? counts.studied - stub.counts.studied
                 : 0;
             if (answered > 0 && stub.counts) {
-                // Answered here meanwhile: that answer comes next.
-                if (waiting(stub)) continue;
                 // Bunpro counts an answer a moment before this browser hears of
                 // it; one given here reaches the stub within seconds. Only a
                 // review left unchanged for a while has answers from elsewhere.
@@ -316,7 +311,7 @@ async function sync(
         } catch (error) {
             problems.push({
                 key: `${stub.reviewId}:error`,
-                text: `${stub.name} (${error instanceof Error ? error.message : String(error)})`,
+                text: `${stub.name} (${messageOf(error)})`,
             });
         }
     }
@@ -380,7 +375,6 @@ async function bringIn(
 ): Promise<void> {
     const grades: (1 | 3)[] = missed > 0 ? [1, 3] : [3];
     const result = await applyToStub(stub, review.id, grades, { review });
-    if (result.kind === "already") return;
     if (result.kind === "refused") {
         problems.push({
             key: `${review.id}:elsewhere`,

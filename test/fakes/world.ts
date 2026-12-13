@@ -78,7 +78,24 @@ export interface World {
     dayUnknown: boolean;
     /** Runs once, on the next hydrate request (to act "meanwhile"). */
     onHydrate: (() => void) | null;
+    /**
+     * Runs once, just before the next AnkiConnect action or method of that
+     * name: throwing fails it, returning a value replaces Anki's reply.
+     */
+    before: Partial<Record<Hookable, () => unknown>>;
 }
+
+/** The AnkiConnect actions and methods `before` can hook. */
+const HOOKABLE = [
+    "findCards",
+    "cardsInfo",
+    "answerCards",
+    "updateNoteFields",
+    "addNote",
+    "cards.get",
+    "statistics.getToday",
+] as const;
+type Hookable = (typeof HOOKABLE)[number];
 
 declare global {
     var __world: World;
@@ -100,11 +117,22 @@ export function resetWorld(): World {
         answersLeft: Infinity,
         dayUnknown: false,
         onHydrate: null,
+        before: {},
     };
     return globalThis.__world;
 }
 
 export const world = () => globalThis.__world;
+
+/** Runs `act` just before the `n`th hydrate request from now (1: the next). */
+export function atHydrate(n: number, act: () => void): void {
+    let left = n;
+    const hook = () => {
+        if (--left === 0) act();
+        else world().onHydrate = hook;
+    };
+    world().onHydrate = hook;
+}
 
 /** Counts as the script stores them; "s/m" or "s/m at" for short. */
 export function countsJson(short: string): string {
@@ -236,8 +264,15 @@ interface AnkiParams {
     query: string;
     cards: number[];
     answers: { cardId: number; ease: number }[];
-    /** The only fields the script updates. */
-    note: { id: number; fields: { BunproCounts?: string; ReviewId?: string } };
+    /** updateNoteFields' note; addNote's has no id and all the fields. */
+    note: {
+        id: number;
+        fields: {
+            BunproCounts?: string;
+            ReviewId?: string;
+            ReviewableId?: string;
+        };
+    };
     actions: { action: string; params: AnkiParams }[];
     id: string;
 }
@@ -358,8 +393,20 @@ function fields(s: Stub) {
     };
 }
 
+/** Runs the hook for `name`, if any; its reply, if it gives one. */
+function runBefore(name: string): unknown {
+    const w = world();
+    const key = HOOKABLE.find((k) => k === name);
+    if (!key) return undefined;
+    const { [key]: hook, ...rest } = w.before;
+    w.before = rest;
+    return hook?.();
+}
+
 function v6(action: string, p: AnkiParams): unknown {
     const w = world();
+    const replaced = runBefore(action);
+    if (replaced !== undefined) return replaced;
     // Syncing asks for active cards only (-is:suspended -is:buried).
     const all = [...w.stubs].filter(([, s]) => s.queue >= 0);
     switch (action) {
@@ -370,6 +417,16 @@ function v6(action: string, p: AnkiParams): unknown {
                 return !w.dayUnknown && Number(dayProbe[1]) === 0
                     ? [DAY_CARD]
                     : [];
+            const nid = /nid:(\d+)/.exec(q);
+            if (nid)
+                return [...w.stubs]
+                    .filter(([, s]) => s.note === Number(nid[1]))
+                    .map(([c]) => c);
+            const gp = /ReviewableId:(\d+)/.exec(q);
+            if (gp)
+                return [...w.stubs]
+                    .filter(([, s]) => s.gp === Number(gp[1]))
+                    .map(([c]) => c);
             const rid = /ReviewId:(\d+)/.exec(q);
             if (rid)
                 return [...w.stubs]
@@ -429,6 +486,27 @@ function v6(action: string, p: AnkiParams): unknown {
             if (f.ReviewId) s.reviewId = Number(f.ReviewId);
             return null;
         }
+        case "deckNameFromId":
+            return "Bunpro";
+        case "modelNameFromId":
+            return "Bunpro stub";
+        case "addNote": {
+            // A new card: queue 0, no due date yet.
+            const f = p.note.fields;
+            const gp = Number(f.ReviewableId);
+            w.stubs.set(gp * 100, {
+                note: gp * 100 + 1,
+                reviewId: Number(f.ReviewId),
+                gp,
+                queue: 0,
+                due: 0,
+                isDue: false,
+                counts: f.BunproCounts,
+                goodIvl: 10,
+            });
+            w.anki.push(`add ${gp * 100 + 1}`);
+            return gp * 100 + 1;
+        }
         case "multi":
             return p.actions.map((a) => {
                 try {
@@ -443,6 +521,8 @@ function v6(action: string, p: AnkiParams): unknown {
 }
 
 function rpc(method: string, p: AnkiParams): unknown {
+    const replaced = runBefore(method);
+    if (replaced !== undefined) return replaced;
     if (method === "statistics.getToday")
         return {
             day: ankiToday(),
@@ -466,7 +546,8 @@ function rpc(method: string, p: AnkiParams): unknown {
                           },
                       }
                     : {
-                          type: "review",
+                          // Queue 3: an interday learning step, due on a day.
+                          type: s.queue === 3 ? "learning" : "review",
                           intervalDays: s.goodIvl,
                           due: { kind: "day", day: s.due },
                       },

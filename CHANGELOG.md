@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Tests cover every line and branch of the bridge (src/bridge), including bridging new
+  lessons. Removes a check that could never apply and moves the "already sent" check
+  to where answers are forwarded. No change in behaviour.
+
 ## 0.2.2
 
 - Shorter texts in Settings and the item and deck panels. Settings links to the

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+    atHydrate,
     D,
     DAY0,
     dayStart,
@@ -23,7 +24,10 @@ beforeEach(async () => {
     resetWorld();
     t = await load();
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+});
 
 const answers = () => world().anki.filter((a) => a.startsWith("answer"));
 const notices = () =>
@@ -174,6 +178,152 @@ describe("forwarding", () => {
         await t.settled();
         expect(t.loadPending()).toEqual([]);
         expect(world().anki).toEqual([]);
+    });
+});
+
+describe("when something fails", () => {
+    it("still sends and re-parks when Anki's counts can't be written", async () => {
+        setup([due(93)]);
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        world().before.updateNoteFields = () => {
+            throw new Error("note is open in the editor");
+        };
+        t.forwardAnswer({ reviewId: 930, correct: true, at: NOW });
+        await t.settled();
+        expect(world().anki).toEqual(["answer 9300 3"]);
+        expect(review(93).next).toBeGreaterThan(NOW);
+        expect(t.loadPending()).toEqual([]);
+        expect(warn).toHaveBeenCalledWith(
+            "[bunpro-fsrs] couldn't record Bunpro's counts",
+            expect.any(Error),
+        );
+    });
+
+    it("warns when Anki took the answer but its new date can't be read", async () => {
+        setup([due(94)]);
+        world().before["cards.get"] = () => {
+            throw new Error("no such card");
+        };
+        t.forwardAnswer({ reviewId: 940, correct: true, at: NOW });
+        await t.settled();
+        expect(answers()).toEqual(["answer 9400 3"]);
+        expect(world().bunpro).toEqual([]);
+        expect(world().notices).toEqual([
+            {
+                kind: "warn",
+                text: "gp94: Good sent to Anki, but couldn't follow it on Bunpro: AnkiError: AnkiConnect cards.get: no such card",
+            },
+        ]);
+    });
+});
+
+describe("unusual cases", () => {
+    it("keeps nothing while not linked", () => {
+        t.clearLink();
+        t.forwardAnswer({ reviewId: 880, correct: true, at: NOW });
+        expect(t.loadPending()).toEqual([]);
+    });
+
+    it("drops a waiting answer when the stored link can't be read", async () => {
+        setup([due(88)]);
+        t.savePending([{ reviewId: 880, correct: true, at: NOW }]);
+        // E.g. left by a version that stored it differently.
+        world().gm.set("ankiLink", { deck: "Bunpro" });
+        await t.settled();
+        expect(t.loadPending()).toEqual([]);
+        expect(world().anki).toEqual([]);
+    });
+
+    it("keeps an answer when Anki fails on it, and sends it on the retry", async () => {
+        setup([due(89)]);
+        world().before.answerCards = () => {
+            throw new Error("collection is locked");
+        };
+        t.forwardAnswer({ reviewId: 890, correct: true, at: NOW });
+        await t.settled(); // the retry
+        expect(world().notices.at(0)?.text).toBe(
+            "Answer not sent to Anki yet: AnkiConnect answerCards: collection is locked It will be retried.",
+        );
+        expect(answers()).toEqual(["answer 8900 3"]);
+        expect(t.loadPending()).toEqual([]);
+    });
+
+    it("keeps an answer when Anki's reply makes no sense, and sends it on the retry", async () => {
+        setup([due(84)]);
+        world().before.cardsInfo = () => null;
+        t.forwardAnswer({ reviewId: 840, correct: true, at: NOW });
+        await t.settled(); // the retry
+        expect(world().notices.at(0)?.text).toMatch(
+            /^Answer not sent to Anki yet: TypeError: /,
+        );
+        expect(answers()).toEqual(["answer 8400 3"]);
+    });
+
+    it("says only the stage when Bunpro gives no next date", async () => {
+        setup([due(83)]);
+        // Re-parking's read after setting the stage.
+        atHydrate(2, () => (review(83).next = null));
+        t.forwardAnswer({ reviewId: 830, correct: true, at: NOW });
+        await t.settled();
+        expect(notices()).toBe(
+            `gp83: Good → review, 10 d · Bunpro stage ${review(83).streak}`,
+        );
+    });
+
+    it("leaves Bunpro alone for a day-dated learning step on an unknown day", async () => {
+        setup([due(82)]);
+        world().dayUnknown = true;
+        world().before["cards.get"] = () => {
+            stub(82).queue = 3;
+        };
+        t.forwardAnswer({ reviewId: 820, correct: true, at: NOW });
+        await t.settled();
+        expect(world().bunpro).toEqual([]);
+        expect(notices()).toBe("gp82: Good → learning");
+    });
+});
+
+describe("the Web Lock", () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("isn't needed where the browser has none", async () => {
+        vi.stubGlobal("navigator", {});
+        setup([due(85)]);
+        t.forwardAnswer({ reviewId: 850, correct: true, at: NOW });
+        await t.settled();
+        expect(answers()).toEqual(["answer 8500 3"]);
+    });
+
+    it("forwards without one when the browser refuses it", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        vi.stubGlobal("navigator", {
+            locks: { request: () => Promise.reject(new Error("sandboxed")) },
+        });
+        setup([due(86)]);
+        t.forwardAnswer({ reviewId: 860, correct: true, at: NOW });
+        await t.settled();
+        expect(answers()).toEqual(["answer 8600 3"]);
+        expect(warn).toHaveBeenCalledWith(
+            "bunpro-fsrs: no Web Lock, forwarding without one",
+            expect.any(Error),
+        );
+    });
+
+    it("doesn't run the task twice when the lock fails after it ran", async () => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        vi.stubGlobal("navigator", {
+            locks: {
+                request: async (_name: string, task: () => Promise<void>) => {
+                    await task();
+                    throw new Error("lock lost");
+                },
+            },
+        });
+        setup([due(87)]);
+        t.forwardAnswer({ reviewId: 870, correct: true, at: NOW });
+        await t.settled().catch(() => undefined);
+        expect(answers()).toEqual(["answer 8700 3"]);
+        expect(error).toHaveBeenCalledWith(new Error("lock lost"));
     });
 });
 

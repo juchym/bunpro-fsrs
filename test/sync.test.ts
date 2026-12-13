@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+    atHydrate,
     D,
     DAY0,
     H,
@@ -25,7 +26,10 @@ beforeEach(async () => {
     resetWorld();
     t = await load();
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+});
 
 const answers = () => world().anki.filter((a) => a.startsWith("answer"));
 
@@ -51,6 +55,25 @@ describe("rule 1: due in Anki → due on Bunpro", () => {
         const out = await t.quick();
         expect(world().bunpro).toEqual([]);
         expect(texts(out)).toContain("gp3 (already at stage 0)");
+    });
+
+    it("lowers an item Bunpro has no next date for", async () => {
+        setup([{ gp: 56, isDue: true, next: null }]);
+        await t.quick();
+        expect(review(56).streak).toBe(4);
+    });
+
+    it("lists several items made due, with no hint away from reviews", async () => {
+        location.pathname = "/grammar_points/x";
+        setup([
+            { gp: 57, isDue: true, next: NOW + D },
+            { gp: 58, isDue: true, next: NOW + D },
+        ]);
+        const out = await t.quick();
+        location.pathname = "/dashboard";
+        expect(texts(out)).toBe(
+            "Made 2 items due on Bunpro, as in Anki (gp57, gp58).",
+        );
     });
 
     it("goes by Anki's is:due only, not the calendar date", async () => {
@@ -148,6 +171,28 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
         await t.syncDue({ quiet: true });
         expect(review(19).streak).toBe(expectedStage(dayStart(DAY0 + 3)));
         expect(world().gm.get("syncLastFull")).toBe(NOW);
+    });
+
+    it("names only the item when Bunpro gives no next date", async () => {
+        setup([{ gp: 59, due: DAY0 + 3, next: NOW - H }]);
+        // The sync's read, re-parking's, then the one after setting the stage.
+        atHydrate(3, () => (review(59).next = null));
+        const out = await t.full();
+        expect(texts(out)).toBe(
+            "Moved 1 item on Bunpro to Anki's due date (gp59).",
+        );
+    });
+
+    it("reports, and leaves, an item when Anki's day can't be read", async () => {
+        setup([{ gp: 54, due: DAY0 + 3, next: NOW - H }]);
+        world().before["statistics.getToday"] = () => {
+            throw new Error("busy");
+        };
+        const out = await t.full();
+        expect(world().bunpro).toEqual([]);
+        expect(texts(out)).toContain(
+            "gp54 (couldn't read its due date in Anki)",
+        );
     });
 
     it("reports, and leaves, an item when Anki's day number is unknown", async () => {
@@ -313,6 +358,49 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         world().refuse.clear();
         await t.full();
         expect(answers()).toEqual(["answer 3600 3"]);
+    });
+
+    it("warns when Anki fails after taking the Again of a miss", async () => {
+        setup([
+            {
+                gp: 38,
+                studied: 11,
+                acc: 81,
+                counts: "10/1",
+                due: DAY0 + 3,
+                next: NOW + 3 * D,
+            },
+        ]);
+        world().before.answerCards = () => {
+            world().before.answerCards = () => {
+                throw new Error("Anki closed");
+            };
+        };
+        const out = await t.full();
+        expect(answers()).toEqual(["answer 3800 1"]);
+        expect(texts(out)).toContain("(Again), the rest refused.");
+    });
+
+    it("drops answers for a stub suspended meanwhile, as the browser does", async () => {
+        setup([
+            {
+                gp: 39,
+                studied: 6,
+                acc: 100,
+                counts: "5/0",
+                due: DAY0 + 3,
+                next: NOW + 3 * D,
+            },
+        ]);
+        // Suspended between Anki's search and its card details.
+        world().before.cardsInfo = () => {
+            stub(39).queue = -1;
+        };
+        const out = await t.full();
+        expect(world().anki).toEqual(["counts 3901 6/0"]);
+        expect(texts(out)).toContain(
+            "gp39 (answered on another device, but Anki refused it: the stub is suspended)",
+        );
     });
 
     it("warns when Anki takes only the Again of a miss", async () => {
@@ -552,13 +640,121 @@ describe("problems", () => {
 
 describe("runs", () => {
     it("a manual sync waits for a running one, then does its full check", async () => {
-        setup([{ gp: 50, due: DAY0 + 5, next: NOW - H }]);
+        setup([
+            { gp: 50, due: DAY0 + 5, next: NOW - H },
+            // Due in both, so the quick check asks Bunpro.
+            { gp: 55, isDue: true, next: NOW - H },
+        ]);
         world().gm.set("syncLastFull", Date.now());
-        const auto = t.syncDue({ quiet: true });
-        const manual = await t.full();
-        await auto;
+        // Started while the quick check is asking Bunpro.
+        let manual: Promise<{ text: string }[]> | undefined;
+        world().onHydrate = () => {
+            manual = t.full();
+        };
+        await t.syncDue({ quiet: true });
+        expect(world().bunpro).toEqual([]); // the quick check leaves rule 2
+        expect(texts((await manual) ?? [])).toContain("Moved 1 item");
         expect(review(50).streak).toBeGreaterThan(5);
-        expect(texts(manual)).not.toContain("Already");
+    });
+
+    it("an automatic sync skips while another runs", async () => {
+        setup([{ gp: 52, isDue: true, next: NOW + D }]);
+        let second: Promise<{ text: string }[]> | undefined;
+        world().onHydrate = () => {
+            second = t.syncDue({ quiet: true });
+        };
+        await t.full();
+        expect(await second).toEqual([]);
+        expect(world().bunpro).toEqual(["set 520 4"]);
+    });
+
+    it("two manual syncs at once both finish", async () => {
+        setup([
+            { gp: 61, due: DAY0 + 5, next: NOW - H },
+            { gp: 62, isDue: true, next: NOW - H },
+        ]);
+        world().gm.set("syncLastFull", Date.now());
+        const manual: Promise<{ text: string }[]>[] = [];
+        world().onHydrate = () => {
+            manual.push(t.full(), t.full());
+        };
+        expect(t.syncRunning()).toBe(false);
+        const quick = t.syncDue({ quiet: true });
+        await quick;
+        await Promise.all(manual);
+        expect(manual).toHaveLength(2);
+        expect(review(61).streak).toBeGreaterThan(5);
+        expect(t.syncRunning()).toBe(false);
+        expect(t.lastSyncRun()).toBe(NOW);
+    });
+
+    it("says when nothing is bridged", async () => {
+        setup([]);
+        expect(texts(await t.full())).toBe("No bridged items to sync.");
+        expect(world().gm.get("syncLastFull")).toBe(NOW);
+    });
+
+    it("keeps an automatic run's failure quiet", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        setup([{ gp: 63, isDue: true, next: NOW + D }]);
+        world().gm.set("syncLastFull", Date.now());
+        world().before.findCards = () => {
+            throw new Error("busy");
+        };
+        expect(await t.syncDue({ quiet: true })).toEqual([]);
+        expect(warn).toHaveBeenCalled();
+    });
+
+    it("says to set up first when not linked, in manual syncs only", async () => {
+        t.clearLink();
+        expect(texts(await t.full())).toBe(
+            "Not linked to Anki yet: open Settings to set up.",
+        );
+        expect(await t.syncDue({ quiet: true })).toEqual([]);
+    });
+
+    it("runs on load, on a path change, every minute and when the tab is shown", async () => {
+        setup([{ gp: 53, isDue: true, next: NOW + D }]);
+        world().gm.set("syncLastFull", Date.now());
+        const timers: { ms: number; run: () => void }[] = [];
+        vi.spyOn(globalThis, "setInterval").mockImplementation(((
+            run: () => void,
+            ms: number,
+        ) => {
+            timers.push({ run, ms });
+            return 0;
+        }) as typeof setInterval);
+        /** Bunpro shows it later again; the next run makes it due. */
+        const madeDueBy = async (trigger: () => void) => {
+            review(53).streak = 5;
+            review(53).next = NOW + D;
+            trigger();
+            await vi.waitFor(() => expect(review(53).streak).toBe(4));
+        };
+        const timer = (ms: number) => {
+            const found = timers.find((x) => x.ms === ms);
+            if (!found) throw new Error(`no ${ms} ms timer`);
+            return found.run;
+        };
+
+        await madeDueBy(() => t.watchSyncDue());
+        await madeDueBy(() => timer(60e3)());
+        await madeDueBy(() => {
+            location.pathname = "/reviews";
+            timer(500)();
+        });
+        await madeDueBy(() =>
+            document.dispatchEvent(new Event("visibilitychange")),
+        );
+
+        // Hidden: no run.
+        review(53).streak = 5;
+        Object.assign(document, { visibilityState: "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+        Object.assign(document, { visibilityState: "visible" });
+        location.pathname = "/dashboard";
+        await t.settled();
+        expect(review(53).streak).toBe(5);
     });
 
     it("reports nothing to change when Bunpro matches Anki", async () => {
