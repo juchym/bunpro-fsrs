@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.6
 
 - Fix: between midnight and Anki's rollover, syncing made the next Anki day's items due
   on Bunpro at once (reviewed a day early for FSRS). Only Anki's own due cards are made
