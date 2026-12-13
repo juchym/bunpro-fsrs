@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- Fix: between midnight and Anki's rollover, syncing made the next Anki day's items due
+  on Bunpro at once (reviewed a day early for FSRS). Only Anki's own due cards are made
+  due now.
+- Bunpro no longer shows an item before Anki's day starts. Bunpro releases at 3 AM, so
+  with a 4 AM rollover, re-parking takes the next stage, and syncing makes the item due
+  when Anki's day begins. Until a sync runs, other devices show it later than Anki's
+  date. The rollover time is read from Anki.
+- Items Bunpro would bring back within the next 70 minutes, before Anki wants them, are
+  moved at the hourly full check, before they show (new stubs, items parked by older
+  versions, items at the stage-11 cap).
+- Answers from another device are taken only once the item has been unchanged on
+  Bunpro for two minutes: an answer this browser was still sending could be counted
+  twice.
+- A lesson answer carries its item, so the new lesson is bridged even when another tab
+  sends the answer.
+- Background bunpro.jp tabs keep checking every minute, not only the visible one.
+- Documented the rare cases that can still go wrong (Things to know).
+
 ## 0.1.5
 
 - `BunproCounts` is now JSON in Bunpro's naming, with a readable time:

@@ -390,12 +390,13 @@ function Caveats() {
             <ul class="hint">
                 <li>
                     Answers given on another device or browser (Bunpro's mobile
-                    apps untested) reach Anki at the next sync on bunpro.jp,
-                    dated then (Anki can't backdate an answer). A day late
-                    changes almost nothing. A week late stretches a young card's
-                    next interval by about a quarter (recall when it comes due
-                    about 82% instead of 85%); mature cards barely notice, and
-                    the next review corrects it.
+                    apps untested) reach Anki at a sync on bunpro.jp once the
+                    item has been left alone for two minutes, dated then (Anki
+                    can't backdate an answer). A day late changes almost
+                    nothing. A week late stretches a young card's next interval
+                    by about a quarter (recall when it comes due about 82%
+                    instead of 85%); mature cards barely notice, and the next
+                    review corrects it.
                 </li>
                 <li>
                     Bunpro doesn't say which of those answers were misses: the
@@ -420,16 +421,30 @@ function Caveats() {
                 </li>
                 <li>
                     An item that comes due in Anki is due on Bunpro within a
-                    minute; one Bunpro brings back early is moved back within an
-                    hour (the full check). Until a sync runs, other devices show
-                    what Bunpro has due. After a sync that made items due or
-                    moved them, Bunpro's review button and badge are refreshed.
+                    minute, in background tabs too. The hourly full check moves
+                    items Bunpro would bring back in the next 70 minutes before
+                    Anki wants them; one that shows early anyway is moved back
+                    at the next full check. Until a sync runs, other devices
+                    show what Bunpro has due. After a sync that made items due
+                    or moved them, Bunpro's review button and badge are
+                    refreshed.
                 </li>
                 <li>
-                    Bunpro can't set a date, only a stage, so its stage, level
-                    and stats don't mean much for bridged items. Stages assume
-                    Bunpro's default interval modifier (1.0), and bridged items
-                    stop at stage 11, never Master.
+                    Bunpro can't set a date, only a stage, so the script picks
+                    one whose next review isn't before Anki's day starts, and
+                    makes the item due when it does. Until a sync runs, other
+                    devices show the item later than Anki's date. Its stage,
+                    level and stats don't mean much for bridged items. Stages
+                    assume Bunpro's default interval modifier (1.0), and bridged
+                    items stop at stage 11, never Master.
+                </li>
+                <li>
+                    Rare cases that can still go wrong: answering in two tabs at
+                    the same moment can lose an answer; closing the tab right
+                    after Anki takes an answer can send it again at the next
+                    sync; a relearning step longer than Anki's learn-ahead (20
+                    min) lets a sync move the item mid wrap-up; answers waiting
+                    when Bunpro gives an item a new review are dropped.
                 </li>
             </ul>
         </details>

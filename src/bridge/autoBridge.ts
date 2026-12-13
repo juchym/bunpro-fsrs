@@ -40,21 +40,35 @@ export function rememberLessons(items: LessonItem[]): void {
     }
 }
 
+/** A lesson item and its quiz misses, carried with its waiting answer. */
+export type Lesson = Item & { misses: number };
+
+/**
+ * The lesson item answered as `reviewId`, with the misses counted in this
+ * tab, if it's from a lesson quiz loaded here; taken when its answer is
+ * captured, so the answer carries it to whichever tab sends it.
+ */
+export function takeLesson(reviewId: number): Lesson | undefined {
+    const item = lessons.get(reviewId);
+    if (!item) return undefined;
+    lessons.delete(reviewId);
+    return { ...item, misses: takeLessonMisses(item.type, item.id) };
+}
+
 /** Bridges a lesson item after its answer, if its type is switched on. */
 export async function bridgeLesson(
     reviewId: number,
     correct: boolean,
+    lesson: Lesson | undefined,
 ): Promise<void> {
-    const item = lessons.get(reviewId);
     const link = loadLink();
-    if (!item || !link || !loadAutoBridge()[item.type]) return;
-    lessons.delete(reviewId);
+    if (!lesson || !link || !loadAutoBridge()[lesson.type]) return;
+    const { misses: missed, ...item } = lesson;
     const label = correct ? "Good" : "Again";
     try {
         const review = await fetchReview(item);
         if (!review || review.id !== reviewId) return; // not active (yet)
         if (await findStub(link, item)) return;
-        const missed = takeLessonMisses(item.type, item.id);
         const { cardId } = await addStubNote(link, item, review);
         // The write-up, each miss, then the answer Bunpro recorded.
         const answers: [1 | 3, string][] = [

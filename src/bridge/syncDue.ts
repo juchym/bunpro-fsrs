@@ -8,13 +8,17 @@
  *    on another device or browser) show as higher Bunpro counts; they're answered in
  *    Anki first, late (Anki dates them now).
  *
- * "Due in Anki" is Anki's own `is:due` (reviews due today, steps within the
- * learn-ahead), plus review stubs due by today's calendar date: between
- * midnight and Anki's rollover, Bunpro's 3 AM release already counts.
+ * "Due in Anki" is Anki's own `is:due` (reviews due on Anki's day, which starts
+ * at its "Next day starts at" hour; steps within the learn-ahead). Nothing
+ * else counts: an earlier version also counted the calendar date and, after
+ * midnight, made the next Anki day's items due (2026-12-13 00:25, 32 items).
+ * Re-parking keeps Bunpro's 3 AM release from coming before Anki's day starts
+ * (repark.ts), so rule 1 makes items due when Anki's day begins.
  *
- * A quick check (every minute while visible) looks at stubs due in Anki:
+ * A quick check (every minute) looks at stubs due in Anki:
  * rules 3 and 1. A full check (on load and hourly, shared by all tabs) looks
- * at every stub: all three rules. Both run under the forwarding lock after
+ * at every stub: all three rules, and moves items Bunpro would release
+ * within the next 70 minutes before Anki wants them. Both run under the forwarding lock after
  * waiting answers are sent, and skip stubs whose answers are still waiting.
  * Suspended and buried stubs are left alone.
  */
@@ -23,12 +27,12 @@ import {
     dueOnDay,
     type AnkiDue,
     ankiDayNumber,
+    ankiDayStart,
     ankiToday,
     type BunproCounts,
     chunks,
     countsOf,
     hasCountsField,
-    localDate,
     type NoteFields,
     stubFields,
     writeCounts,
@@ -50,10 +54,18 @@ const LAST_RUN_KEY = "syncLastRun";
 const LAST_FULL_KEY = "syncLastFull";
 /** Problems already reported by automatic runs ("reviewId:kind"), so each shows once. */
 const WARNED_KEY = "syncWarned";
-/** Quick checks while the tab is visible. */
+/** Quick checks, in every open Bunpro tab. */
 const POLL_MS = 60 * 1000;
+/** How long a review must be unchanged on Bunpro before new counts count as answers given elsewhere. */
+const SETTLE_MS = 2 * 60 * 1000;
 /** Full checks, across all tabs. */
 const FULL_EVERY_MS = 60 * 60 * 1000;
+/**
+ * A full check also moves items Bunpro releases within this long, if that's
+ * before Anki wants them: the next full check (an hour on, or later in a
+ * throttled tab) would come too late. Only these few, not every stub.
+ */
+const PREEMPT_MS = 70 * 60 * 1000;
 
 /** This tab's sync in progress, if any. */
 let current: Promise<void> | null = null;
@@ -207,9 +219,6 @@ async function sync(
     // Answered while Bunpro was being asked: its count may include an answer
     // the stub gets next, so leave the stub to that answer.
     const answeredMeanwhile = new Set(loadPending().map((p) => p.reviewId));
-    // The later of Anki's and the calendar's today.
-    const nowDate = localDate(now);
-    const lastDay = today > nowDate ? today : nowDate;
 
     /** When Anki next wants the stub; null if its day number is unknown. */
     const ankiDue = (stub: Stub): AnkiDue | null => {
@@ -263,6 +272,14 @@ async function sync(
                     // Answered here while Bunpro was being asked: that answer comes next.
                     if (loadPending().some((p) => p.reviewId === stub.reviewId))
                         continue;
+                    // Bunpro counts an answer a moment before this browser hears of
+                    // it; one given here reaches the stub within seconds. Only a
+                    // review left unchanged for a while has answers from elsewhere.
+                    if (
+                        review.updatedAt !== null &&
+                        now - review.updatedAt < SETTLE_MS
+                    )
+                        continue;
                     await bringIn(
                         stub,
                         review,
@@ -284,14 +301,23 @@ async function sync(
             }
 
             const when = ankiDue(stub);
-            const dueInAnki =
-                due.has(stub.cardId) ||
-                (when?.kind === "day" && when.date <= lastDay);
+            const dueInAnki = due.has(stub.cardId);
             const next =
                 review.nextReview === null
                     ? null
                     : Date.parse(review.nextReview);
             const dueOnBunpro = next !== null && next <= now;
+            // Rule 2 ahead of time: released soon, but before Anki wants it.
+            const releasedEarlySoon =
+                full &&
+                !dueInAnki &&
+                next !== null &&
+                next - now < PREEMPT_MS &&
+                when !== null &&
+                next <
+                    (when.kind === "day"
+                        ? await ankiDayStart(when.date)
+                        : when.at);
 
             if (dueInAnki && !dueOnBunpro) {
                 // Rule 1.
@@ -304,7 +330,7 @@ async function sync(
                 }
                 await setStreak(review.id, review.streak - 1);
                 made.push(stub.name);
-            } else if (!dueInAnki && dueOnBunpro) {
+            } else if (!dueInAnki && (dueOnBunpro || releasedEarlySoon)) {
                 // Rule 2.
                 if (!when) {
                     problems.push({
@@ -317,7 +343,6 @@ async function sync(
                     { type: stub.type, id: stub.id },
                     review.id,
                     when,
-                    today,
                 );
                 moved.push(
                     parked.nextReview
@@ -448,17 +473,16 @@ const isReviewPage = (path: string) =>
 
 /**
  * On load, on every path change, when the tab becomes visible, and every
- * minute while it is visible. A quick check is cheap when nothing is due:
- * a couple of Anki requests; Bunpro is asked only about stubs due in Anki.
- * Hidden tabs don't poll.
+ * minute, hidden or not: a background tab keeps Bunpro in step while you
+ * review on another device (browsers slow background timers, but they run).
+ * A quick check is cheap when nothing is due: a couple of Anki requests;
+ * Bunpro is asked only about stubs due in Anki.
  */
 export function watchSyncDue(): void {
     const run = () => void syncDue();
     run();
     onPathChange(run);
-    setInterval(() => {
-        if (document.visibilityState === "visible") run();
-    }, POLL_MS);
+    setInterval(run, POLL_MS);
     document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "visible") run();
     });

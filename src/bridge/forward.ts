@@ -29,7 +29,7 @@ import { pausedForAccount } from "@/bunpro/account";
 import type { BunproAnswer } from "@/bunpro/answers";
 import type { ReviewState } from "@/bunpro/items";
 
-import { bridgeLesson } from "./autoBridge";
+import { bridgeLesson, takeLesson } from "./autoBridge";
 import { followAnki } from "./repark";
 import {
     loadLink,
@@ -101,9 +101,15 @@ export function afterAnswers<T>(task: () => Promise<T>): Promise<T> {
  */
 export function forwardAnswer(answer: BunproAnswer): void {
     if (!loadLink()) return;
+    const lesson = takeLesson(answer.reviewId);
     savePending([
         ...loadPending(),
-        { reviewId: answer.reviewId, correct: answer.correct, at: answer.at },
+        {
+            reviewId: answer.reviewId,
+            correct: answer.correct,
+            at: answer.at,
+            ...(lesson ? { lesson } : {}),
+        },
     ]);
     enqueue(flushPending);
 }
@@ -154,7 +160,7 @@ async function forward(answer: PendingAnswer): Promise<boolean> {
         stub = await findStubByReviewId(link, answer.reviewId);
         if (!stub) {
             // Not bridged; a new lesson may get its stub now.
-            await bridgeLesson(answer.reviewId, answer.correct);
+            await bridgeLesson(answer.reviewId, answer.correct, answer.lesson);
             return true;
         }
         const result = await applyToStub(

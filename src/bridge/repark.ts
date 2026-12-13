@@ -1,11 +1,13 @@
 /**
- * Re-parking: move the Bunpro item to the lowest stage whose interval reaches
- * Anki's due date, counted from now, so Bunpro doesn't show it before Anki
- * wants it; capped at PARK_MAX_STAGE (an interval past 176 d is parked again
- * when Bunpro brings it back). Syncing makes it due on Bunpro when the stub
- * comes due.
+ * Re-parking: move the Bunpro item to the lowest stage whose next review,
+ * counted from now and floored to Bunpro's 3 AM, isn't before Anki wants it:
+ * the start of Anki's day on the due date ("Next day starts at", e.g. 4 AM),
+ * or a learning step's time. Bunpro's 3 AM on the due date is too early for a
+ * 4 AM rollover, so that takes the next stage. Capped at PARK_MAX_STAGE (an
+ * interval past 176 d is parked again when Bunpro brings it back). Syncing
+ * makes it due on Bunpro when the stub comes due.
  */
-import { type AnkiDue, cardState, daysBetween, localDate } from "@/anki/stubs";
+import { ankiDayStart, type AnkiDue, cardState } from "@/anki/stubs";
 import { fetchReviewsFor, type ReviewState } from "@/bunpro/items";
 import { isReviewableType, type ReviewableType } from "@/bunpro/reviews";
 import { PARK_MAX_STAGE, STAGE_SECONDS } from "@/bunpro/stages";
@@ -20,9 +22,6 @@ function stageForSeconds(seconds: number): number {
     return PARK_MAX_STAGE;
 }
 
-/** Lowest stage whose interval is at least `days` days, up to PARK_MAX_STAGE. */
-const stageFor = (days: number) => stageForSeconds(days * 86_400);
-
 interface Reparked {
     stage: number;
     nextReview: string | null;
@@ -32,26 +31,18 @@ export async function repark(
     item: { type: ReviewableType; id: number },
     reviewId: number,
     due: AnkiDue,
-    /** Anki's today, "YYYY-MM-DD". */
-    ankiToday: string,
 ): Promise<Reparked> {
     const current = await reviewOf(item, reviewId);
-    let stage =
-        due.kind === "day"
-            ? stageFor(daysBetween(ankiToday, due.date))
-            : stageForSeconds((due.at - Date.now()) / 1000);
-    // Bunpro's next review before Anki's: by calendar day, or by time for a step.
-    const early = (next: string) =>
-        due.kind === "day"
-            ? localDate(Date.parse(next)) < due.date
-            : Date.parse(next) < due.at;
+    const wanted = due.kind === "day" ? await ankiDayStart(due.date) : due.at;
+    let stage = stageForSeconds((wanted - Date.now()) / 1000);
+    const early = (next: string) => Date.parse(next) < wanted;
 
     // Only a raise sets next_review from now; drop below first if needed.
     if (current.streak >= stage) await setStreak(reviewId, stage - 1);
     await setStreak(reviewId, stage);
     let after = await reviewOf(item, reviewId);
 
-    // Bunpro floors to its review hour; if that lands before Anki's date, go one higher.
+    // Bunpro floors to its review hour; if that lands before Anki wants it, go one higher.
     while (
         stage < PARK_MAX_STAGE &&
         after.nextReview !== null &&
@@ -111,7 +102,7 @@ export async function followAnki(
     label: string,
     correct: boolean,
 ): Promise<string> {
-    const { type, interval, due, today } = await cardState(stub.cardId);
+    const { type, interval, due } = await cardState(stub.cardId);
     let bunpro = "";
     if (correct && due && isReviewableType(stub.reviewableType)) {
         try {
@@ -119,7 +110,6 @@ export async function followAnki(
                 { type: stub.reviewableType, id: stub.reviewableId },
                 reviewId,
                 due,
-                today,
             );
             bunpro = ` · Bunpro stage ${parked.stage}${parked.nextReview ? `, next ${formatDay(parked.nextReview)}` : ""}`;
         } catch (error) {

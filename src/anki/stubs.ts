@@ -42,15 +42,34 @@ export async function ankiToday(): Promise<string> {
     return day;
 }
 
+/**
+ * When Anki's day `date` ("YYYY-MM-DD") starts: that date at Anki's "Next day
+ * starts at" hour (read from Anki's next rollover), in local time.
+ */
+export async function ankiDayStart(date: string): Promise<number> {
+    const { nextDayAt } = await ankiRpc<{ nextDayAt: string }>(
+        "statistics.getToday",
+    );
+    const rollover = new Date(nextDayAt);
+    const [y, m, d] = date.split("-").map(Number);
+    return new Date(
+        y,
+        m - 1,
+        d,
+        rollover.getHours(),
+        rollover.getMinutes(),
+    ).getTime();
+}
+
 /** A time's calendar date in the browser's (the user's) time zone. */
-export function localDate(time: number): string {
+function localDate(time: number): string {
     const d = new Date(time);
     const pad = (n: number) => String(n).padStart(2, "0");
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 /** Whole days from one calendar date to another. */
-export const daysBetween = (from: string, to: string) =>
+const daysBetween = (from: string, to: string) =>
     Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS);
 
 /** A calendar date `days` after `date`. */

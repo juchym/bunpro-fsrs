@@ -69,6 +69,8 @@ export interface ReviewState {
     accuracy: number;
     /** Master+: comes back every recurring interval, whatever Anki says. */
     recurringMastered: boolean;
+    /** When Bunpro last changed the review (an answer or a stage change), ms; null if not given. */
+    updatedAt: number | null;
 }
 
 const HydrateResponse = z.object({
@@ -84,6 +86,7 @@ const HydrateResponse = z.object({
                 accuracy: z.nullish(z.number()),
                 is_recurring_mastered: z.nullish(z.boolean()),
                 complete: z.nullish(z.boolean()),
+                updated_at: z.nullish(z.string()),
             }),
         }),
     ),
@@ -144,6 +147,7 @@ export async function fetchReviewsFor(
                 timesStudied: a.times_studied ?? 0,
                 accuracy: a.accuracy ?? 100,
                 recurringMastered: a.is_recurring_mastered ?? false,
+                updatedAt: a.updated_at ? Date.parse(a.updated_at) : null,
             });
         }
     }

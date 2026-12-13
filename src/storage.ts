@@ -56,6 +56,19 @@ const PendingAnswerSchema = z.object({
     reviewId: z.number(),
     correct: z.boolean(),
     at: z.number(),
+    /**
+     * For a lesson answer: the item and its quiz misses, as the capturing tab
+     * saw them, so any tab sending it can bridge the lesson.
+     */
+    lesson: z.optional(
+        z.object({
+            type: z.enum(["GrammarPoint", "Vocab"]),
+            id: z.number(),
+            title: z.string(),
+            slug: z.string(),
+            misses: z.number(),
+        }),
+    ),
 });
 export type PendingAnswer = z.infer<typeof PendingAnswerSchema>;
 
