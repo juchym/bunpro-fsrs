@@ -16,5 +16,12 @@ export default defineConfig({
         include: ["test/**/*.test.ts"],
         setupFiles: ["test/fakes/browser.ts"],
         environment: "node",
+        // `pnpm coverage`: which lines and branches no test runs.
+        coverage: {
+            provider: "v8",
+            include: ["src/**"],
+            reporter: ["text-summary", "text", "html"],
+            reportsDirectory: "coverage",
+        },
     },
 });

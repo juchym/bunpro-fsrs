@@ -1,3 +1,11 @@
 packages:
   # ESLint and the TypeScript 6.0 it runs on (see its package.json).
   - tools/eslint
+
+packageExtensions:
+  # dependency-cruiser imports `typescript` from its own folder, which would
+  # resolve to the project's TypeScript 7.0 (no JS API, unsupported). Give it
+  # the 6.0 that ESLint uses (tools/eslint).
+  dependency-cruiser:
+    dependencies:
+      typescript: ~6.0.3

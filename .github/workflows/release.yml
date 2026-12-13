@@ -16,6 +16,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm knip
+      - run: pnpm depcruise
       - run: pnpm test
       - run: pnpm build
       - uses: softprops/action-gh-release@v3

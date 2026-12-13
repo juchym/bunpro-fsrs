@@ -1,10 +1,11 @@
 {
   "name": "@bunpro-fsrs/eslint",
-  "description": "ESLint for the project. typescript-eslint needs TypeScript's JS API (< 6.1), which the project's native TypeScript 7 doesn't have, so linting gets its own TypeScript 6.0 here.",
+  "description": "ESLint and dependency-cruiser for the project. typescript-eslint and dependency-cruiser need TypeScript's JS API (< 6.1), which the project's native TypeScript 7 doesn't have, so they get their own TypeScript 6.0 here.",
   "private": true,
   "type": "module",
   "exports": "./eslint.config.js",
   "devDependencies": {
+    "dependency-cruiser": "^18.9.1",
     "eslint": "^9.39.5",
     "eslint-config-preact": "^2.0.0",
     "typescript": "~6.0.3",

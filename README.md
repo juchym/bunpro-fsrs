@@ -123,11 +123,14 @@ pnpm typecheck
 pnpm lint       # ESLint: eslint-config-preact + typescript-eslint
 pnpm test       # Vitest: syncing and forwarding against fake Bunpro and Anki
 pnpm knip       # unused files, exports and dependencies
+pnpm depcruise  # the layers: bunpro/ < anki/ < bridge/ < ui/, no cycles
+pnpm coverage   # which lines no test runs (coverage/index.html)
+pnpm mutate     # Stryker: which code changes no test notices (reports/mutation/)
 pnpm format
 ```
 
-ESLint lives in `tools/eslint`, a workspace package with its own TypeScript 6.0:
-typescript-eslint needs TypeScript's JS API (< 6.1), which the project's native
+ESLint and dependency-cruiser live in `tools/eslint`, a workspace package with its own
+TypeScript 6.0: they need TypeScript's JS API (< 6.1), which the project's native
 TypeScript 7 doesn't have. `tsc` and `pnpm typecheck` stay on TypeScript 7.
 
 After a change to the userscript header (`@connect`, `@grant`, …), restart `pnpm dev`,

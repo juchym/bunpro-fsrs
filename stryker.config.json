@@ -1,0 +1,17 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "plugins": ["@stryker-mutator/vitest-runner"],
+  "testRunner": "vitest",
+  "vitest": {
+    "configFile": "test/vitest.config.ts"
+  },
+  "mutate": ["src/bridge/**/*.ts", "src/anki/stubs.ts", "src/schema.ts"],
+  "reporters": ["clear-text", "progress", "html"],
+  "htmlReporter": {
+    "fileName": "reports/mutation/index.html"
+  },
+  "concurrency": 4,
+  "tempDirName": ".stryker-tmp",
+  "tsconfigFile": "no-tsconfig-rewrite.json",
+  "tsconfigFile_comment": "tsconfigFile names no file on purpose: Stryker would rewrite tsconfig.json with TypeScript's JS API, which TypeScript 7 lacks, and this tsconfig needs no rewriting (no extends or references)."
+}
