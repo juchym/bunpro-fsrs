@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.2
 
 - Shorter texts in Settings and the item and deck panels. Settings links to the
   README's _Things to know_ instead of repeating it, and shows the linked deck and note
