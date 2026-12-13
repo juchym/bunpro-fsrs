@@ -27,7 +27,7 @@ import {
     saveLink,
 } from "@/storage";
 
-import { Failed } from "./Failed";
+import { Buttons, CLOSE_ANKI, Failed, Problems } from "./kit";
 import { LinkExisting } from "./LinkExisting";
 import { plural } from "@/util";
 
@@ -75,7 +75,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
                         <SyncCheck />
                         <Caveats />
                         <AutoBridgeSettings />
-                        <div class="buttons">
+                        <Buttons>
                             <button onClick={() => setUnlinking(true)}>
                                 Unlink…
                             </button>
@@ -85,7 +85,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
                             <button class="primary" onClick={onClose}>
                                 Close
                             </button>
-                        </div>
+                        </Buttons>
                     </>
                 )
             )}
@@ -137,11 +137,10 @@ function Unlink({
                 deck again (Link existing); answers given on Bunpro meanwhile
                 won't be in Anki. Or delete {stubs} with their review history.
                 The deck, its preset and the note type stay in Anki either way,
-                so Link existing can link the deck again later. Close Anki's
-                Browser and editor first.
+                so Link existing can link the deck again later. {CLOSE_ANKI}
             </p>
             {error && <p class="error">{error}</p>}
-            <div class="buttons">
+            <Buttons>
                 <button disabled={busy} onClick={onCancel}>
                     Cancel
                 </button>
@@ -153,6 +152,7 @@ function Unlink({
                     Unlink, keep stubs
                 </button>
                 <button
+                    class="danger"
                     disabled={busy || count === null}
                     onClick={() => void unlink(true)}
                 >
@@ -160,7 +160,7 @@ function Unlink({
                         ? "Unlinking…"
                         : `Unlink and delete ${count === null ? "… stubs" : plural(count, "stub")}`}
                 </button>
-            </div>
+            </Buttons>
         </>
     );
 }
@@ -456,12 +456,12 @@ function CreateNew({ onDone, onCancel }: SetupProps) {
                 ) : (
                     <>
                         <p class="error">{phase.message}</p>
-                        <div class="buttons">
+                        <Buttons>
                             <button onClick={onCancel}>Close</button>
                             <button class="primary" onClick={check}>
                                 Start over
                             </button>
-                        </div>
+                        </Buttons>
                     </>
                 )}
             </>
@@ -501,9 +501,7 @@ function CreateNew({ onDone, onCancel }: SetupProps) {
 
     return (
         <form onSubmit={(event) => void submit(event)}>
-            <p class="note">
-                Close Anki's Browser and any editor windows before continuing.
-            </p>
+            <p class="note">{CLOSE_ANKI}</p>
             <p>Creates a new deck, preset and note type for the stub cards.</p>
 
             <label for="deck">Deck name</label>
@@ -566,22 +564,16 @@ function CreateNew({ onDone, onCancel }: SetupProps) {
                 </div>
             )}
 
-            {problems.length > 0 && (
-                <ul class="error">
-                    {problems.map((p, i) => (
-                        <li key={i}>{p}</li>
-                    ))}
-                </ul>
-            )}
+            <Problems items={problems} />
 
-            <div class="buttons">
+            <Buttons>
                 <button type="button" onClick={onCancel}>
                     Cancel
                 </button>
                 <button type="submit" class="primary">
                     Create
                 </button>
-            </div>
+            </Buttons>
         </form>
     );
 }

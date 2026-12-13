@@ -10,7 +10,7 @@ import {
 import { signedIn } from "@/bunpro/api";
 import type { AnkiLink } from "@/storage";
 
-import { Failed } from "./Failed";
+import { Buttons, Failed, Problems } from "./kit";
 
 type Phase =
     | { kind: "loading" }
@@ -107,7 +107,7 @@ export function LinkExisting({
                         ))}
                     </select>
                     {phase.error && <p class="error">{phase.error}</p>}
-                    <div class="buttons">
+                    <Buttons>
                         <button onClick={onCancel}>Cancel</button>
                         <button
                             class="primary"
@@ -116,7 +116,7 @@ export function LinkExisting({
                         >
                             Check
                         </button>
-                    </div>
+                    </Buttons>
                 </>
             );
         case "result":
@@ -146,11 +146,7 @@ function Result({
     return (
         <>
             {blocked ? (
-                <ul class="error">
-                    {check.problems.map((p, i) => (
-                        <li key={i}>{p}</li>
-                    ))}
-                </ul>
+                <Problems items={check.problems} />
             ) : (
                 <ul>
                     <li>
@@ -184,12 +180,12 @@ function Result({
                 </details>
             )}
             {error && <p class="error">{error}</p>}
-            <div class="buttons">
+            <Buttons>
                 <button onClick={onBack}>Back</button>
                 <button class="primary" disabled={blocked} onClick={onLink}>
                     Link
                 </button>
-            </div>
+            </Buttons>
         </>
     );
 }

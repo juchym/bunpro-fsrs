@@ -1,17 +1,35 @@
 /** Helpers for living inside Bunpro's page. */
+import CSS from "./styles.css?inline";
 
 /**
- * Appends a host element with a shadow root holding `css` and `child`, so
- * Bunpro's styles don't leak in (or ours out). Returns the host.
+ * Appends a host element with a shadow root holding our stylesheet and
+ * `child`, so Bunpro's styles don't leak in (or ours out). Returns the host.
  */
-export function mountShadow(id: string, css: string, child: HTMLElement) {
+export function mountShadow(id: string, child: HTMLElement) {
     const host = document.createElement("div");
     host.id = id;
+    host.style.colorScheme = bunproIsDark() ? "dark" : "light";
     const style = document.createElement("style");
-    style.textContent = css;
+    style.textContent = CSS;
     host.attachShadow({ mode: "open" }).append(style, child);
     document.body.append(host);
     return host;
+}
+
+/**
+ * Whether Bunpro's theme is dark, from its background colour; it sets native
+ * controls (checkboxes, select menus, scrollbars) to match. Firefox has no
+ * :host-context(), so the stylesheet can't tell by itself.
+ */
+function bunproIsDark(): boolean {
+    const [r = 255, g = 255, b = 255] = getComputedStyle(
+        document.documentElement,
+    )
+        .getPropertyValue("--c-secondary-bg")
+        .trim()
+        .split(/\s+/)
+        .map(Number);
+    return r + g + b < 384;
 }
 
 const listeners: (() => void)[] = [];

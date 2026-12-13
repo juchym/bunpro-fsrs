@@ -21,6 +21,7 @@ import { fetchReviewsFor, itemKey } from "@/bunpro/items";
 import { loadLink, onLinkChanged } from "@/storage";
 
 import { openSettings } from "./dialog";
+import { CLOSE_ANKI, Failed, Panel } from "./kit";
 import { plural } from "@/util";
 
 interface Summary {
@@ -163,15 +164,14 @@ export function DeckBridge({ code }: { code: string }) {
             return <button disabled>{state.step}</button>;
         case "error":
             return (
-                <div class="panel">
-                    <p class="error">{state.message}</p>
-                    <div class="buttons">
-                        <button onClick={() => setState({ kind: "idle" })}>
-                            Close
-                        </button>
-                        <button onClick={check}>Try again</button>
-                    </div>
-                </div>
+                <Panel>
+                    <Failed
+                        message={state.message}
+                        onRetry={check}
+                        onCancel={() => setState({ kind: "idle" })}
+                        cancel="Close"
+                    />
+                </Panel>
             );
         case "summary":
             return (
@@ -191,8 +191,26 @@ export function DeckBridge({ code }: { code: string }) {
             const { summary } = state;
             const n = summary.stubs.length;
             return (
-                <div class="panel">
-                    <h3>Unbridge {summary.deck.title}</h3>
+                <Panel
+                    title={`Unbridge ${summary.deck.title}`}
+                    buttons={
+                        <>
+                            <button
+                                onClick={() =>
+                                    setState({ kind: "summary", summary })
+                                }
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                class="danger"
+                                onClick={() => unbridge(summary)}
+                            >
+                                Delete {plural(n, "stub")}
+                            </button>
+                        </>
+                    }
+                >
                     <p>
                         Deletes {plural(n, "stub")} in Anki, with
                         {n === 1 ? " its" : " their"} review history. Bunpro
@@ -201,25 +219,10 @@ export function DeckBridge({ code }: { code: string }) {
                     </p>
                     <p class="hint">
                         Items in other decks are unbridged too if they're in
-                        this one: a stub belongs to the item, not the deck.
-                        Close Anki's Browser and editor first.
+                        this one: a stub belongs to the item, not the deck.{" "}
+                        {CLOSE_ANKI}
                     </p>
-                    <div class="buttons">
-                        <button
-                            onClick={() =>
-                                setState({ kind: "summary", summary })
-                            }
-                        >
-                            Cancel
-                        </button>
-                        <button
-                            class="primary"
-                            onClick={() => unbridge(summary)}
-                        >
-                            Delete {plural(n, "stub")}
-                        </button>
-                    </div>
-                </div>
+                </Panel>
             );
         }
         case "unbridging":
@@ -232,8 +235,14 @@ export function DeckBridge({ code }: { code: string }) {
             );
         case "finished":
             return (
-                <div class="panel">
-                    <h3>{state.deck.title}</h3>
+                <Panel
+                    title={state.deck.title}
+                    buttons={
+                        <button onClick={() => setState({ kind: "idle" })}>
+                            Close
+                        </button>
+                    }
+                >
                     <p>{state.text}</p>
                     {state.failed && state.failed.length > 0 && (
                         <details>
@@ -249,12 +258,7 @@ export function DeckBridge({ code }: { code: string }) {
                             </ul>
                         </details>
                     )}
-                    <div class="buttons">
-                        <button onClick={() => setState({ kind: "idle" })}>
-                            Close
-                        </button>
-                    </div>
-                </div>
+                </Panel>
             );
     }
 }
@@ -272,8 +276,26 @@ function SummaryPanel({
 }) {
     const toBridge = s.entries.length;
     return (
-        <div class="panel">
-            <h3>Bridge {s.deck.title} to Anki</h3>
+        <Panel
+            title={`Bridge ${s.deck.title} to Anki`}
+            buttons={
+                <>
+                    <button onClick={onCancel}>Cancel</button>
+                    {s.stubs.length > 0 && (
+                        <button onClick={onUnbridge}>Unbridge…</button>
+                    )}
+                    <button
+                        class="primary"
+                        disabled={toBridge === 0}
+                        onClick={onBridge}
+                    >
+                        {toBridge === 0
+                            ? "Nothing to bridge"
+                            : `Bridge ${plural(toBridge, "item")}`}
+                    </button>
+                </>
+            }
+        >
             <table>
                 <tbody>
                     <tr>
@@ -307,23 +329,8 @@ function SummaryPanel({
                 </p>
             )}
             <p class="hint">
-                Deck: {s.deckName}. Close Anki's Browser and editor first.
+                Deck: {s.deckName}. {CLOSE_ANKI}
             </p>
-            <div class="buttons">
-                <button onClick={onCancel}>Cancel</button>
-                {s.stubs.length > 0 && (
-                    <button onClick={onUnbridge}>Unbridge…</button>
-                )}
-                <button
-                    class="primary"
-                    disabled={toBridge === 0}
-                    onClick={onBridge}
-                >
-                    {toBridge === 0
-                        ? "Nothing to bridge"
-                        : `Bridge ${plural(toBridge, "item")}`}
-                </button>
-            </div>
-        </div>
+        </Panel>
     );
 }

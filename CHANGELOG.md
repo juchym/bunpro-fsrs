@@ -7,6 +7,9 @@
   linking rewriting them.
 - Simpler internals: one lookup of Anki's day, one stub shape, shared helpers. No
   change in behaviour otherwise.
+- The panels, notices and Settings look like Bunpro: its font, and the colours of
+  your Bunpro theme (light or dark, and a shop theme's accent) instead of the
+  system's light or dark. Buttons that delete stubs are marked as such.
 
 ## 0.2.0
 

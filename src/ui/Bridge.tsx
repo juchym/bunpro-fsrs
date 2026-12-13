@@ -25,6 +25,7 @@ import { MASTER_STAGE } from "@/bunpro/stages";
 import { loadLink, onLinkChanged } from "@/storage";
 
 import { openSettings } from "./dialog";
+import { CLOSE_ANKI, Failed, Panel } from "./kit";
 
 type State =
     | { kind: "loading" }
@@ -128,12 +129,9 @@ export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
             return <button onClick={openSettings}>Set up Bunpro FSRS</button>;
         case "error":
             return (
-                <div class="panel">
-                    <p class="error">{state.message}</p>
-                    <div class="buttons">
-                        <button onClick={load}>Try again</button>
-                    </div>
-                </div>
+                <Panel>
+                    <Failed message={state.message} onRetry={load} />
+                </Panel>
             );
         case "not-in-reviews":
             return (
@@ -241,8 +239,15 @@ function Stats({
     const { item, stub, review, status } = state;
     const mismatch = review !== null && review.id !== stub.reviewId;
     return (
-        <div class="panel">
-            <h3>{item.title} in Anki</h3>
+        <Panel
+            title={`${item.title} in Anki`}
+            buttons={
+                <>
+                    <button onClick={onUnbridge}>Unbridge…</button>
+                    <button onClick={onClose}>Close</button>
+                </>
+            }
+        >
             <table>
                 <tbody>
                     <BunproRow review={review} />
@@ -279,11 +284,7 @@ function Stats({
                     (Settings → Sync now).
                 </p>
             )}
-            <div class="buttons">
-                <button onClick={onUnbridge}>Unbridge…</button>
-                <button onClick={onClose}>Close</button>
-            </div>
-        </div>
+        </Panel>
     );
 }
 
@@ -298,8 +299,17 @@ function ConfirmUnbridge({
 }) {
     const { item, review } = state;
     return (
-        <div class="panel">
-            <h3>Unbridge {item.title}</h3>
+        <Panel
+            title={`Unbridge ${item.title}`}
+            buttons={
+                <>
+                    <button onClick={onCancel}>Cancel</button>
+                    <button class="danger" onClick={onUnbridge}>
+                        Delete stub
+                    </button>
+                </>
+            }
+        >
             <table>
                 <tbody>
                     <BunproRow review={review} />
@@ -315,14 +325,8 @@ function ConfirmUnbridge({
                     unless you reset it.
                 </p>
             )}
-            <p class="hint">Close Anki's Browser and editor first.</p>
-            <div class="buttons">
-                <button onClick={onCancel}>Cancel</button>
-                <button class="primary" onClick={onUnbridge}>
-                    Delete stub
-                </button>
-            </div>
-        </div>
+            <p class="hint">{CLOSE_ANKI}</p>
+        </Panel>
     );
 }
 
@@ -337,8 +341,17 @@ function Confirm({
 }) {
     const { item, review, plan, deckName } = state;
     return (
-        <div class="panel">
-            <h3>Bridge {item.title} to Anki</h3>
+        <Panel
+            title={`Bridge ${item.title} to Anki`}
+            buttons={
+                <>
+                    <button onClick={onCancel}>Cancel</button>
+                    <button class="primary" onClick={onCreate}>
+                        Create stub
+                    </button>
+                </>
+            }
+        >
             <table>
                 <tbody>
                     <BunproRow review={review} />
@@ -368,14 +381,8 @@ function Confirm({
                 </p>
             )}
             <p class="hint">
-                Deck: {deckName}. Close Anki's Browser and editor first.
+                Deck: {deckName}. {CLOSE_ANKI}
             </p>
-            <div class="buttons">
-                <button onClick={onCancel}>Cancel</button>
-                <button class="primary" onClick={onCreate}>
-                    Create stub
-                </button>
-            </div>
-        </div>
+        </Panel>
     );
 }

@@ -9,31 +9,6 @@ import { parseItemPath } from "@/bunpro/items";
 import { Bridge } from "./Bridge";
 import { DeckBridge } from "./DeckBridge";
 import { mountShadow, onPathChange } from "./page";
-import { DIALOG_CSS } from "./styles";
-
-const BRIDGE_CSS = `
-.bridge {
-    position: fixed;
-    left: 16px;
-    bottom: 16px;
-    z-index: 2147483000;
-    color-scheme: light dark;
-    font: 14px/1.45 system-ui, sans-serif;
-    color: CanvasText;
-    max-width: min(420px, calc(100vw - 32px));
-}
-.panel {
-    background: Canvas;
-    border: 1px solid color-mix(in srgb, CanvasText 20%, transparent);
-    border-radius: 10px;
-    padding: 12px 16px;
-    box-shadow: 0 6px 24px rgb(0 0 0 / 0.25);
-}
-h3 { margin: 0 0 8px; font-size: 16px; }
-table { border-collapse: collapse; }
-th { text-align: left; vertical-align: top; padding: 2px 12px 2px 0; white-space: nowrap; }
-td { padding: 2px 0; }
-`;
 
 let host: HTMLElement | null = null;
 let container: HTMLElement | null = null;
@@ -61,11 +36,7 @@ function update() {
     if (!host) {
         container = document.createElement("div");
         container.className = "bridge";
-        host = mountShadow(
-            "bunpro-fsrs-bridge",
-            DIALOG_CSS + BRIDGE_CSS,
-            container,
-        );
+        host = mountShadow("bunpro-fsrs-bridge", container);
     }
     render(
         item ? (

@@ -3,36 +3,11 @@ import { mountShadow } from "./page";
 
 let box: HTMLElement | null = null;
 
-const CSS = `
-:host { all: initial; }
-.notices {
-    position: fixed;
-    left: 16px;
-    bottom: 64px;
-    z-index: 2147483000;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    max-width: min(420px, calc(100vw - 32px));
-    font: 14px/1.4 system-ui, sans-serif;
-    color-scheme: light dark;
-}
-.notice {
-    padding: 8px 12px;
-    border-radius: 8px;
-    background: Canvas;
-    color: CanvasText;
-    border-left: 4px solid #2f9e44;
-    box-shadow: 0 4px 16px rgb(0 0 0 / 0.25);
-}
-.notice.warn { border-left-color: #e9a400; }
-`;
-
 function container(): HTMLElement {
     if (box?.isConnected) return box;
     box = document.createElement("div");
     box.className = "notices";
-    mountShadow("bunpro-fsrs-notices", CSS, box);
+    mountShadow("bunpro-fsrs-notices", box);
     return box;
 }
 

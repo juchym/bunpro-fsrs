@@ -3,7 +3,6 @@ import { render } from "preact";
 
 import { mountShadow } from "./page";
 import { Settings } from "./Settings";
-import { DIALOG_CSS } from "./styles";
 
 let open = false;
 
@@ -12,7 +11,7 @@ export function openSettings(): void {
     open = true;
 
     const dialog = document.createElement("dialog");
-    const host = mountShadow("bunpro-fsrs-settings", DIALOG_CSS, dialog);
+    const host = mountShadow("bunpro-fsrs-settings", dialog);
 
     const close = () => {
         render(null, dialog);
