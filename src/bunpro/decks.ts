@@ -3,7 +3,7 @@
  * deck pages use. The deck code from the
  * page URL (`/decks/{code}/{slug}`) works as the deck's ID.
  */
-import { z } from "zod/mini";
+import * as z from "@/schema";
 
 import { bunproRequest, BunproError } from "./api";
 import type { Item } from "./items";

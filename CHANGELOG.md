@@ -10,6 +10,8 @@
 - The panels, notices and Settings look like Bunpro: its font, and the colours of
   your Bunpro theme (light or dark, and a shop theme's accent) instead of the
   system's light or dark. Buttons that delete stubs are marked as such.
+- About a quarter smaller (162 → 124 KB): a small built-in validator replaces zod,
+  checking Bunpro's and Anki's data the same way.
 
 ## 0.2.0
 

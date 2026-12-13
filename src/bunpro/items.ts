@@ -1,5 +1,5 @@
 /** One item and the user's review of it. */
-import { z } from "zod/mini";
+import * as z from "@/schema";
 
 import { bunproRequest, BunproError } from "./api";
 import { isReviewableType, type ReviewableType } from "./reviews";

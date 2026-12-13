@@ -3,7 +3,7 @@
  * account isn't used with another (answers would go nowhere, and auto-bridged
  * lessons would land in the wrong deck).
  */
-import { z } from "zod/mini";
+import * as z from "@/schema";
 
 import { bunproRequest } from "./api";
 import { type AnkiLink, saveLink } from "@/storage";

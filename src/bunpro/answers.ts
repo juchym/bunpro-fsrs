@@ -11,7 +11,7 @@
  * sandbox. It reports answers with a DOM event whose detail is a JSON string,
  * which crosses the boundary in every userscript manager.
  */
-import { z } from "zod/mini";
+import * as z from "@/schema";
 
 const EVENT = "bunpro-fsrs:answer";
 const LESSON_EVENT = "bunpro-fsrs:lessons";

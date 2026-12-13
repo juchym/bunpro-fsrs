@@ -6,7 +6,7 @@
  * ease chosen so Anki's SM-2 → FSRS conversion gives the difficulty replayed
  * from Bunpro's pass/fail counts.
  */
-import { z } from "zod/mini";
+import * as z from "@/schema";
 
 import { anki, ankiMulti, ankiRpc, AnkiError } from "./connect";
 import { Fsrs6 } from "./fsrs";

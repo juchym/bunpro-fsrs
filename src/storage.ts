@@ -1,5 +1,5 @@
 /** Script settings in Tampermonkey's storage. Anki stays the source of truth. */
-import { z } from "zod/mini";
+import * as z from "@/schema";
 import { GM_getValue, GM_setValue } from "$";
 
 import { REVIEWABLE_TYPES } from "@/bunpro/reviews";

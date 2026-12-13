@@ -27,8 +27,7 @@
     }
   },
   "dependencies": {
-    "preact": "^11.3.0",
-    "zod": "^4.6.7"
+    "preact": "^11.3.0"
   },
   "devDependencies": {
     "@preact/preset-vite": "^2.10.6",
