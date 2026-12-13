@@ -1,0 +1,45 @@
+/** Loads the script's modules afresh (a new page load), linked to the fake Anki. */
+import { vi } from "vitest";
+
+import { world } from "./fakes/world";
+
+export const LINK = {
+    deckId: 1,
+    deckName: "Bunpro",
+    noteTypeId: 2,
+    noteTypeName: "Bunpro stub",
+    linkedAt: "2026-12-11T00:00:00.000Z",
+    bunproUserId: 1,
+    bunproUsername: "user1",
+};
+
+export async function load() {
+    vi.resetModules();
+    const [sync, forward, storage, autoBridge] = await Promise.all([
+        import("@/bridge/syncDue"),
+        import("@/bridge/forward"),
+        import("@/storage"),
+        import("@/bridge/autoBridge"),
+    ]);
+    if (!storage.loadLink()) storage.saveLink(LINK, { quiet: true });
+    const full = () => sync.syncDue({ manual: true, quiet: true });
+    /** An automatic run within the hour after a full check: a quick check. */
+    const quick = () => {
+        world().gm.set("syncLastFull", Date.now());
+        return sync.syncDue({ quiet: true });
+    };
+    /** Waits until waiting answers have been sent (as far as they can be). */
+    const settled = () => forward.afterAnswers(async () => {});
+    return {
+        ...sync,
+        ...forward,
+        ...storage,
+        ...autoBridge,
+        full,
+        quick,
+        settled,
+    };
+}
+
+export const texts = (reports: { text: string }[]) =>
+    reports.map((r) => r.text).join(" | ");

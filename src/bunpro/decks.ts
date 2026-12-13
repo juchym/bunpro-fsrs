@@ -1,6 +1,6 @@
 /**
  * Bunpro decks: what a deck page shows, read through the same API Bunpro's
- * deck pages and wk_anki's fetch_bunpro_deck.py use. The deck code from the
+ * deck pages use. The deck code from the
  * page URL (`/decks/{code}/{slug}`) works as the deck's ID.
  */
 import { z } from "zod/mini";
@@ -12,8 +12,6 @@ import { isReviewableType } from "./reviews";
 export interface DeckInfo {
     code: string;
     title: string;
-    vocabCount: number;
-    grammarCount: number;
 }
 
 const DeckResponse = z.object({
@@ -22,8 +20,6 @@ const DeckResponse = z.object({
             attributes: z.object({
                 deck_code: z.string(),
                 title: z.string(),
-                vocab_count: z.nullish(z.number()),
-                grammar_count: z.nullish(z.number()),
             }),
         }),
     }),
@@ -41,8 +37,6 @@ export async function fetchDeck(code: string): Promise<DeckInfo> {
     return {
         code: a.deck_code,
         title: a.title,
-        vocabCount: a.vocab_count ?? 0,
-        grammarCount: a.grammar_count ?? 0,
     };
 }
 

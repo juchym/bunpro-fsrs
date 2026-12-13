@@ -1,6 +1,6 @@
 /**
  * The parts of FSRS-6 needed to give a new stub a memory state, ported from
- * ~/Japanese/wk_anki/lib/schedule.py (Fsrs6), which follows fsrs-rs model_v6.rs.
+ * fsrs-rs (model_v6.rs).
  *
  * Anki derives a card's FSRS memory from its SM-2 interval and ease on the
  * first answer (memory_state_from_sm2). `easeFor` inverts that, so the stub
@@ -74,7 +74,7 @@ export class Fsrs6 {
 
 const clampD = (d: number) => Math.min(10, Math.max(1, d));
 
-/** Python's round(): halves go to the even neighbour. Keeps parity with wk_anki. */
+/** Python's round(): halves go to the even neighbour, as in the port this was checked against. */
 function pyRound(x: number): number {
     const floor = Math.floor(x);
     const diff = x - floor;

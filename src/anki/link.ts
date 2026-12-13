@@ -140,7 +140,7 @@ export async function checkDeck(deck: {
     // 3. FSRS: checked by checkAccess above. The preset is the user's (steps,
     // retention, parameters): the bridge follows whatever Anki schedules.
 
-    // 5. Bunpro's Master+ (a note only; reading it may fail harmlessly).
+    // 4. Bunpro's Master+ (a note only; reading it may fail harmlessly).
     const masterPlus = await masterPlusWarning().catch(() => null);
     if (masterPlus) check.warnings.push(masterPlus);
     return check;

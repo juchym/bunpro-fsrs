@@ -4,15 +4,14 @@
  * 1. Due in Anki → reviewable on Bunpro now: lower the item one stage
  *    (lowering makes it due at once; tested 2026-12-04/11).
  * 2. Not due in Anki → not reviewable on Bunpro: re-park it to Anki's due date.
- * 3. Every Bunpro answer reaches Anki: answers the stub never got (given in the
- *    on another device or browser) show as higher Bunpro counts; they're answered in
- *    Anki first, late (Anki dates them now).
+ * 3. Every Bunpro answer reaches Anki: answers the stub never got (given on
+ *    another device or browser) show as higher Bunpro counts; they're answered
+ *    in Anki first, late (Anki dates them now).
  *
  * "Due in Anki" is Anki's own `is:due` (reviews due on Anki's day, which starts
  * at its "Next day starts at" hour; steps within the learn-ahead). Nothing
- * else counts: an earlier version also counted the calendar date and, after
- * midnight, made the next Anki day's items due (2026-12-13 00:25, 32 items).
- * Re-parking keeps Bunpro's 3 AM release from coming before Anki's day starts
+ * else counts: never the calendar date, which after midnight is already Anki's
+ * next day. Re-parking keeps Bunpro's 3 AM release from coming before Anki's day starts
  * (repark.ts), so rule 1 makes items due when Anki's day begins.
  *
  * A quick check (every minute) looks at stubs due in Anki:
@@ -23,6 +22,7 @@
  * Suspended and buried stubs are left alone.
  */
 import { anki } from "@/anki/connect";
+import { COUNTS_FIELD } from "@/anki/stub";
 import {
     dueOnDay,
     type AnkiDue,
@@ -32,7 +32,6 @@ import {
     type BunproCounts,
     chunks,
     countsOf,
-    hasCountsField,
     type NoteFields,
     stubFields,
     writeCounts,
@@ -42,7 +41,7 @@ import { fetchReviewsFor, type ReviewState } from "@/bunpro/items";
 import { isReviewableType, type ReviewableType } from "@/bunpro/reviews";
 import { setStreak } from "@/bunpro/streak";
 import { GM_getValue, GM_setValue } from "$";
-import { loadLink, loadPending } from "@/storage";
+import { type AnkiLink, loadLink, loadPending } from "@/storage";
 import { notify } from "@/ui/notice";
 import { onPathChange } from "@/ui/page";
 import { refreshDueCounts } from "@/bunpro/answers";
@@ -54,6 +53,7 @@ const LAST_RUN_KEY = "syncLastRun";
 const LAST_FULL_KEY = "syncLastFull";
 /** Problems already reported by automatic runs ("reviewId:kind"), so each shows once. */
 const WARNED_KEY = "syncWarned";
+const NO_FIELD = "noCountsField";
 /** Quick checks, in every open Bunpro tab. */
 const POLL_MS = 60 * 1000;
 /** How long a review must be unchanged on Bunpro before new counts count as answers given elsewhere. */
@@ -127,9 +127,7 @@ export async function syncDue(
     } else if (await pausedForAccount(link, (text) => report("warn", text))) {
         return reports;
     }
-    const run = afterAnswers(() =>
-        sync(link.noteTypeId, !!options.manual, report, link),
-    );
+    const run = afterAnswers(() => sync(link, !!options.manual, report));
     const mine = run.then(
         () => undefined,
         () => undefined,
@@ -152,16 +150,15 @@ export async function syncDue(
 }
 
 async function sync(
-    noteTypeId: number,
+    link: AnkiLink,
     manual: boolean,
     report: (kind: SyncReport["kind"], text: string) => void,
-    link: NonNullable<ReturnType<typeof loadLink>>,
 ): Promise<void> {
     const now = Date.now();
     // Decided under the lock, so tabs share one full check an hour.
     const full =
         manual || now - GM_getValue<number>(LAST_FULL_KEY, 0) > FULL_EVERY_MS;
-    const active = `mid:${noteTypeId} -is:suspended -is:buried`;
+    const active = `mid:${link.noteTypeId} -is:suspended -is:buried`;
     const due = new Set(
         await anki<number[]>("findCards", { query: `${active} is:due` }),
     );
@@ -188,6 +185,17 @@ async function sync(
                 fields: NoteFields;
             }[]
         >("cardsInfo", { cards: batch });
+        if (info.some((card) => !(COUNTS_FIELD in card.fields))) {
+            // Note types from before 0.2.0 may lack it; nothing syncs without it.
+            const warned = GM_getValue<string[]>(WARNED_KEY, []);
+            if (manual || !warned.includes(NO_FIELD))
+                report(
+                    "warn",
+                    `Not synced: the note type ${link.noteTypeName} has no ${COUNTS_FIELD} field. Add it in Anki (Tools → Manage Note Types → Fields), then sync again.`,
+                );
+            GM_setValue(WARNED_KEY, [NO_FIELD]);
+            return;
+        }
         for (const card of info) {
             const f = stubFields(card.fields);
             if (!isReviewableType(f.reviewableType)) continue;
@@ -206,12 +214,12 @@ async function sync(
             });
         }
     }
-    const [reviews, today, dayNumber, counting] = await Promise.all([
+    // Only rule 2 (full checks) needs Anki's day; without the day number,
+    // those stubs are reported instead.
+    const [reviews, today, dayNumber] = await Promise.all([
         fetchReviewsFor(stubs),
-        ankiToday(),
-        // Only rule 2 needs it; without it, those stubs are reported instead.
+        full ? ankiToday() : Promise.resolve(""),
         full ? ankiDayNumber().catch(() => null) : Promise.resolve(null),
-        hasCountsField(link),
     ]);
     const byItem = new Map(
         reviews.map((r) => [`${r.reviewableType}:${r.reviewableId}`, r]),
@@ -263,42 +271,40 @@ async function sync(
             }
 
             // Rule 3: answers given elsewhere first.
-            if (counting) {
-                const counts = countsOf(review);
-                const answered = stub.counts
-                    ? counts.studied - stub.counts.studied
-                    : 0;
-                if (answered > 0 && stub.counts) {
-                    // Answered here while Bunpro was being asked: that answer comes next.
-                    if (loadPending().some((p) => p.reviewId === stub.reviewId))
-                        continue;
-                    // Bunpro counts an answer a moment before this browser hears of
-                    // it; one given here reaches the stub within seconds. Only a
-                    // review left unchanged for a while has answers from elsewhere.
-                    if (
-                        review.updatedAt !== null &&
-                        now - review.updatedAt < SETTLE_MS
-                    )
-                        continue;
-                    await bringIn(
-                        stub,
-                        review,
-                        answered,
-                        counts.misses - stub.counts.misses,
-                        report,
-                        problems,
-                    );
-                    continue; // the next check applies rules 1 and 2
-                }
+            const counts = countsOf(review);
+            const answered = stub.counts
+                ? counts.studied - stub.counts.studied
+                : 0;
+            if (answered > 0 && stub.counts) {
+                // Answered here while Bunpro was being asked: that answer comes next.
+                if (loadPending().some((p) => p.reviewId === stub.reviewId))
+                    continue;
+                // Bunpro counts an answer a moment before this browser hears of
+                // it; one given here reaches the stub within seconds. Only a
+                // review left unchanged for a while has answers from elsewhere.
                 if (
-                    stub.counts?.studied !== counts.studied ||
-                    stub.counts.misses !== counts.misses
+                    review.updatedAt !== null &&
+                    now - review.updatedAt < SETTLE_MS
                 )
-                    await writeCounts(stub.noteId, {
-                        ...counts,
-                        forwardedAt: stub.counts?.forwardedAt,
-                    });
+                    continue;
+                await bringIn(
+                    stub,
+                    review,
+                    answered,
+                    counts.misses - stub.counts.misses,
+                    report,
+                    problems,
+                );
+                continue; // the next check applies rules 1 and 2
             }
+            if (
+                stub.counts?.studied !== counts.studied ||
+                stub.counts.misses !== counts.misses
+            )
+                await writeCounts(stub.noteId, {
+                    ...counts,
+                    forwardedAt: stub.counts?.forwardedAt,
+                });
 
             const when = ankiDue(stub);
             const dueInAnki = due.has(stub.cardId);

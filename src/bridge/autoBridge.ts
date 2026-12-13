@@ -9,9 +9,10 @@
  * A new lesson has no history to copy, so its stub starts as a new card. You
  * read the write-up before the lesson quiz, so the card first gets Again (the
  * write-up), then Again for each miss in the lesson quiz (counted in the page:
- * lessonMisses.ts), then the lesson answer Bunpro records (Good). With the user's preset, Again → Good leaves the card
- * in learning (FSRS sets same-day steps when the preset has none), so Bunpro
- * keeps the item at stage 1; its first Bunpro review graduates the stub.
+ * lessonMisses.ts), then the lesson answer Bunpro records (Good). What Again →
+ * Good does depends on the preset's learning steps: with the one step a new
+ * preset gets, Good graduates the card and the item is parked to its date;
+ * with no steps, FSRS keeps it in same-day learning until a Bunpro review.
  * Forwarding calls bridgeLesson for answers without a stub, so the lesson
  * answer isn't forwarded twice.
  */

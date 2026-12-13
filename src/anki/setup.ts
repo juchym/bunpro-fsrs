@@ -6,7 +6,7 @@ import {
     LEARN_STEP_MINUTES,
     RELEARN_STEP_MINUTES,
     STUB_CSS,
-    NEW_STUB_FIELDS,
+    STUB_FIELDS,
     STUB_TEMPLATE,
 } from "./stub";
 import { linkAccount } from "@/bunpro/account";
@@ -232,8 +232,8 @@ export async function createNew(
         });
         if (config.id !== presetId)
             throw new AnkiError("The deck didn't get the new preset.");
-        // One learning step: a lesson's Again → Good graduates (like the
-        // user's RTK preset). Defaults only; the bridge works with any steps.
+        // One learning step: a lesson's Again → Good graduates. Defaults
+        // only; the bridge works with any steps.
         config.new.delays = [LEARN_STEP_MINUTES];
         config.new.perDay = 0;
         config.rev.perDay = 0;
@@ -252,7 +252,7 @@ export async function createNew(
     try {
         const model = await anki<{ id: number }>("createModel", {
             modelName: noteTypeName,
-            inOrderFields: [...NEW_STUB_FIELDS],
+            inOrderFields: [...STUB_FIELDS],
             cardTemplates: [STUB_TEMPLATE],
             css: STUB_CSS,
         });
@@ -323,7 +323,7 @@ async function verify(
     const fields = await anki<string[]>("modelFieldNames", {
         modelName: noteTypeName,
     });
-    if (fields.join("\n") !== NEW_STUB_FIELDS.join("\n"))
+    if (fields.join("\n") !== STUB_FIELDS.join("\n"))
         problems.push("note type fields don't match");
     if (problems.length > 0) {
         throw new AnkiError(

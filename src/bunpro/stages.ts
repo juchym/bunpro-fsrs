@@ -19,8 +19,8 @@ export const MASTER_STAGE = 12;
 
 /**
  * The highest stage the bridge parks at. FSRS never retires a card, so the
- * bridge never masters one: an Anki interval past 176 d parks at 11, and when
- * Bunpro brings it back early, syncing parks it again from then. That also
+ * bridge never masters one: an Anki interval past 176 d parks at 11, and
+ * syncing parks it again from then shortly before Bunpro would bring it back. That also
  * keeps Master+'s recurring schedule out of the way.
  */
 export const PARK_MAX_STAGE = 11;

@@ -1,24 +1,22 @@
 /** The stub note type: one card per bridged Bunpro review, never studied in Anki. */
 
-/** Fields every stub note type has (Link existing requires them). */
+/**
+ * Bunpro's answer and miss counts when the stub was last in step, and when its
+ * last answer from this browser was captured (JSON), so answers given on
+ * another device or browser can be brought into Anki and no answer is sent
+ * twice.
+ */
+export const COUNTS_FIELD = "BunproCounts";
+
+/** Fields of the stub note type (Link existing requires them all). */
 export const STUB_FIELDS = [
     "ReviewId",
     "ReviewableType",
     "ReviewableId",
     "Name",
     "Link",
+    COUNTS_FIELD,
 ] as const;
-
-/**
- * Bunpro's answer and miss counts when the stub was last in step, and when its
- * last answer from this browser was captured (JSON, see BunproCounts), so
- * answers given on another device or browser can be brought into Anki and no
- * answer is sent twice. Added in 0.1.4: older note types get it from Settings.
- */
-export const COUNTS_FIELD = "BunproCounts";
-
-/** Fields of a new stub note type. */
-export const NEW_STUB_FIELDS = [...STUB_FIELDS, COUNTS_FIELD] as const;
 
 export const STUB_TEMPLATE = {
     Name: "Stub",

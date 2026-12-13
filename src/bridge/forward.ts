@@ -7,8 +7,9 @@
  * the waiting answers are shared, so two tabs must not send the same one).
  * Each answer waits in Tampermonkey's storage from the moment it's captured
  * until Anki has it; if Anki can't take it (not running, or the card is open
- * in Anki's reviewer), it's retried with the next answer or page load. A suspended or buried stub's answer is dropped with a warning, so
- * it can't hold up the others.
+ * in Anki's reviewer), it's retried with the next answer, page load or sync
+ * (every minute). A suspended or buried stub's answer is dropped with a
+ * warning, so it can't hold up the others.
  *
  * `applyToStub` is the one path from a Bunpro answer to Anki and back (also
  * used by syncing for answers given elsewhere): it answers the stub, re-parks
@@ -22,7 +23,6 @@ import {
     type BunproCounts,
     countsOf,
     findStubByReviewId,
-    hasCountsField,
     writeCounts,
 } from "@/anki/stubs";
 import { pausedForAccount } from "@/bunpro/account";
@@ -128,8 +128,8 @@ function unqueue(answer: PendingAnswer) {
     if (index >= 0) savePending(pending.filter((_, i) => i !== index));
 }
 
-/** Forwards waiting answers, oldest first; false if some still can't go through. */
-async function flushPending(): Promise<boolean> {
+/** Forwards waiting answers, oldest first, until one has to wait. */
+async function flushPending(): Promise<void> {
     const now = Date.now();
     const stale = loadPending().filter((p) => now - p.at > PENDING_MAX_AGE_MS);
     if (stale.length > 0) {
@@ -140,10 +140,9 @@ async function flushPending(): Promise<boolean> {
         for (const answer of stale) unqueue(answer);
     }
     for (let next = loadPending()[0]; next; next = loadPending()[0]) {
-        if (!(await forward(next))) return false;
+        if (!(await forward(next))) return;
         unqueue(next);
     }
-    return true;
 }
 
 /** Sends one answer to its stub; false if it should wait and be retried. */
@@ -285,9 +284,7 @@ export async function applyToStub(
                       stub.counts.misses + sent.filter((g) => g === 1).length,
                   forwardedAt,
               };
-        const link = loadLink();
-        if (counts && link && (await hasCountsField(link)))
-            await writeCounts(stub.noteId, counts);
+        if (counts) await writeCounts(stub.noteId, counts);
     } catch (error) {
         console.warn("[bunpro-fsrs] couldn't record Bunpro's counts", error);
     }

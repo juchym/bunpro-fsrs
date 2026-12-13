@@ -274,8 +274,8 @@ function Stats({
             {mismatch && (
                 <p class="error">
                     The stub points to review {stub.reviewId}, but this item's
-                    review is now {review.id}. Run Settings → Set up again →
-                    Link existing to update it.
+                    review is now {review.id}. The next sync updates it
+                    (Settings → Sync now).
                 </p>
             )}
             <div class="buttons">

@@ -8,12 +8,7 @@ import {
     preflight,
     validate,
 } from "@/anki/setup";
-import {
-    addCountsField,
-    countStubs,
-    deleteAllStubs,
-    hasCountsField,
-} from "@/anki/stubs";
+import { countStubs, deleteAllStubs } from "@/anki/stubs";
 import {
     lastSyncRun,
     type SyncReport,
@@ -76,7 +71,6 @@ export function Settings({ onClose }: { onClose: () => void }) {
                 link && (
                     <>
                         <LinkInfo link={link} />
-                        <CountsField link={link} />
                         <SyncCheck />
                         <Caveats />
                         <AutoBridgeSettings />
@@ -137,8 +131,8 @@ function Unlink({
         <>
             <p>
                 Unlink deck <b>{link.deckName}</b>: the script stops forwarding
-                answers and making items due, and Bunpro schedules every item
-                itself from where it is now (mastered items stay mastered).
+                answers and syncing, and Bunpro schedules every item itself from
+                where it is now (mastered items stay mastered).
             </p>
             <p class="hint">
                 Keep the stubs to pick up where you left off when you link the
@@ -275,61 +269,6 @@ function ago(ms: number): string {
     return h < 24 ? `${h} h ago` : `${Math.round(h / 24)} d ago`;
 }
 
-/**
- * Offers to add the counts field to a note type made before 0.1.4: without
- * it, answers given on another device or browser can't reach Anki.
- */
-function CountsField({ link }: { link: AnkiLink }) {
-    const [state, setState] = useState<
-        "checking" | "missing" | "adding" | "added" | "ok" | { error: string }
-    >("checking");
-    useEffect(() => {
-        hasCountsField(link).then(
-            (has) => setState(has ? "ok" : "missing"),
-            () => setState("ok"), // Anki unreachable: nothing to offer now
-        );
-    }, [link]);
-    const add = () => {
-        setState("adding");
-        addCountsField(link).then(
-            () => setState("added"),
-            (e: unknown) => setState({ error: String(e) }),
-        );
-    };
-    if (state === "checking" || state === "ok") return null;
-    if (state === "added")
-        return (
-            <p class="hint">
-                Added. The next time you sync Anki it asks for a one-way sync:
-                choose to upload from this computer.
-            </p>
-        );
-    return (
-        <div>
-            <p>
-                Answers you give on another device or browser can be sent to
-                Anki too, once the note type <b>{link.noteTypeName}</b> has a{" "}
-                <code>BunproCounts</code> field.
-            </p>
-            <p class="hint">
-                Adding a field makes Anki ask for a one-way sync to AnkiWeb
-                once. Sync Anki on your other devices first, so nothing is lost.
-                Close Anki's Browser and editor too.
-            </p>
-            {typeof state === "object" && <p class="error">{state.error}</p>}
-            <div class="buttons">
-                <button
-                    class="primary"
-                    disabled={state === "adding"}
-                    onClick={add}
-                >
-                    {state === "adding" ? "Adding…" : "Add the field"}
-                </button>
-            </div>
-        </div>
-    );
-}
-
 /** Last sync (shared by all tabs) and a button to sync everything at once. */
 function SyncCheck() {
     const [last, setLast] = useState(lastSyncRun);
@@ -382,7 +321,7 @@ function SyncCheck() {
     );
 }
 
-/** The bridge's known limits, in one place (the README has the same list). */
+/** The bridge's known limits, in short (the README's list has the details). */
 function Caveats() {
     return (
         <details>
@@ -392,11 +331,12 @@ function Caveats() {
                     Answers given on another device or browser (Bunpro's mobile
                     apps untested) reach Anki at a sync on bunpro.jp once the
                     item has been left alone for two minutes, dated then (Anki
-                    can't backdate an answer). A day late changes almost
-                    nothing. A week late stretches a young card's next interval
-                    by about a quarter (recall when it comes due about 82%
-                    instead of 85%); mature cards barely notice, and the next
-                    review corrects it.
+                    dates an answer when it gets it; backdating would mean
+                    rescheduling the whole deck). A sync on the same Anki day
+                    changes nothing; a day late, almost nothing. A week late
+                    stretches a young card's next interval by about a quarter
+                    (recall when it comes due about 82% instead of 85%); mature
+                    cards barely notice, and the next review corrects it.
                 </li>
                 <li>
                     Bunpro doesn't say which of those answers were misses: the
@@ -415,9 +355,10 @@ function Caveats() {
                     reach Anki as several Agains).
                 </li>
                 <li>
-                    Answers in this browser go to Anki at once, each exactly
-                    once. Anki has to be running; answers it can't take wait for
-                    up to a day.
+                    Answers in this browser go to Anki at once, each once (but
+                    see the rare cases below). Anki has to be running; answers
+                    it can't take wait for up to a day. Items you haven't
+                    bridged keep Bunpro's own schedule.
                 </li>
                 <li>
                     An item that comes due in Anki is due on Bunpro within a
@@ -436,7 +377,8 @@ function Caveats() {
                     devices show the item later than Anki's date. Its stage,
                     level and stats don't mean much for bridged items. Stages
                     assume Bunpro's default interval modifier (1.0), and bridged
-                    items stop at stage 11, never Master.
+                    items stop at stage 11, never Master (one already at Master
+                    when bridged stays there until Anki wants it).
                 </li>
                 <li>
                     Rare cases that can still go wrong: answering in two tabs at

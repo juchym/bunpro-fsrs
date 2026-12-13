@@ -37,8 +37,8 @@ While a bunpro.jp tab is open (in the background too), the script keeps Bunpro i
   Anki. Tested with bunpro.jp on a phone; Bunpro's mobile apps should work the same,
   but are untested. This needs the stubs' `BunproCounts` field, which the script
   manages: Bunpro's answer count, the misses worked out from its accuracy, and when
-  the last browser answer was given. Set-ups from before 0.1.4 add it in Settings,
-  which makes Anki ask for a one-way sync once.
+  the last browser answer was given. Note types made before 0.1.4 need it added in
+  Anki (Tools → Manage Note Types → Fields); until then, syncing stops and says so.
 
 It checks the items due in Anki every minute and every bridged item once an hour;
 _Settings → Sync now_ (or the Tampermonkey menu) does a full check at once.
@@ -57,8 +57,9 @@ Things to know (also in Settings):
 - Items you haven't bridged keep Bunpro's own schedule.
 - Answers given elsewhere (another device or browser) reach Anki at the first sync on
   bunpro.jp once the item has been left alone for two minutes (so an answer this
-  browser is still sending isn't counted twice), dated then (AnkiConnect can't backdate an answer). With FSRS-6 defaults at
-  0.85 retention:
+  browser is still sending isn't counted twice), dated then: Anki dates an answer when
+  it gets it (backdating would mean importing raw review entries and having Anki
+  reschedule the whole deck). With FSRS-6 defaults at 0.85 retention:
 
     | Card (stability) | Synced late by | Next interval | Recall when it comes due |
     | ---------------- | -------------- | ------------- | ------------------------ |
@@ -75,7 +76,7 @@ Things to know (also in Settings):
   answers × (1 − accuracy), with accuracy truncated to a whole percent. That's exact
   up to 100 answers to an item; past that, an answer from another device can now and
   then be taken as the wrong grade. Answers in the browser are seen as given, and each
-  reaches Anki once, even if you close the tab while it's being sent.
+  reaches Anki once (but see the rare cases below).
 - A missed answer reaches Anki as Again, then Good for its wrap-up, as in the browser
   (Bunpro counts the two as one answer). Several answers to one item between syncs
   reach Anki as one: their order is unknown.
@@ -84,7 +85,7 @@ Things to know (also in Settings):
   in a browser with the script (may reach Anki as several Agains, where Bunpro's count
   gives one miss).
 - An item that comes due in Anki is due on Bunpro within a minute (while a bunpro.jp
-  tab is open; browsers may check background tabs less often). The hourly full check
+  tab is open, in the background too; browsers may check those less often). The hourly full check
   also moves items Bunpro would bring back in the next 70 minutes before Anki wants
   them, so they don't show early; one that shows early anyway (no tab open then) is
   moved back at the next full check. Until a sync runs, other devices show what Bunpro has due. After a sync
@@ -120,6 +121,7 @@ pnpm dev        # serves the script; install the dev URL it prints in Tampermonk
 pnpm build      # dist/bunpro-fsrs.user.js
 pnpm typecheck
 pnpm lint       # ESLint: eslint-config-preact + typescript-eslint
+pnpm test       # Vitest: syncing and forwarding against fake Bunpro and Anki
 pnpm format
 ```
 
@@ -132,5 +134,10 @@ reinstall the dev script from the install URL and reload the page: the dev loade
 the GM functions under a key hashed from the header. In Firefox/Zen, allow bunpro.jp to access local apps when asked: the dev
 loader loads the code from `127.0.0.1:5173`.
 
+The tests (`test/`) run the script's own code, request layer included, against an
+in-memory Bunpro, AnkiConnect and Tampermonkey (`test/fakes/`), with the clock fixed and
+Anki's day starting at 4 AM. Each test loads the modules afresh, like a page load; two
+loads at once stand in for two tabs, sharing storage and the Web Lock.
+
 To release, bump `version` in `package.json`, update `CHANGELOG.md`, and push a
-`vX.Y.Z` tag. The workflow builds the script and attaches it to a GitHub release.
+`vX.Y.Z` tag. The workflow checks, tests and builds the script and attaches it to a GitHub release.

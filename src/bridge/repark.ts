@@ -4,7 +4,7 @@
  * the start of Anki's day on the due date ("Next day starts at", e.g. 4 AM),
  * or a learning step's time. Bunpro's 3 AM on the due date is too early for a
  * 4 AM rollover, so that takes the next stage. Capped at PARK_MAX_STAGE (an
- * interval past 176 d is parked again when Bunpro brings it back). Syncing
+ * interval past 176 d is parked again shortly before Bunpro brings it back). Syncing
  * makes it due on Bunpro when the stub comes due.
  */
 import { ankiDayStart, type AnkiDue, cardState } from "@/anki/stubs";

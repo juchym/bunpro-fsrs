@@ -51,7 +51,7 @@ export function onLinkChanged(onChange: () => void): () => void {
     return () => window.removeEventListener(LINK_EVENT, onChange);
 }
 
-/** Answers Anki didn't take yet (not running, card open in its reviewer, …). */
+/** Answers captured but not yet taken by Anki (stored at once, see forwardAnswer). */
 const PendingAnswerSchema = z.object({
     reviewId: z.number(),
     correct: z.boolean(),

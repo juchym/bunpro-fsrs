@@ -176,7 +176,7 @@ const StoredCounts = z.object({
 });
 
 /**
- * Null if empty or unreadable (edited by hand, or 0.1.4's "14/1" form):
+ * Null if empty or unreadable (e.g. edited by hand):
  * syncing then records Bunpro's counts without answering anything.
  */
 function parseCounts(text: string): BunproCounts | null {
@@ -206,12 +206,12 @@ export function stubFields(fields: NoteFields) {
         reviewableType: field("ReviewableType"),
         reviewableId: Number(field("ReviewableId")),
         name: field("Name"),
-        /** Null if never recorded (or the note type has no counts field yet). */
+        /** Null if never recorded (or unreadable). */
         counts: parseCounts(field(COUNTS_FIELD)),
     };
 }
 
-/** Records Bunpro's counts on the stub (a no-op without the counts field). */
+/** Records Bunpro's counts on the stub. */
 export async function writeCounts(
     noteId: number,
     counts: BunproCounts,
@@ -219,40 +219,6 @@ export async function writeCounts(
     await anki("updateNoteFields", {
         note: { id: noteId, fields: { [COUNTS_FIELD]: formatCounts(counts) } },
     });
-}
-
-const countsField = new Map<number, Promise<boolean>>();
-
-/** Whether the linked note type has the counts field (older ones don't); once found, not asked again. */
-export function hasCountsField(link: AnkiLink): Promise<boolean> {
-    let known = countsField.get(link.noteTypeId);
-    if (!known) {
-        known = (async () => {
-            const modelName = await anki<string>("modelNameFromId", {
-                modelId: link.noteTypeId,
-            });
-            const fields = await anki<string[]>("modelFieldNames", {
-                modelName,
-            });
-            return fields.includes(COUNTS_FIELD);
-        })();
-        // Only "it has the field" is kept: it may be added from another tab.
-        known.then(
-            (has) => has || countsField.delete(link.noteTypeId),
-            () => countsField.delete(link.noteTypeId),
-        );
-        countsField.set(link.noteTypeId, known);
-    }
-    return known;
-}
-
-/** Adds the counts field to the linked note type (Anki then needs a full sync). */
-export async function addCountsField(link: AnkiLink): Promise<void> {
-    const modelName = await anki<string>("modelNameFromId", {
-        modelId: link.noteTypeId,
-    });
-    await anki("modelFieldAdd", { modelName, fieldName: COUNTS_FIELD });
-    countsField.delete(link.noteTypeId);
 }
 
 export interface StubInfo extends ReturnType<typeof stubFields> {
@@ -585,14 +551,13 @@ export const dueOnDay = (
         ? null
         : { kind: "day", date: addDays(today, day - dayNumber) };
 
-/** A card's state after an answer, and Anki's today ("2026-12-11"). */
+/** A card's state after an answer. */
 export async function cardState(cardId: number): Promise<{
     /** "learning", "review", "relearning", … as Anki reports it. */
     type: string;
     interval: number;
     /** Null if Anki's day number couldn't be found. */
     due: AnkiDue | null;
-    today: string;
 }> {
     const [{ scheduling: s }, number, today] = await Promise.all([
         ankiRpc<CardRecord>("cards.get", { id: String(cardId) }),
@@ -604,7 +569,7 @@ export async function cardState(cardId: number): Promise<{
         due = dueOnDay(s.due.day, number, today);
     else if (s.due?.kind === "timestamp" && s.due.at)
         due = { kind: "time", at: Date.parse(s.due.at) };
-    return { type: s.type, interval: s.intervalDays, due, today };
+    return { type: s.type, interval: s.intervalDays, due };
 }
 
 export interface StubNote {

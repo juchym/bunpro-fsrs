@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking:** the stub note type must have the `BunproCounts` field. Settings no
+  longer offers to add it to note types made before 0.1.4, and Link existing requires
+  it. Without it, syncing stops with a warning: add the field in Anki (Tools → Manage
+  Note Types → Fields; Anki then asks for a one-way sync), then sync again. Note types
+  created by 0.1.4 or later already have it.
+- Quick checks no longer ask Anki for its date every minute.
+- Tests: `pnpm test` (Vitest) runs syncing and forwarding against fake Bunpro, AnkiConnect
+  and Tampermonkey; the release workflow runs them too.
+- A stub that points to an old review now says the next sync updates it (it has since
+  0.1.3).
+- Clearer wording on why answers from elsewhere are dated when they reach Anki, on
+  exactly-once delivery, and on what unlinking stops.
+
 ## 0.1.6
 
 - Fix: between midnight and Anki's rollover, syncing made the next Anki day's items due
@@ -22,7 +37,7 @@
 
 ## 0.1.5
 
-- `BunproCounts` is now JSON in Bunpro's naming, with a readable time:
+- **Breaking:** `BunproCounts` is now JSON in Bunpro's naming, with a readable time:
   `{"times_studied":14,"misses":1,"forwarded_at":"2026-12-12T17:31:33.993Z"}`.
   `misses` is worked out from Bunpro's accuracy (Bunpro's own `review_misses` is a
   different counter). 0.1.4's `14/1` values aren't read: the first full sync after
