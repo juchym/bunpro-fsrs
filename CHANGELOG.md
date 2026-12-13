@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - **Breaking:** the stub note type must have the `BunproCounts` field. Settings no
   longer offers to add it to note types made before 0.1.4, and Link existing requires
