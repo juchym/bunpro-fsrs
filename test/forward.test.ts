@@ -1,7 +1,17 @@
 /** Forwarding: each answer given in this browser reaches its stub once. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { D, DAY0, resetWorld, review, setup, stub, world } from "./fakes/world";
+import {
+    D,
+    DAY0,
+    dayStart,
+    expectedStage,
+    resetWorld,
+    review,
+    setup,
+    stub,
+    world,
+} from "./fakes/world";
 import { load } from "./load";
 
 let t: Awaited<ReturnType<typeof load>>;
@@ -39,7 +49,12 @@ describe("forwarding", () => {
         expect(world().anki).toContain(`counts 6001 6/0 ${NOW}`);
         expect(review(60).next!).toBeGreaterThan(NOW);
         expect(t.loadPending()).toEqual([]);
-        expect(notices()).toContain("gp60: Good → review");
+        const next = new Date(review(60).next!).toLocaleDateString(undefined, {
+            dateStyle: "medium",
+        });
+        expect(notices()).toBe(
+            `gp60: Good → review, 10 d · Bunpro stage ${expectedStage(dayStart(DAY0 + 10))}, next ${next}`,
+        );
     });
 
     it("sends a miss as Again and leaves Bunpro's wrap-up alone", async () => {
@@ -49,6 +64,29 @@ describe("forwarding", () => {
         expect(answers()).toEqual(["answer 6100 1"]);
         expect(world().anki).toContain(`counts 6101 6/1 ${NOW}`);
         expect(world().bunpro).toEqual([]);
+        expect(notices()).toMatch(/^gp61: Again → relearning, next step \S/);
+    });
+
+    it("leaves Bunpro alone after Good when Anki's day number is unknown", async () => {
+        setup([due(90)]);
+        world().dayUnknown = true;
+        t.forwardAnswer({ reviewId: 900, correct: true, at: NOW });
+        await t.settled();
+        expect(answers()).toEqual(["answer 9000 3"]);
+        expect(world().bunpro).toEqual([]);
+        expect(notices()).toBe("gp90: Good → review, 10 d");
+    });
+
+    it("warns when the item leaves Bunpro while it's re-parked", async () => {
+        setup([due(91)]);
+        world().onHydrate = () => world().reviews.delete(91);
+        t.forwardAnswer({ reviewId: 910, correct: true, at: NOW });
+        await t.settled();
+        expect(answers()).toEqual(["answer 9100 3"]);
+        expect(world().bunpro).toEqual([]);
+        expect(notices()).toBe(
+            "gp91: couldn't move it on Bunpro: Error: Bunpro has no review 910 for this item any more. | gp91: Good → review, 10 d",
+        );
     });
 
     it("records the counts at once, even if Bunpro then fails", async () => {

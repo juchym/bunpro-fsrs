@@ -61,6 +61,30 @@ describe("rule 1: due in Anki → due on Bunpro", () => {
         await t.full();
         expect(world().bunpro).toEqual([]);
     });
+
+    it("leaves an item Bunpro releases this very moment", async () => {
+        setup([{ gp: 15, isDue: true, next: NOW }]);
+        await t.quick();
+        expect(world().bunpro).toEqual([]);
+    });
+
+    it("doesn't wait for another item's answer", async () => {
+        setup([
+            {
+                gp: 16,
+                studied: 6,
+                acc: 100,
+                counts: "5/0",
+                isDue: true,
+                next: NOW - H,
+            },
+            { gp: 17, isDue: true, next: NOW + D },
+        ]);
+        t.savePending([{ reviewId: 160, correct: true, at: NOW }]);
+        world().refuse.add(1600); // so it stays waiting
+        await t.quick();
+        expect(review(17).streak).toBe(4);
+    });
 });
 
 describe("rule 2: not due in Anki → not due on Bunpro", () => {
@@ -100,6 +124,36 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
         expect(world().bunpro).toEqual([]);
     });
 
+    it("lands exactly on a learning step when a stage's release matches it", async () => {
+        // Stage 1 (4 h) from 10:00 is released at 14:00, the step's time.
+        const step = Math.floor(NOW / 1000) + 4 * 3600;
+        setup([{ gp: 18, queue: 1, due: step, next: NOW - H }]);
+        await t.full();
+        expect(world().bunpro).toEqual(["set 180 0", "set 180 1"]);
+        expect(review(18).next).toBe(step * 1000);
+    });
+
+    it("is applied by automatic runs over an hour after the last full check", async () => {
+        setup([{ gp: 19, due: DAY0 + 3, next: NOW - H }]);
+        world().gm.set("syncLastFull", NOW - H);
+        await t.syncDue({ quiet: true });
+        expect(world().bunpro).toEqual([]);
+        world().gm.set("syncLastFull", NOW - H - 1);
+        await t.syncDue({ quiet: true });
+        expect(review(19).streak).toBe(expectedStage(dayStart(DAY0 + 3)));
+        expect(world().gm.get("syncLastFull")).toBe(NOW);
+    });
+
+    it("reports, and leaves, an item when Anki's day number is unknown", async () => {
+        setup([{ gp: 32, due: DAY0 + 3, next: NOW - H }]);
+        world().dayUnknown = true;
+        const out = await t.full();
+        expect(world().bunpro).toEqual([]);
+        expect(texts(out)).toContain(
+            "Not synced: gp32 (couldn't read its due date in Anki)",
+        );
+    });
+
     describe("ahead of time, in the full check", () => {
         it("moves an item Bunpro releases within 70 min, before Anki wants it", async () => {
             setup([{ gp: 11, due: DAY0 + 1, next: NOW + 30 * 60e3 }]);
@@ -109,6 +163,19 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
 
         it("leaves one released later (a later full check gets it)", async () => {
             setup([{ gp: 12, due: DAY0 + 1, next: NOW + 2 * H }]);
+            await t.full();
+            expect(world().bunpro).toEqual([]);
+        });
+
+        it("leaves one released exactly 70 min from now", async () => {
+            setup([{ gp: 33, due: DAY0 + 1, next: NOW + 70 * 60e3 }]);
+            await t.full();
+            expect(world().bunpro).toEqual([]);
+        });
+
+        it("leaves one released at the very time Anki wants it", async () => {
+            const step = Math.floor(NOW / 1000) + 30 * 60;
+            setup([{ gp: 34, queue: 1, due: step, next: step * 1000 }]);
             await t.full();
             expect(world().bunpro).toEqual([]);
         });
@@ -202,6 +269,65 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         review(23).updated = NOW - 3 * 60e3;
         await t.full();
         expect(answers()).toEqual(["answer 2300 3"]);
+    });
+
+    it("brings in an answer once exactly two minutes have passed", async () => {
+        setup([
+            {
+                gp: 35,
+                studied: 6,
+                acc: 100,
+                counts: "5/0",
+                updated: NOW - 2 * 60e3,
+                due: DAY0 + 3,
+                next: NOW + 3 * D,
+            },
+        ]);
+        await t.full();
+        expect(answers()).toEqual(["answer 3500 3"]);
+    });
+
+    it("reports an answer Anki refuses, and tries again next time", async () => {
+        setup([
+            {
+                gp: 36,
+                studied: 6,
+                acc: 100,
+                counts: "5/0",
+                due: DAY0 + 3,
+                next: NOW + 3 * D,
+            },
+        ]);
+        world().refuse.add(3600);
+        const out = await t.full();
+        expect(world().anki).toEqual([]);
+        expect(texts(out)).toContain(
+            "Not synced: gp36 (answered on another device, but Anki refused it; will retry)",
+        );
+        world().refuse.clear();
+        await t.full();
+        expect(answers()).toEqual(["answer 3600 3"]);
+    });
+
+    it("warns when Anki takes only the Again of a miss", async () => {
+        setup([
+            {
+                gp: 37,
+                studied: 11,
+                acc: 81,
+                counts: "10/1",
+                due: DAY0 + 3,
+                next: NOW + 3 * D,
+            },
+        ]);
+        world().answersLeft = 1;
+        const out = await t.full();
+        expect(answers()).toEqual(["answer 3700 1"]);
+        const r = out.find((x) => x.text.startsWith("gp37:"));
+        expect(r?.kind).toBe("warn");
+        expect(r?.text).toContain(
+            "gp37: an answer from another device sent to Anki (Again), the rest refused. Again → relearning, next step",
+        );
     });
 
     it("leaves a stub alone while one of its answers is waiting", async () => {
@@ -384,6 +510,37 @@ describe("problems", () => {
         const out = await t.full();
         expect(world().bunpro).toEqual([]);
         expect(texts(out)).toContain("signed in to Bunpro as user2");
+    });
+
+    it("pauses automatic runs for another Bunpro account, saying so once", async () => {
+        setup([{ gp: 47, isDue: true, next: NOW + D }]);
+        world().userId = 2;
+        expect(texts(await t.quick())).toContain(
+            "signed in to Bunpro as user2",
+        );
+        expect(texts(await t.quick())).toBe("");
+        expect(world().bunpro).toEqual([]);
+    });
+
+    it("reports each problem once in automatic runs, every time in manual ones", async () => {
+        setup([{ gp: 48, isDue: true, next: NOW + D }]);
+        world().reviews.delete(48);
+        expect(texts(await t.quick())).toContain("gp48 (not in your");
+        expect(texts(await t.quick())).toBe("");
+        expect(texts(await t.full())).toContain("gp48 (not in your");
+    });
+
+    it("reports an item whose review changes while it's re-parked", async () => {
+        setup([{ gp: 49, due: DAY0 + 3, next: NOW - H }]);
+        // The sync's own read first, then re-parking's.
+        world().onHydrate = () => {
+            world().onHydrate = () => (review(49).id = 999);
+        };
+        const out = await t.full();
+        expect(world().bunpro).toEqual([]);
+        expect(texts(out)).toContain(
+            "gp49 (Bunpro has no review 490 for this item any more.)",
+        );
     });
 });
 

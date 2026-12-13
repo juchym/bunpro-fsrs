@@ -72,6 +72,10 @@ export interface World {
     failSet: Set<number>;
     /** Card IDs whose answers Anki refuses. */
     refuse: Set<number>;
+    /** Answers Anki takes before refusing the rest (all by default). */
+    answersLeft: number;
+    /** No review card tells Anki's day number. */
+    dayUnknown: boolean;
     /** Runs once, on the next hydrate request (to act "meanwhile"). */
     onHydrate: (() => void) | null;
 }
@@ -93,6 +97,8 @@ export function resetWorld(): World {
         ankiDown: false,
         failSet: new Set(),
         refuse: new Set(),
+        answersLeft: Infinity,
+        dayUnknown: false,
         onHydrate: null,
     };
     return globalThis.__world;
@@ -338,7 +344,10 @@ function v6(action: string, p: AnkiParams): unknown {
         case "findCards": {
             const q = p.query;
             const dayProbe = /prop:due=(-?\d+)/.exec(q);
-            if (dayProbe) return Number(dayProbe[1]) === 0 ? [DAY_CARD] : [];
+            if (dayProbe)
+                return !w.dayUnknown && Number(dayProbe[1]) === 0
+                    ? [DAY_CARD]
+                    : [];
             const rid = /ReviewId:(\d+)/.exec(q);
             if (rid)
                 return [...w.stubs]
@@ -365,7 +374,9 @@ function v6(action: string, p: AnkiParams): unknown {
         case "answerCards": {
             const { cardId, ease } = p.answers[0];
             const s = stubOf(cardId);
-            if (w.refuse.has(cardId) || s.queue < 0) return [false];
+            if (w.refuse.has(cardId) || s.queue < 0 || w.answersLeft <= 0)
+                return [false];
+            w.answersLeft--;
             w.anki.push(`answer ${cardId} ${ease}`);
             if (ease === 3) {
                 s.queue = 2;
