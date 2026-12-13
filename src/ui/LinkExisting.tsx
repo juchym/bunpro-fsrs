@@ -159,8 +159,8 @@ function Result({
                     </li>
                     <li>
                         Bunpro: {check.found}/{check.stubCount} reviews found
-                        {check.recoveries.length > 0 &&
-                            `, ${check.recoveries.length} to update (item re-added on Bunpro)`}
+                        {check.renewed > 0 &&
+                            `, ${check.renewed} with a new review (the next sync updates them)`}
                         {check.missing.length > 0 &&
                             `, ${check.missing.length} missing`}
                     </li>
@@ -182,14 +182,6 @@ function Result({
                         {check.missing.map((m) => m.name).join(", ")}
                     </p>
                 </details>
-            )}
-            {check.recoveries.length > 0 && (
-                <p class="hint">
-                    Linking also updates the ReviewId of{" "}
-                    {check.recoveries.length} stub
-                    {check.recoveries.length === 1 ? "" : "s"} to the item's
-                    current review. Close Anki's Browser and editor first.
-                </p>
             )}
             {error && <p class="error">{error}</p>}
             <div class="buttons">

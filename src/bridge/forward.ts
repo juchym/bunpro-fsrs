@@ -20,9 +20,9 @@ import { AnkiError } from "@/anki/connect";
 import {
     answerStub,
     blockedBy,
-    type BunproCounts,
     countsOf,
     findStubByReviewId,
+    type Stub,
     writeCounts,
 } from "@/anki/stubs";
 import { pausedForAccount } from "@/bunpro/account";
@@ -38,6 +38,7 @@ import {
     savePending,
 } from "@/storage";
 import { notify } from "@/ui/notice";
+import { plural } from "@/util";
 
 /** Older pending answers are dropped: Anki would date them now, not when given. */
 const PENDING_MAX_AGE_MS = 24 * 3600 * 1000;
@@ -114,10 +115,6 @@ export function forwardAnswer(answer: BunproAnswer): void {
     enqueue(flushPending);
 }
 
-export function retryPending(): void {
-    enqueue(flushPending);
-}
-
 const same = (a: PendingAnswer, b: PendingAnswer) =>
     a.reviewId === b.reviewId && a.at === b.at && a.correct === b.correct;
 
@@ -135,7 +132,7 @@ async function flushPending(): Promise<void> {
     if (stale.length > 0) {
         notify(
             "warn",
-            `Dropped ${stale.length} answer${stale.length === 1 ? "" : "s"} that couldn't reach Anki within a day.`,
+            `Dropped ${plural(stale.length, "answer")} that couldn't reach Anki within a day.`,
         );
         for (const answer of stale) unqueue(answer);
     }
@@ -154,7 +151,7 @@ async function forward(answer: PendingAnswer): Promise<boolean> {
     if (await pausedForAccount(link, (text) => notify("warn", text)))
         return false;
     const label = answer.correct ? "Good" : "Again";
-    let stub: Awaited<ReturnType<typeof findStubByReviewId>> = null;
+    let stub: Stub | null = null;
     try {
         stub = await findStubByReviewId(link, answer.reviewId);
         if (!stub) {
@@ -199,19 +196,6 @@ async function forward(answer: PendingAnswer): Promise<boolean> {
     }
 }
 
-/** A stub to answer, and the Bunpro item it stands for. */
-export interface StubRef {
-    name: string;
-    cardId: number;
-    noteId: number;
-    /** Anki's queue when looked up (for why an answer was refused). */
-    queue: number;
-    reviewableType: string;
-    reviewableId: number;
-    /** Bunpro's counts as last recorded on the stub; null if never. */
-    counts: BunproCounts | null;
-}
-
 export type Applied =
     /** Anki took none of the answers; `blocked` says why if the stub is suspended or buried. */
     | { kind: "refused"; blocked: string | null }
@@ -244,7 +228,7 @@ export type Applied =
  *   Never less, so syncing can't take them for answers given elsewhere.
  */
 export async function applyToStub(
-    stub: StubRef,
+    stub: Stub,
     reviewId: number,
     grades: readonly (1 | 3)[],
     options: {

@@ -2,14 +2,13 @@
 import { useCallback, useEffect, useState } from "preact/hooks";
 
 import {
-    ankiDayNumber,
-    ankiToday,
+    ankiDay,
     createStub,
     deleteStubs,
     findStub,
     planStub,
     readLinkedPreset,
-    type StubInfo,
+    type Stub,
     type StubPlan,
     type StubStatus,
     stubStatus,
@@ -35,7 +34,7 @@ type State =
     | {
           kind: "bridged";
           item: Item;
-          stub: StubInfo;
+          stub: Stub;
           review: ReviewState | null;
           status: StubStatus | null;
           view: "button" | "stats" | "unbridge";
@@ -64,7 +63,9 @@ export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
             const mismatch = await accountMismatch(link);
             if (mismatch) return setState({ kind: "error", message: mismatch });
             const presetP = readLinkedPreset(link);
-            void ankiDayNumber().catch(() => null); // cached for stubStatus
+            // Looked up while Bunpro is asked; awaited (and its error shown) below.
+            const todayP = ankiDay();
+            todayP.catch(() => undefined);
             const item = await fetchItem(type, slug);
             const [stub, review, { deckName, config }] = await Promise.all([
                 findStub(link, item),
@@ -83,7 +84,7 @@ export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
                 });
             }
             if (!review) return setState({ kind: "not-in-reviews", item });
-            const plan = planStub(review, config, await ankiToday());
+            const plan = planStub(review, config, await todayP);
             setState({
                 kind: "ready",
                 item,
@@ -111,7 +112,7 @@ export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
         );
     };
 
-    const unbridge = (stub: StubInfo) => {
+    const unbridge = (stub: Stub) => {
         setState({ kind: "unbridging" });
         deleteStubs([stub]).then(
             () => load(),

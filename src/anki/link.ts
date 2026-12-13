@@ -7,10 +7,10 @@ import { checkAccess } from "./setup";
 import { STUB_FIELDS } from "./stub";
 import { stubFields } from "./stubs";
 import { linkAccount } from "@/bunpro/account";
-import { fetchReviewsFor } from "@/bunpro/items";
-import { isReviewableType, type ReviewableType } from "@/bunpro/reviews";
+import { fetchReviewsFor, itemKey } from "@/bunpro/items";
 import { masterPlusWarning } from "@/bunpro/settings";
 import type { AnkiLink } from "@/storage";
+import { plural } from "@/util";
 
 interface NoteInfo {
     noteId: number;
@@ -35,14 +35,6 @@ export async function listDecks(): Promise<DeckOption[]> {
     return Object.entries(decks).map(([name, id]) => ({ name, id }));
 }
 
-/** A stub whose review was replaced: same item, new review ID. */
-export interface Recovery {
-    noteId: number;
-    name: string;
-    oldReviewId: number;
-    newReviewId: number;
-}
-
 export interface LinkCheck {
     deck: { name: string; id: number };
     noteType: { name: string; id: number } | null;
@@ -53,7 +45,8 @@ export interface LinkCheck {
     warnings: string[];
     /** Account check: stubs whose ReviewId is one of the user's reviews. */
     found: number;
-    recoveries: Recovery[];
+    /** Stubs whose item has a new review (reset, or re-added): syncing follows it. */
+    renewed: number;
     /** Stubs with no review for their item in this account. */
     missing: { noteId: number; name: string }[];
 }
@@ -70,7 +63,7 @@ export async function checkDeck(deck: {
         problems: [],
         warnings: [],
         found: 0,
-        recoveries: [],
+        renewed: 0,
         missing: [],
     };
 
@@ -130,7 +123,7 @@ export async function checkDeck(deck: {
     const others = notes.length - stubs.length;
     if (others > 0) {
         check.warnings.push(
-            `The deck also has ${others} other note${others === 1 ? "" : "s"}. The bridge ignores them, but they use the same preset as the stubs.`,
+            `The deck also has ${plural(others, "other note")}. The bridge ignores them, but they use the same preset as the stubs.`,
         );
     }
 
@@ -162,70 +155,45 @@ async function stubNoteTypes(
         .map((name) => ({ name, id: noteTypes[name] }));
 }
 
-async function checkAccount(stubs: NoteInfo[], check: LinkCheck) {
-    const parsed = stubs.map((note) => ({ note, ...stubFields(note.fields) }));
+async function checkAccount(notes: NoteInfo[], check: LinkCheck) {
+    const stubs = notes.map((note) => ({
+        noteId: note.noteId,
+        ...stubFields(note.fields),
+    }));
     // Only the stubs' own items: one small request per 100 stubs.
-    const items: { type: ReviewableType; id: number }[] = [];
-    for (const { reviewableType: type, reviewableId: id } of parsed) {
-        if (isReviewableType(type) && Number.isInteger(id))
-            items.push({ type, id });
-    }
-    const reviews = await fetchReviewsFor(items);
-    const byId = new Map(reviews.map((r) => [r.id, r]));
-    const byItem = new Map(
-        reviews.map((r) => [`${r.reviewableType}:${r.reviewableId}`, r]),
+    const reviews = await fetchReviewsFor(
+        stubs.flatMap((stub) => (stub.item ? [stub.item] : [])),
     );
+    const byId = new Map(reviews.map((r) => [r.id, r]));
+    const reviewed = new Set(reviews.map((r) => itemKey(r.item)));
 
-    for (const {
-        note,
-        reviewId,
-        reviewableType,
-        reviewableId,
-        ...f
-    } of parsed) {
-        const name = f.name || `note ${note.noteId}`;
-        const item = `${reviewableType}:${reviewableId}`;
-        const review = byId.get(reviewId);
-        if (
-            review &&
-            `${review.reviewableType}:${review.reviewableId}` === item
-        ) {
-            check.found++;
-            continue;
-        }
-        const replacement = byItem.get(item);
-        if (replacement) {
-            check.recoveries.push({
-                noteId: note.noteId,
-                name,
-                oldReviewId: reviewId,
-                newReviewId: replacement.id,
+    for (const stub of stubs) {
+        const key = stub.item && itemKey(stub.item);
+        const review = byId.get(stub.reviewId);
+        if (review && key === itemKey(review.item)) check.found++;
+        else if (key && reviewed.has(key)) check.renewed++;
+        else
+            check.missing.push({
+                noteId: stub.noteId,
+                name: stub.name || `note ${stub.noteId}`,
             });
-        } else {
-            check.missing.push({ noteId: note.noteId, name });
-        }
     }
 
-    if (check.found === 0 && check.recoveries.length === 0) {
+    if (check.found === 0 && check.renewed === 0) {
         check.warnings.push(
             "None of the stubs match a review in the Bunpro account you're signed in to. They were probably made on another account.",
         );
     } else if (check.missing.length > 0) {
         check.warnings.push(
-            `${check.missing.length === 1 ? "1 stub has" : `${check.missing.length} stubs have`} no review in this account (removed from reviews on Bunpro?). They stay in Anki but won't be bridged.`,
+            `${plural(check.missing.length, "stub")} ${check.missing.length === 1 ? "has" : "have"} no review in this account (removed from reviews on Bunpro?). They stay in Anki but won't be bridged.`,
         );
     }
 }
 
-/** Applies the recoveries, then returns the link to store. */
+/** The link to store for a checked deck. */
 export async function link(check: LinkCheck): Promise<AnkiLink> {
     if (check.problems.length > 0 || !check.noteType) {
         throw new AnkiError("This deck can't be linked.");
-    }
-    for (const r of check.recoveries) {
-        await anki("updateNoteFields", {
-            note: { id: r.noteId, fields: { ReviewId: String(r.newReviewId) } },
-        });
     }
     return {
         deckId: check.deck.id,

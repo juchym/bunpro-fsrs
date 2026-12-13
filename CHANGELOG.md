@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- _Link existing_ only checks the deck: stubs whose item got a new Bunpro review are
+  counted, and the next sync updates them (it has done so since 0.1.3), instead of
+  linking rewriting them.
+- Simpler internals: one lookup of Anki's day, one stub shape, shared helpers. No
+  change in behaviour otherwise.
+
 ## 0.2.0
 
 - **Breaking:** the stub note type must have the `BunproCounts` field. Settings no

@@ -2,11 +2,19 @@
 import { z } from "zod/mini";
 
 import { bunproRequest, BunproError } from "./api";
-import type { ReviewableType } from "./reviews";
+import { isReviewableType, type ReviewableType } from "./reviews";
+import { chunks } from "@/util";
 
-export interface Item {
+/** A Bunpro item: what a review and a stub belong to. */
+export interface ItemRef {
     type: ReviewableType;
     id: number;
+}
+
+/** "GrammarPoint:12": an item as a map key. */
+export const itemKey = (item: ItemRef) => `${item.type}:${item.id}`;
+
+export interface Item extends ItemRef {
     title: string;
     slug: string;
 }
@@ -61,6 +69,7 @@ export async function fetchItem(
 
 export interface ReviewState {
     id: number;
+    item: ItemRef;
     streak: number;
     /** ISO time; null if Bunpro has none. */
     nextReview: string | null;
@@ -107,16 +116,10 @@ const HYDRATE_CHUNK = 100;
  * user's whole review list.
  */
 export async function fetchReviewsFor(
-    items: { type: ReviewableType; id: number }[],
-): Promise<
-    (ReviewState & { reviewableType: ReviewableType; reviewableId: number })[]
-> {
-    const out: (ReviewState & {
-        reviewableType: ReviewableType;
-        reviewableId: number;
-    })[] = [];
-    for (let i = 0; i < items.length; i += HYDRATE_CHUNK) {
-        const chunk = items.slice(i, i + HYDRATE_CHUNK);
+    items: ItemRef[],
+): Promise<ReviewState[]> {
+    const out: ReviewState[] = [];
+    for (const chunk of chunks(items, HYDRATE_CHUNK)) {
         const raw = await bunproRequest<unknown>(
             "POST",
             "/reviews/hydrate_reviewables",
@@ -130,18 +133,18 @@ export async function fetchReviewsFor(
                 "Bunpro's review data has an unexpected format.",
             );
         }
-        const wanted = new Set(chunk.map((item) => `${item.type}:${item.id}`));
+        const wanted = new Set(chunk.map(itemKey));
         for (const record of parsed.data.data) {
             const a = record.attributes;
-            const key = `${a.reviewable_type}:${a.reviewable_id}`;
-            if (!wanted.has(key)) continue;
+            if (!isReviewableType(a.reviewable_type)) continue;
+            const item = { type: a.reviewable_type, id: a.reviewable_id };
+            if (!wanted.has(itemKey(item))) continue;
             // "Remove from reviews" keeps the record with complete: false
             // (stage 0, no next review); Bunpro's own counts skip those too.
             if (a.complete === false) continue;
             out.push({
                 id: Number(record.id),
-                reviewableType: a.reviewable_type as ReviewableType,
-                reviewableId: a.reviewable_id,
+                item,
                 streak: a.streak,
                 nextReview: a.next_review,
                 timesStudied: a.times_studied ?? 0,

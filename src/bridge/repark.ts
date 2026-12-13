@@ -4,12 +4,15 @@
  * the start of Anki's day on the due date ("Next day starts at", e.g. 4 AM),
  * or a learning step's time. Bunpro's 3 AM on the due date is too early for a
  * 4 AM rollover, so that takes the next stage. Capped at PARK_MAX_STAGE (an
- * interval past 176 d is parked again shortly before Bunpro brings it back). Syncing
- * makes it due on Bunpro when the stub comes due.
+ * interval past 176 d is parked again shortly before Bunpro brings it back).
+ * Syncing makes it due on Bunpro when the stub comes due.
  */
-import { ankiDayStart, type AnkiDue, cardState } from "@/anki/stubs";
-import { fetchReviewsFor, type ReviewState } from "@/bunpro/items";
-import { isReviewableType, type ReviewableType } from "@/bunpro/reviews";
+import { cardState } from "@/anki/stubs";
+import {
+    fetchReviewsFor,
+    type ItemRef,
+    type ReviewState,
+} from "@/bunpro/items";
 import { PARK_MAX_STAGE, STAGE_SECONDS } from "@/bunpro/stages";
 import { setStreak } from "@/bunpro/streak";
 import { notify } from "@/ui/notice";
@@ -28,12 +31,12 @@ interface Reparked {
 }
 
 export async function repark(
-    item: { type: ReviewableType; id: number },
+    item: ItemRef,
     reviewId: number,
-    due: AnkiDue,
+    /** When Anki wants it (cardState's wantedAt). */
+    wanted: number,
 ): Promise<Reparked> {
     const current = await reviewOf(item, reviewId);
-    const wanted = due.kind === "day" ? await ankiDayStart(due.date) : due.at;
     let stage = stageForSeconds((wanted - Date.now()) / 1000);
     const early = (next: string) => Date.parse(next) < wanted;
 
@@ -55,10 +58,7 @@ export async function repark(
     return { stage: after.streak, nextReview: after.nextReview };
 }
 
-async function reviewOf(
-    item: { type: ReviewableType; id: number },
-    reviewId: number,
-): Promise<ReviewState> {
+async function reviewOf(item: ItemRef, reviewId: number): Promise<ReviewState> {
     const [review] = await fetchReviewsFor([item]);
     if (!review || review.id !== reviewId) {
         throw new Error(
@@ -92,25 +92,16 @@ export const formatDay = (iso: string) => {
  * "Good → review, 3 d · Bunpro stage 5, next Dec 15, 2026".
  */
 export async function followAnki(
-    stub: {
-        name: string;
-        cardId: number;
-        reviewableType: string;
-        reviewableId: number;
-    },
+    stub: { name: string; cardId: number; item: ItemRef | null },
     reviewId: number,
     label: string,
     correct: boolean,
 ): Promise<string> {
-    const { type, interval, due } = await cardState(stub.cardId);
+    const { type, interval, wantedAt } = await cardState(stub.cardId);
     let bunpro = "";
-    if (correct && due && isReviewableType(stub.reviewableType)) {
+    if (correct && wantedAt !== null && stub.item) {
         try {
-            const parked = await repark(
-                { type: stub.reviewableType, id: stub.reviewableId },
-                reviewId,
-                due,
-            );
+            const parked = await repark(stub.item, reviewId, wantedAt);
             bunpro = ` · Bunpro stage ${parked.stage}${parked.nextReview ? `, next ${formatDay(parked.nextReview)}` : ""}`;
         } catch (error) {
             notify(
@@ -122,8 +113,8 @@ export async function followAnki(
     const when =
         type === "review"
             ? `, ${interval} d`
-            : due?.kind === "time"
-              ? `, next step ${formatTime(due.at)}`
+            : wantedAt !== null
+              ? `, next step ${formatTime(wantedAt)}`
               : "";
     return `${label} → ${type}${when}${bunpro}`;
 }

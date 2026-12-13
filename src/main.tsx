@@ -1,6 +1,6 @@
 import { GM_registerMenuCommand, GM_xmlhttpRequest } from "$";
 
-import { forwardAnswer, retryPending } from "./bridge/forward";
+import { forwardAnswer } from "./bridge/forward";
 import { syncDue, watchSyncDue } from "./bridge/syncDue";
 import { rememberLessons } from "./bridge/autoBridge";
 import { watchAnswers, watchLessons } from "./bunpro/answers";
@@ -18,8 +18,8 @@ function start() {
         () => void syncDue({ manual: true }),
     );
     watchItemPages();
-    retryPending();
-    // After the page's own start-up requests.
+    // After the page's own start-up requests. Each sync first sends answers
+    // still waiting from earlier pages.
     const later = () => setTimeout(() => watchSyncDue(), 1500);
     if (document.readyState === "loading")
         document.addEventListener("DOMContentLoaded", later, { once: true });

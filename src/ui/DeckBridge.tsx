@@ -5,7 +5,7 @@
 import { useEffect, useState } from "preact/hooks";
 
 import {
-    ankiToday,
+    ankiDay,
     type BulkResult,
     bridgedItems,
     createStubs,
@@ -17,10 +17,11 @@ import {
 } from "@/anki/stubs";
 import { type DeckInfo, fetchDeck, fetchDeckItems } from "@/bunpro/decks";
 import { accountMismatch } from "@/bunpro/account";
-import { fetchReviewsFor } from "@/bunpro/items";
+import { fetchReviewsFor, itemKey } from "@/bunpro/items";
 import { loadLink, onLinkChanged } from "@/storage";
 
 import { openSettings } from "./dialog";
+import { plural } from "@/util";
 
 interface Summary {
     deck: DeckInfo;
@@ -74,15 +75,10 @@ export function DeckBridge({ code }: { code: string }) {
             const [bridged, { deckName, config }, today] = await Promise.all([
                 bridgedItems(link),
                 presetP,
-                ankiToday(),
+                ankiDay(),
             ]);
 
-            const reviewOf = new Map(
-                reviews.map((r) => [
-                    `${r.reviewableType}:${r.reviewableId}`,
-                    r,
-                ]),
-            );
+            const reviewOf = new Map(reviews.map((r) => [itemKey(r.item), r]));
             const entries: StubEntry[] = [];
             const stubs: StubNote[] = [];
             let started = 0;
@@ -90,7 +86,7 @@ export function DeckBridge({ code }: { code: string }) {
             // A deck can list an item twice (in two units): count it once.
             const seen = new Set<string>();
             for (const item of items) {
-                const key = `${item.type}:${item.id}`;
+                const key = itemKey(item);
                 if (seen.has(key)) continue;
                 seen.add(key);
                 const stub = bridged.get(key);
@@ -134,7 +130,7 @@ export function DeckBridge({ code }: { code: string }) {
                 setState({
                     kind: "finished",
                     deck: summary.deck,
-                    text: `Bridged ${countItems(created)}.`,
+                    text: `Bridged ${plural(created, "item")}.`,
                     failed,
                 }),
             (error: unknown) =>
@@ -149,7 +145,7 @@ export function DeckBridge({ code }: { code: string }) {
                 setState({
                     kind: "finished",
                     deck: summary.deck,
-                    text: `Unbridged ${countItems(summary.stubs.length)}.`,
+                    text: `Unbridged ${plural(summary.stubs.length, "item")}.`,
                 }),
             (error: unknown) =>
                 setState({ kind: "error", message: String(error) }),
@@ -198,7 +194,7 @@ export function DeckBridge({ code }: { code: string }) {
                 <div class="panel">
                     <h3>Unbridge {summary.deck.title}</h3>
                     <p>
-                        Deletes {n} stub{n === 1 ? "" : "s"} in Anki, with
+                        Deletes {plural(n, "stub")} in Anki, with
                         {n === 1 ? " its" : " their"} review history. Bunpro
                         keeps the items where they are and schedules them itself
                         from now on; mastered items stay mastered.
@@ -220,7 +216,7 @@ export function DeckBridge({ code }: { code: string }) {
                             class="primary"
                             onClick={() => unbridge(summary)}
                         >
-                            Delete {n} stub{n === 1 ? "" : "s"}
+                            Delete {plural(n, "stub")}
                         </button>
                     </div>
                 </div>
@@ -262,8 +258,6 @@ export function DeckBridge({ code }: { code: string }) {
             );
     }
 }
-
-const countItems = (n: number) => `${n} item${n === 1 ? "" : "s"}`;
 
 function SummaryPanel({
     summary: s,
@@ -327,7 +321,7 @@ function SummaryPanel({
                 >
                     {toBridge === 0
                         ? "Nothing to bridge"
-                        : `Bridge ${toBridge} item${toBridge === 1 ? "" : "s"}`}
+                        : `Bridge ${plural(toBridge, "item")}`}
                 </button>
             </div>
         </div>

@@ -24,21 +24,15 @@
 import { anki } from "@/anki/connect";
 import { COUNTS_FIELD } from "@/anki/stub";
 import {
-    dueOnDay,
-    type AnkiDue,
-    ankiDayNumber,
-    ankiDayStart,
-    ankiToday,
-    type BunproCounts,
-    chunks,
+    ankiDay,
     countsOf,
-    type NoteFields,
-    stubFields,
+    dayStarts,
+    readStubs,
+    type Stub,
     writeCounts,
 } from "@/anki/stubs";
 import { accountMismatch, pausedForAccount } from "@/bunpro/account";
-import { fetchReviewsFor, type ReviewState } from "@/bunpro/items";
-import { isReviewableType, type ReviewableType } from "@/bunpro/reviews";
+import { fetchReviewsFor, itemKey, type ReviewState } from "@/bunpro/items";
 import { setStreak } from "@/bunpro/streak";
 import { GM_getValue, GM_setValue } from "$";
 import { type AnkiLink, loadLink, loadPending } from "@/storage";
@@ -48,6 +42,7 @@ import { refreshDueCounts } from "@/bunpro/answers";
 
 import { afterAnswers, applyToStub } from "./forward";
 import { formatDay, repark } from "./repark";
+import { plural } from "@/util";
 
 const LAST_RUN_KEY = "syncLastRun";
 const LAST_FULL_KEY = "syncLastFull";
@@ -80,19 +75,6 @@ export const syncRunning = (): boolean => current !== null;
 
 /** When the last check reached Anki (any tab), or 0. */
 export const lastSyncRun = (): number => GM_getValue<number>(LAST_RUN_KEY, 0);
-
-interface Stub {
-    cardId: number;
-    noteId: number;
-    reviewId: number;
-    type: ReviewableType;
-    id: number;
-    name: string;
-    counts: BunproCounts | null;
-    queue: number;
-    /** cardsInfo's raw due: a day number, or epoch seconds for an intraday step (queue 1). */
-    due: number;
-}
 
 /**
  * Automatic runs report only what they changed (and each problem once). A
@@ -173,78 +155,52 @@ async function sync(
         return;
     }
 
-    const waiting = new Set(loadPending().map((p) => p.reviewId));
-    const stubs: Stub[] = [];
-    for (const batch of chunks(cards, 500)) {
-        const info = await anki<
-            {
-                cardId: number;
-                note: number;
-                queue: number;
-                due: number;
-                fields: NoteFields;
-            }[]
-        >("cardsInfo", { cards: batch });
-        if (info.some((card) => !(COUNTS_FIELD in card.fields))) {
-            // Note types from before 0.2.0 may lack it; nothing syncs without it.
-            const warned = GM_getValue<string[]>(WARNED_KEY, []);
-            if (manual || !warned.includes(NO_FIELD))
-                report(
-                    "warn",
-                    `Not synced: the note type ${link.noteTypeName} has no ${COUNTS_FIELD} field. Add it in Anki (Tools → Manage Note Types → Fields), then sync again.`,
-                );
-            GM_setValue(WARNED_KEY, [NO_FIELD]);
-            return;
-        }
-        for (const card of info) {
-            const f = stubFields(card.fields);
-            if (!isReviewableType(f.reviewableType)) continue;
-            // Its answer goes first; the next check sees the stub in step.
-            if (waiting.has(f.reviewId)) continue;
-            stubs.push({
-                cardId: card.cardId,
-                noteId: card.note,
-                reviewId: f.reviewId,
-                type: f.reviewableType,
-                id: f.reviewableId,
-                name: f.name,
-                counts: f.counts,
-                queue: card.queue,
-                due: card.due,
-            });
-        }
+    const all = await readStubs(cards);
+    if (all.some((stub) => !stub.countsField)) {
+        // Note types from before 0.2.0 may lack it; nothing syncs without it.
+        const warned = GM_getValue<string[]>(WARNED_KEY, []);
+        if (manual || !warned.includes(NO_FIELD))
+            report(
+                "warn",
+                `Not synced: the note type ${link.noteTypeName} has no ${COUNTS_FIELD} field. Add it in Anki (Tools → Manage Note Types → Fields), then sync again.`,
+            );
+        GM_setValue(WARNED_KEY, [NO_FIELD]);
+        return;
     }
-    // Only rule 2 (full checks) needs Anki's day; without the day number,
-    // those stubs are reported instead.
-    const [reviews, today, dayNumber] = await Promise.all([
-        fetchReviewsFor(stubs),
-        full ? ankiToday() : Promise.resolve(""),
-        full ? ankiDayNumber().catch(() => null) : Promise.resolve(null),
+    const stubs = all.filter((stub) => stub.item !== null);
+    // Only rule 2 (full checks) needs Anki's day; without it, those stubs
+    // are reported instead.
+    const [reviews, today] = await Promise.all([
+        fetchReviewsFor(stubs.map((stub) => stub.item!)),
+        full ? ankiDay().catch(() => null) : null,
     ]);
-    const byItem = new Map(
-        reviews.map((r) => [`${r.reviewableType}:${r.reviewableId}`, r]),
-    );
-    // Answered while Bunpro was being asked: its count may include an answer
-    // the stub gets next, so leave the stub to that answer.
-    const answeredMeanwhile = new Set(loadPending().map((p) => p.reviewId));
+    const byItem = new Map(reviews.map((r) => [itemKey(r.item), r]));
+    /**
+     * An answer captured here is on its way to the stub: leave the stub to it
+     * (and the next check sees it in step). Read afresh each time, since an
+     * answer may come in while Bunpro or Anki is being asked.
+     */
+    const waiting = (stub: Stub) =>
+        loadPending().some((p) => p.reviewId === stub.reviewId);
 
-    /** When Anki next wants the stub; null if its day number is unknown. */
-    const ankiDue = (stub: Stub): AnkiDue | null => {
+    /** When Anki next wants the stub; null if Anki's day is unknown. */
+    const wantedAt = (stub: Stub): number | null =>
         // Queue 1: intraday step, `due` in epoch seconds. Reviews (2) and
         // interday steps (3) are due on a day number.
-        if (stub.queue === 1) return { kind: "time", at: stub.due * 1000 };
-        return dueOnDay(stub.due, dayNumber, today);
-    };
+        stub.queue === 1
+            ? stub.due * 1000
+            : today && dayStarts(today, stub.due);
 
     const made: string[] = [];
     const moved: string[] = [];
     const problems: { key: string; text: string }[] = [];
     let inStep = 0;
     for (const stub of stubs) {
-        if (answeredMeanwhile.has(stub.reviewId)) continue;
+        if (waiting(stub)) continue;
+        const item = stub.item!;
         // One item failing (a Bunpro or Anki request) doesn't stop the others.
         try {
-            const review = byItem.get(`${stub.type}:${stub.id}`);
+            const review = byItem.get(itemKey(item));
             if (!review) {
                 problems.push({
                     key: `${stub.reviewId}:removed`,
@@ -276,9 +232,8 @@ async function sync(
                 ? counts.studied - stub.counts.studied
                 : 0;
             if (answered > 0 && stub.counts) {
-                // Answered here while Bunpro was being asked: that answer comes next.
-                if (loadPending().some((p) => p.reviewId === stub.reviewId))
-                    continue;
+                // Answered here meanwhile: that answer comes next.
+                if (waiting(stub)) continue;
                 // Bunpro counts an answer a moment before this browser hears of
                 // it; one given here reaches the stub within seconds. Only a
                 // review left unchanged for a while has answers from elsewhere.
@@ -306,7 +261,7 @@ async function sync(
                     forwardedAt: stub.counts?.forwardedAt,
                 });
 
-            const when = ankiDue(stub);
+            const wanted = wantedAt(stub);
             const dueInAnki = due.has(stub.cardId);
             const next =
                 review.nextReview === null
@@ -319,11 +274,8 @@ async function sync(
                 !dueInAnki &&
                 next !== null &&
                 next - now < PREEMPT_MS &&
-                when !== null &&
-                next <
-                    (when.kind === "day"
-                        ? await ankiDayStart(when.date)
-                        : when.at);
+                wanted !== null &&
+                next < wanted;
 
             if (dueInAnki && !dueOnBunpro) {
                 // Rule 1.
@@ -338,18 +290,14 @@ async function sync(
                 made.push(stub.name);
             } else if (!dueInAnki && (dueOnBunpro || releasedEarlySoon)) {
                 // Rule 2.
-                if (!when) {
+                if (wanted === null) {
                     problems.push({
                         key: `${review.id}:nodate`,
                         text: `${stub.name} (couldn't read its due date in Anki)`,
                     });
                     continue;
                 }
-                const parked = await repark(
-                    { type: stub.type, id: stub.id },
-                    review.id,
-                    when,
-                );
+                const parked = await repark(item, review.id, wanted);
                 moved.push(
                     parked.nextReview
                         ? `${stub.name} → ${formatDay(parked.nextReview)}`
@@ -381,13 +329,13 @@ async function sync(
               : "";
         report(
             "ok",
-            `Made ${countItems(made.length)} due on Bunpro, as in Anki (${made.join(", ")}).${hint}`,
+            `Made ${plural(made.length, "item")} due on Bunpro, as in Anki (${made.join(", ")}).${hint}`,
         );
     }
     if (moved.length > 0)
         report(
             "ok",
-            `Moved ${countItems(moved.length)} on Bunpro to Anki's due date (${moved.join("; ")}).`,
+            `Moved ${plural(moved.length, "item")} on Bunpro to Anki's due date (${moved.join("; ")}).`,
         );
     // Automatic runs report each problem once; a manual run lists them all.
     const warned = new Set(GM_getValue<string[]>(WARNED_KEY, []));
@@ -424,20 +372,7 @@ async function bringIn(
     problems: { key: string; text: string }[],
 ): Promise<void> {
     const grades: (1 | 3)[] = missed > 0 ? [1, 3] : [3];
-    const result = await applyToStub(
-        {
-            name: stub.name,
-            cardId: stub.cardId,
-            noteId: stub.noteId,
-            queue: stub.queue,
-            reviewableType: stub.type,
-            reviewableId: stub.id,
-            counts: stub.counts,
-        },
-        review.id,
-        grades,
-        { review },
-    );
+    const result = await applyToStub(stub, review.id, grades, { review });
     if (result.kind === "already") return;
     if (result.kind === "refused") {
         problems.push({
@@ -466,8 +401,6 @@ async function bringIn(
         `${stub.name}: ${answered === 1 ? "an answer" : `${answered} answers`} from another device sent to Anki${collapsed ? ` as one (${given}): their order is unknown` : ` (${given})`}${partial ? ", the rest refused" : ""}. ${result.followed}`,
     );
 }
-
-const countItems = (n: number) => `${n} item${n === 1 ? "" : "s"}`;
 
 /**
  * Pages where you start reviews (for the notice's hint): the review page, the

@@ -12,9 +12,11 @@ import { anki, ankiMulti, ankiRpc, AnkiError } from "./connect";
 import { Fsrs6 } from "./fsrs";
 import type { DeckConfig } from "./setup";
 import { COUNTS_FIELD } from "./stub";
-import { type Item, itemLink, type ReviewState } from "@/bunpro/items";
+import { type Item, itemKey, itemLink, type ReviewState } from "@/bunpro/items";
+import { isReviewableType } from "@/bunpro/reviews";
 import { MASTER_STAGE, stageDays } from "@/bunpro/stages";
 import { type AnkiLink, dropPending } from "@/storage";
+import { chunks } from "@/util";
 
 const DAY_MS = 86_400_000;
 const MIN_FACTOR = 1300;
@@ -36,29 +38,49 @@ export interface StubPlan {
     mastered: boolean;
 }
 
-/** Anki's current day as a calendar date ("2026-12-11"), by Anki's rollover. */
-export async function ankiToday(): Promise<string> {
-    const { day } = await ankiRpc<{ day: string }>("statistics.getToday");
-    return day;
+/**
+ * Anki's today: its calendar date, when the next day starts (Anki's "Next day
+ * starts at" hour) and its day number, which cards' due days count in.
+ */
+export interface AnkiDay {
+    /** "2026-12-13". */
+    date: string;
+    nextDayAt: number;
+    /** Null if no review card near today gave it away (see lookUpDayNumber). */
+    number: number | null;
+}
+
+/** Today's day number, kept until Anki's next day starts. */
+let known: { number: number | null; until: number } | null = null;
+let inFlight: Promise<AnkiDay> | null = null;
+
+/** Anki's today. Callers in parallel share one lookup. */
+export function ankiDay(): Promise<AnkiDay> {
+    inFlight ??= (async () => {
+        const { day, nextDayAt } = await ankiRpc<{
+            day: string;
+            nextDayAt: string;
+        }>("statistics.getToday");
+        const until = Date.parse(nextDayAt);
+        if (known?.until !== until)
+            known = { number: await lookUpDayNumber(), until };
+        return { date: day, nextDayAt: until, number: known.number };
+    })().finally(() => {
+        inFlight = null;
+    });
+    return inFlight;
 }
 
 /**
- * When Anki's day `date` ("YYYY-MM-DD") starts: that date at Anki's "Next day
- * starts at" hour (read from Anki's next rollover), in local time.
+ * When Anki's day `dueDay` (a due day number) starts, as a time; null if
+ * today's day number is unknown. Counted in calendar days from the next
+ * rollover, so the hour stays right across daylight-saving changes.
  */
-export async function ankiDayStart(date: string): Promise<number> {
-    const { nextDayAt } = await ankiRpc<{ nextDayAt: string }>(
-        "statistics.getToday",
-    );
-    const rollover = new Date(nextDayAt);
-    const [y, m, d] = date.split("-").map(Number);
-    return new Date(
-        y,
-        m - 1,
-        d,
-        rollover.getHours(),
-        rollover.getMinutes(),
-    ).getTime();
+export function dayStarts(day: AnkiDay, dueDay: number): number | null {
+    if (day.number === null) return null;
+    const at = new Date(day.nextDayAt);
+    at.setDate(at.getDate() + dueDay - day.number - 1);
+    return at.getTime();
 }
 
 /** A time's calendar date in the browser's (the user's) time zone. */
@@ -72,18 +94,10 @@ function localDate(time: number): string {
 const daysBetween = (from: string, to: string) =>
     Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS);
 
-/** A calendar date `days` after `date`. */
-export function addDays(date: string, days: number): string {
-    return new Date(Date.parse(date) + days * DAY_MS)
-        .toISOString()
-        .slice(0, 10);
-}
-
 export function planStub(
     review: ReviewState,
     preset: Pick<DeckConfig, "fsrsParams6" | "sm2Retention">,
-    /** Anki's today, from `ankiToday`. */
-    today: string,
+    today: AnkiDay,
     now = Date.now(),
 ): StubPlan {
     const ivl = stageDays(review.streak);
@@ -109,7 +123,7 @@ export function planStub(
     // rollover come due a few hours early in Anki, which is harmless.
     const next = review.nextReview ? Date.parse(review.nextReview) : now;
     let dueInDays =
-        next <= now ? 0 : Math.max(0, daysBetween(today, localDate(next)));
+        next <= now ? 0 : Math.max(0, daysBetween(today.date, localDate(next)));
     // Mastered items get a far-off next review (or none to come); start Anki's
     // schedule one interval out instead.
     if (mastered) dueInDays = Math.min(dueInDays, ivl);
@@ -201,10 +215,15 @@ function parseCounts(text: string): BunproCounts | null {
 /** Which Bunpro review and item a stub note stands for. */
 export function stubFields(fields: NoteFields) {
     const field = (name: string) => fields[name]?.value.trim() ?? "";
+    const type = field("ReviewableType");
+    const id = Number(field("ReviewableId"));
     return {
         reviewId: Number(field("ReviewId")),
-        reviewableType: field("ReviewableType"),
-        reviewableId: Number(field("ReviewableId")),
+        /** Null if the note doesn't name a Bunpro item (edited by hand?). */
+        item:
+            isReviewableType(type) && Number.isInteger(id)
+                ? { type, id }
+                : null,
         name: field("Name"),
         /** Null if never recorded (or unreadable). */
         counts: parseCounts(field(COUNTS_FIELD)),
@@ -221,43 +240,59 @@ export async function writeCounts(
     });
 }
 
-export interface StubInfo extends ReturnType<typeof stubFields> {
+/** A stub card, as Anki has it now. */
+export interface Stub extends ReturnType<typeof stubFields> {
     noteId: number;
     cardId: number;
+    /** Anki's queue: 1 an intraday step, 2 review, 3 interday step, < 0 suspended or buried. */
+    queue: number;
+    /** A day number, or epoch seconds for an intraday step (queue 1). */
+    due: number;
     /** Anki's interval in days. */
     interval: number;
-    type: number;
-    queue: number;
+    /** False if the note type has no BunproCounts field (made before 0.1.4). */
+    countsField: boolean;
+}
+
+/** The stub cards with these IDs (cardsInfo includes the note's fields). */
+export async function readStubs(cardIds: number[]): Promise<Stub[]> {
+    const stubs: Stub[] = [];
+    for (const cards of chunks(cardIds, 500)) {
+        const info = await anki<
+            {
+                cardId: number;
+                note: number;
+                fields: NoteFields;
+                queue: number;
+                due: number;
+                interval: number;
+            }[]
+        >("cardsInfo", { cards });
+        for (const card of info)
+            stubs.push({
+                ...stubFields(card.fields),
+                noteId: card.note,
+                cardId: card.cardId,
+                queue: card.queue,
+                due: card.due,
+                interval: card.interval,
+                countsField: COUNTS_FIELD in card.fields,
+            });
+    }
+    return stubs;
 }
 
 /** The first stub card matching `query` (within the linked note type). */
 async function findStubCard(
     link: AnkiLink,
     query: string,
-): Promise<StubInfo | null> {
+): Promise<Stub | null> {
     const cards = await anki<number[]>("findCards", {
         query: `mid:${link.noteTypeId} ${query}`,
     });
     if (cards.length === 0) return null;
-    // cardsInfo includes the note's fields: one request instead of notesInfo + cardsInfo.
-    const [card] = await anki<
-        {
-            cardId: number;
-            note: number;
-            fields: NoteFields;
-            interval: number;
-            type: number;
-            queue: number;
-        }[]
-    >("cardsInfo", { cards: [cards[0]] });
-    return {
-        ...stubFields(card.fields),
-        noteId: card.note,
-        cardId: card.cardId,
-        interval: card.interval,
-        type: card.type,
-        queue: card.queue,
-    };
+    const [stub] = await readStubs([cards[0]]);
+    return stub ?? null;
 }
 
 /** The stub for an item, if there is one. */
@@ -390,15 +425,18 @@ interface CardRecord {
 
 /** The stub's current scheduling, from Anki. */
 export async function stubStatus(
-    stub: StubInfo,
+    stub: Stub,
     preset: Pick<DeckConfig, "fsrsParams6" | "sm2Retention">,
 ): Promise<StubStatus> {
-    const { scheduling: s } = await ankiRpc<CardRecord>("cards.get", {
-        id: String(stub.cardId),
-    });
+    const [{ scheduling: s }, today] = await Promise.all([
+        ankiRpc<CardRecord>("cards.get", { id: String(stub.cardId) }),
+        ankiDay(),
+    ]);
     const dueInDays =
-        s.due?.kind === "day" && s.due.day !== undefined
-            ? await daysUntil(s.due.day, stub.cardId)
+        s.due?.kind === "day" &&
+        s.due.day !== undefined &&
+        today.number !== null
+            ? s.due.day - today.number
             : null;
 
     const fsrs = presetFsrs(preset);
@@ -436,31 +474,12 @@ export async function stubStatus(
     };
 }
 
-/** Today's Anki day number, cached until Anki's next rollover. */
-let today: { number: number; until: number } | null = null;
-
 /**
- * Anki's day number for today. AnkiConnect reports due days as day numbers
- * but not today's; `prop:due` searches count from today. One batch finds a
- * review card due at a known offset, one read gives its day number.
+ * Today's day number. AnkiConnect reports due days as day numbers but not
+ * today's; `prop:due` searches count from today. One batch finds a review
+ * card due at a known offset, one read gives its day number.
  */
-export function ankiDayNumber(): Promise<number | null> {
-    // Callers in parallel share one lookup.
-    inFlight ??= lookUpDayNumber().finally(() => {
-        inFlight = null;
-    });
-    return inFlight;
-}
-
-let inFlight: Promise<number | null> | null = null;
-
 async function lookUpDayNumber(): Promise<number | null> {
-    const { nextDayAt } = await ankiRpc<{ nextDayAt: string }>(
-        "statistics.getToday",
-    );
-    const until = Date.parse(nextDayAt);
-    if (today && today.until === until) return today.number;
-
     // Near offsets first (usually enough); wider only if nothing is due near today.
     for (const offsets of [
         [0, 1, -1, 2, -2, 3, -3],
@@ -480,44 +499,13 @@ async function lookUpDayNumber(): Promise<number | null> {
                 id: String(cards[0]),
             });
             if (
-                scheduling.due?.kind !== "day" ||
-                scheduling.due.day === undefined
+                scheduling.due?.kind === "day" &&
+                scheduling.due.day !== undefined
             )
-                continue;
-            today = { number: scheduling.due.day - offsets[index], until };
-            return today.number;
+                return scheduling.due.day - offsets[index];
         }
     }
     return null;
-}
-
-/** Days until a due day number (negative = overdue). */
-async function daysUntil(
-    dueDay: number,
-    cardId: number,
-): Promise<number | null> {
-    const number = await ankiDayNumber();
-    if (number !== null) return dueDay - number;
-    return daysUntilDueSearch(cardId);
-}
-
-/** Fallback without any review card near today: binary search with `prop:due`. */
-async function daysUntilDueSearch(cardId: number): Promise<number | null> {
-    const dueBy = async (days: number) =>
-        (
-            await anki<number[]>("findCards", {
-                query: `cid:${cardId} prop:due<=${days}`,
-            })
-        ).length > 0;
-    let lo = -36_500;
-    let hi = 36_500;
-    if (!(await dueBy(hi))) return null;
-    while (lo < hi) {
-        const mid = Math.floor((lo + hi) / 2);
-        if (await dueBy(mid)) hi = mid;
-        else lo = mid + 1;
-    }
-    return lo;
 }
 
 /**
@@ -534,42 +522,27 @@ export async function answerStub(
     return ok === true;
 }
 
-/** When Anki next wants a stub: a day (review) or a time ((re)learning step). */
-export type AnkiDue =
-    { kind: "day"; date: string } | { kind: "time"; at: number };
-
-/**
- * The date of Anki's day `day` (a card's due day number), given today's day
- * number and date; null if the day number is unknown.
- */
-export const dueOnDay = (
-    day: number,
-    dayNumber: number | null,
-    today: string,
-): AnkiDue | null =>
-    dayNumber === null
-        ? null
-        : { kind: "day", date: addDays(today, day - dayNumber) };
-
 /** A card's state after an answer. */
 export async function cardState(cardId: number): Promise<{
     /** "learning", "review", "relearning", … as Anki reports it. */
     type: string;
     interval: number;
-    /** Null if Anki's day number couldn't be found. */
-    due: AnkiDue | null;
+    /**
+     * When Anki next wants it: the start of its due day, or a (re)learning
+     * step's time. Null if Anki's day number couldn't be found.
+     */
+    wantedAt: number | null;
 }> {
-    const [{ scheduling: s }, number, today] = await Promise.all([
+    const [{ scheduling: s }, today] = await Promise.all([
         ankiRpc<CardRecord>("cards.get", { id: String(cardId) }),
-        ankiDayNumber(),
-        ankiToday(),
+        ankiDay(),
     ]);
-    let due: AnkiDue | null = null;
+    let wantedAt: number | null = null;
     if (s.due?.kind === "day" && s.due.day !== undefined)
-        due = dueOnDay(s.due.day, number, today);
+        wantedAt = dayStarts(today, s.due.day);
     else if (s.due?.kind === "timestamp" && s.due.at)
-        due = { kind: "time", at: Date.parse(s.due.at) };
-    return { type: s.type, interval: s.intervalDays, due };
+        wantedAt = Date.parse(s.due.at);
+    return { type: s.type, interval: s.intervalDays, wantedAt };
 }
 
 export interface StubNote {
@@ -588,23 +561,15 @@ export async function bridgedItems(
             { notes },
         );
         for (const note of info) {
-            const f = stubFields(note.fields);
-            if (f.reviewableType && f.reviewableId)
-                stubs.set(`${f.reviewableType}:${f.reviewableId}`, {
+            const { item, reviewId } = stubFields(note.fields);
+            if (item)
+                stubs.set(itemKey(item), {
                     noteId: note.noteId,
-                    reviewId: f.reviewId,
+                    reviewId,
                 });
         }
     }
     return stubs;
-}
-
-/** `list` in slices of `size`. */
-export function chunks<T>(list: readonly T[], size: number): T[][] {
-    const out: T[][] = [];
-    for (let i = 0; i < list.length; i += size)
-        out.push(list.slice(i, i + size));
-    return out;
 }
 
 /** Every note of the linked stub note type. */

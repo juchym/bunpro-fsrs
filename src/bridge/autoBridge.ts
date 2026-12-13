@@ -21,7 +21,7 @@ import type { LessonItem } from "@/bunpro/answers";
 import { fetchReview, type Item } from "@/bunpro/items";
 import { takeLessonMisses } from "@/bunpro/lessonMisses";
 import { isReviewableType } from "@/bunpro/reviews";
-import { loadAutoBridge, loadLink } from "@/storage";
+import { type Lesson, loadAutoBridge, loadLink } from "@/storage";
 import { notify } from "@/ui/notice";
 
 import { followAnki } from "./repark";
@@ -40,9 +40,6 @@ export function rememberLessons(items: LessonItem[]): void {
         });
     }
 }
-
-/** A lesson item and its quiz misses, carried with its waiting answer. */
-export type Lesson = Item & { misses: number };
 
 /**
  * The lesson item answered as `reviewId`, with the misses counted in this
@@ -90,12 +87,7 @@ export async function bridgeLesson(
             }
         }
         const result = await followAnki(
-            {
-                name: item.title,
-                cardId,
-                reviewableType: item.type,
-                reviewableId: item.id,
-            },
+            { name: item.title, cardId, item },
             reviewId,
             `Again (write-up) → ${missed > 0 ? `Again ×${missed} (misses) → ` : ""}${label}`,
             correct,

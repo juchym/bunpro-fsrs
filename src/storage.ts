@@ -2,6 +2,8 @@
 import { z } from "zod/mini";
 import { GM_getValue, GM_setValue } from "$";
 
+import { REVIEWABLE_TYPES } from "@/bunpro/reviews";
+
 /** The stored value under `key` if it matches `schema`, else `fallback`. */
 function load<S extends z.ZodMiniType, F>(
     key: string,
@@ -51,6 +53,16 @@ export function onLinkChanged(onChange: () => void): () => void {
     return () => window.removeEventListener(LINK_EVENT, onChange);
 }
 
+/** A lesson item and its quiz misses, carried with its waiting answer. */
+const LessonSchema = z.object({
+    type: z.enum(REVIEWABLE_TYPES),
+    id: z.number(),
+    title: z.string(),
+    slug: z.string(),
+    misses: z.number(),
+});
+export type Lesson = z.infer<typeof LessonSchema>;
+
 /** Answers captured but not yet taken by Anki (stored at once, see forwardAnswer). */
 const PendingAnswerSchema = z.object({
     reviewId: z.number(),
@@ -60,15 +72,7 @@ const PendingAnswerSchema = z.object({
      * For a lesson answer: the item and its quiz misses, as the capturing tab
      * saw them, so any tab sending it can bridge the lesson.
      */
-    lesson: z.optional(
-        z.object({
-            type: z.enum(["GrammarPoint", "Vocab"]),
-            id: z.number(),
-            title: z.string(),
-            slug: z.string(),
-            misses: z.number(),
-        }),
-    ),
+    lesson: z.optional(LessonSchema),
 });
 export type PendingAnswer = z.infer<typeof PendingAnswerSchema>;
 

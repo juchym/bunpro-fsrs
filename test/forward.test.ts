@@ -73,8 +73,6 @@ describe("forwarding", () => {
             "Answer not sent to Anki yet: Can't reach AnkiConnect",
         );
         world().ankiDown = false;
-        t.retryPending();
-        t.retryPending();
         await t.settled();
         expect(answers()).toEqual(["answer 6300 3"]);
         expect(t.loadPending()).toEqual([]);
@@ -92,7 +90,6 @@ describe("forwarding", () => {
     it("doesn't resend an answer the stub's counts already record", async () => {
         setup([{ ...due(65), counts: `6/0 ${NOW + 1000}` }]);
         t.savePending([{ reviewId: 650, correct: true, at: NOW }]);
-        t.retryPending();
         await t.settled();
         expect(answers()).toEqual([]);
         expect(t.loadPending()).toEqual([]);
@@ -101,7 +98,6 @@ describe("forwarding", () => {
     it("drops answers older than a day, with a warning", async () => {
         setup([due(66)]);
         t.savePending([{ reviewId: 660, correct: true, at: NOW - 2 * D }]);
-        t.retryPending();
         await t.settled();
         expect(answers()).toEqual([]);
         expect(notices()).toContain("Dropped 1 answer");
@@ -149,8 +145,6 @@ describe("across tabs", () => {
         await t.settled();
         world().ankiDown = false;
         const other = await load();
-        t.retryPending();
-        other.retryPending();
         await Promise.all([t.settled(), other.settled()]);
         expect(answers()).toEqual([
             "answer 7100 3",

@@ -29,6 +29,7 @@ import {
 
 import { Failed } from "./Failed";
 import { LinkExisting } from "./LinkExisting";
+import { plural } from "@/util";
 
 const DEFAULTS = {
     deckName: "Bunpro",
@@ -123,10 +124,7 @@ function Unlink({
         }
     };
 
-    const stubs =
-        count === null
-            ? "its stubs"
-            : `its ${count} stub${count === 1 ? "" : "s"}`;
+    const stubs = count === null ? "its stubs" : `its ${plural(count, "stub")}`;
     return (
         <>
             <p>
@@ -160,7 +158,7 @@ function Unlink({
                 >
                     {busy
                         ? "Unlinking…"
-                        : `Unlink and delete ${count ?? "…"} stub${count === 1 ? "" : "s"}`}
+                        : `Unlink and delete ${count === null ? "… stubs" : plural(count, "stub")}`}
                 </button>
             </div>
         </>

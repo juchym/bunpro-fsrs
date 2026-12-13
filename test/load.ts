@@ -28,7 +28,7 @@ export async function load() {
         world().gm.set("syncLastFull", Date.now());
         return sync.syncDue({ quiet: true });
     };
-    /** Waits until waiting answers have been sent (as far as they can be). */
+    /** Sends waiting answers, as each sync does first, and waits for them. */
     const settled = () => forward.afterAnswers(async () => {});
     return {
         ...sync,
