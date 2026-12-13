@@ -2,16 +2,13 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
     ".": {
-      "entry": ["src/main.tsx", "eslint.config.js", ".dependency-cruiser.cjs"],
+      "entry": ["src/main.tsx"],
       "vitest": {
         "config": ["test/vitest.config.ts"]
       },
       "paths": {
         "$": ["test/fakes/gm.ts"]
       }
-    },
-    "tools/eslint": {
-      "ignoreDependencies": ["dependency-cruiser"]
     }
   }
 }

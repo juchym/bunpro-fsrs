@@ -1,11 +1,24 @@
-packages:
-  # ESLint and the TypeScript 6.0 it runs on (see its package.json).
-  - tools/eslint
-
+# typescript-eslint (and ts-api-utils under it) and dependency-cruiser need
+# TypeScript's JS API, which the project's TypeScript 7.0 doesn't have. Each
+# gets TypeScript 6.0 as its own dependency instead, and typescript-eslint's
+# TypeScript peer is dropped, so it isn't bound to the root's 7.0. This is
+# pnpm's "replace a peer with a direct dependency":
+# https://pnpm.io/settings/dependency-resolution
 packageExtensions:
-  # dependency-cruiser imports `typescript` from its own folder, which would
-  # resolve to the project's TypeScript 7.0 (no JS API, unsupported). Give it
-  # the 6.0 that ESLint uses (tools/eslint).
-  dependency-cruiser:
+  typescript-eslint: &ts6
     dependencies:
       typescript: ~6.0.3
+  "@typescript-eslint/eslint-plugin": *ts6
+  "@typescript-eslint/parser": *ts6
+  "@typescript-eslint/project-service": *ts6
+  "@typescript-eslint/tsconfig-utils": *ts6
+  "@typescript-eslint/type-utils": *ts6
+  "@typescript-eslint/typescript-estree": *ts6
+  "@typescript-eslint/utils": *ts6
+  ts-api-utils: *ts6
+  dependency-cruiser: *ts6
+
+overrides:
+  "typescript-eslint>typescript:peer": "-"
+  "@typescript-eslint/*>typescript:peer": "-"
+  "ts-api-utils>typescript:peer": "-"

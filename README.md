@@ -129,9 +129,9 @@ pnpm mutate     # Stryker: which code changes no test notices (reports/mutation/
 pnpm format
 ```
 
-ESLint and dependency-cruiser live in `tools/eslint`, a workspace package with its own
-TypeScript 6.0: they need TypeScript's JS API (< 6.1), which the project's native
-TypeScript 7 doesn't have. `tsc` and `pnpm typecheck` stay on TypeScript 7.
+ESLint (typescript-eslint) and dependency-cruiser need TypeScript's JS API (< 6.1),
+which the project's native TypeScript 7 doesn't have. `pnpm-workspace.yaml` gives them
+TypeScript 6.0 of their own; `tsc` and `pnpm typecheck` stay on TypeScript 7.
 
 After a change to the userscript header (`@connect`, `@grant`, …), restart `pnpm dev`,
 reinstall the dev script from the install URL and reload the page: the dev loader passes

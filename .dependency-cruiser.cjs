@@ -1,6 +1,5 @@
-// The script's layers, checked by `pnpm depcruise`. dependency-cruiser lives
-// in tools/eslint, whose TypeScript 6.0 it parses with (it can't use the
-// project's TypeScript 7.0, which has no JS API).
+// The script's layers, checked by `pnpm depcruise`. dependency-cruiser parses
+// with TypeScript 6.0 (see pnpm-workspace.yaml): the project's 7.0 has no JS API.
 //
 //   bunpro/  Bunpro's API and page: the bottom layer
 //   anki/    AnkiConnect and the stubs, on top of bunpro/
