@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1
 
 - _Link existing_ only checks the deck: stubs whose item got a new Bunpro review are
   counted, and the next sync updates them (it has done so since 0.1.3), instead of
