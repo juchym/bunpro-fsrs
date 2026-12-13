@@ -110,3 +110,25 @@ export const loadAutoBridge = (): AutoBridge =>
 export function saveAutoBridge(value: AutoBridge): void {
     GM_setValue(AUTO_BRIDGE_KEY, value);
 }
+
+/**
+ * A value syncing keeps for every tab: `load` gives `fallback` until one is
+ * saved (or if what's stored doesn't fit `schema`).
+ */
+function stored<T>(key: string, schema: z.ZodMiniType<T>, fallback: T) {
+    return {
+        load: (): T => load(key, schema, fallback),
+        save: (value: T): void => GM_setValue(key, value),
+    };
+}
+
+/** When a sync last got an answer from Anki (ms since epoch; 0: never). */
+export const lastSyncRunAt = stored("syncLastRun", z.number(), 0);
+/** When a full check last got through; rule 2 waits an hour after it. */
+export const lastFullSyncAt = stored("syncLastFull", z.number(), 0);
+/** Problems automatic syncs already reported ("reviewId:kind"), so each shows once. */
+export const reportedProblems = stored<string[]>(
+    "syncWarned",
+    z.array(z.string()),
+    [],
+);

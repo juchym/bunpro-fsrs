@@ -13,7 +13,7 @@ export default defineConfig({
     plugins: [
         preact(),
         monkey({
-            entry: "src/main.tsx",
+            entry: "src/main.ts",
             userscript: {
                 name: "Bunpro FSRS",
                 namespace: "https://github.com/juchym",

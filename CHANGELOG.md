@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A stored sync time Tampermonkey can't read counts as never, so the hourly full check
+  runs again instead of stopping for good.
 - Tests cover every line and branch of the bridge (src/bridge), including bridging new
   lessons. Removes a check that could never apply and moves the "already sent" check
   to where answers are forwarded. No change in behaviour.

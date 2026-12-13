@@ -2,7 +2,7 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
     ".": {
-      "entry": ["src/main.tsx"],
+      "entry": ["src/main.ts"],
       "vitest": {
         "config": ["test/vitest.config.ts"]
       },

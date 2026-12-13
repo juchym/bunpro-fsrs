@@ -183,6 +183,13 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
         );
     });
 
+    it("treats an unreadable last-full-check time as never", async () => {
+        setup([{ gp: 64, due: DAY0 + 3, next: NOW - H }]);
+        world().gm.set("syncLastFull", "an hour ago");
+        await t.syncDue({ quiet: true });
+        expect(nextOf(64)).toBeGreaterThanOrEqual(dayStart(DAY0 + 3));
+    });
+
     it("reports, and leaves, an item when Anki's day can't be read", async () => {
         setup([{ gp: 54, due: DAY0 + 3, next: NOW - H }]);
         world().before["statistics.getToday"] = () => {

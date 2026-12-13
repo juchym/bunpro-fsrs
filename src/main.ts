@@ -1,4 +1,4 @@
-import { GM_registerMenuCommand, GM_xmlhttpRequest } from "$";
+import { GM, GM_registerMenuCommand } from "$";
 
 import { forwardAnswer } from "./bridge/forward";
 import { syncDue, watchSyncDue } from "./bridge/syncDue";
@@ -28,7 +28,7 @@ function start() {
 
 // In dev mode the loader passes the GM functions under a key hashed from the
 // userscript header; after a header change the installed loader is stale.
-if (import.meta.env.DEV && typeof GM_xmlhttpRequest !== "function") {
+if (import.meta.env.DEV && typeof GM === "undefined") {
     console.error(
         "[bunpro-fsrs] GM functions missing: the userscript header changed. Restart pnpm dev, reinstall the dev script from http://127.0.0.1:5173/__vite-plugin-monkey.install.user.js and reload.",
     );

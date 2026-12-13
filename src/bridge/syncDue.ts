@@ -39,8 +39,14 @@ import {
     type ReviewState,
 } from "@/bunpro/items";
 import { setStreak } from "@/bunpro/streak";
-import { GM_getValue, GM_setValue } from "$";
-import { type AnkiLink, loadLink, loadPending } from "@/storage";
+import {
+    type AnkiLink,
+    lastFullSyncAt,
+    lastSyncRunAt,
+    loadLink,
+    loadPending,
+    reportedProblems,
+} from "@/storage";
 import { notify } from "@/ui/notice";
 import { onPathChange } from "@/ui/page";
 import { refreshDueCounts } from "@/bunpro/answers";
@@ -49,10 +55,6 @@ import { afterAnswers, applyToStub } from "./forward";
 import { formatDay, repark } from "./repark";
 import { messageOf, plural } from "@/util";
 
-const LAST_RUN_KEY = "syncLastRun";
-const LAST_FULL_KEY = "syncLastFull";
-/** Problems already reported by automatic runs ("reviewId:kind"), so each shows once. */
-const WARNED_KEY = "syncWarned";
 const NO_FIELD = "noCountsField";
 /** Quick checks, in every open Bunpro tab. */
 const POLL_MS = 60 * 1000;
@@ -79,7 +81,7 @@ export interface SyncReport {
 export const syncRunning = (): boolean => current !== null;
 
 /** When the last check reached Anki (any tab), or 0. */
-export const lastSyncRun = (): number => GM_getValue<number>(LAST_RUN_KEY, 0);
+export const lastSyncRun = (): number => lastSyncRunAt.load();
 
 /**
  * Automatic runs report only what they changed (and each problem once). A
@@ -140,8 +142,7 @@ async function sync(
 ): Promise<void> {
     const now = Date.now();
     // Decided under the lock, so tabs share one full check an hour.
-    const full =
-        manual || now - GM_getValue<number>(LAST_FULL_KEY, 0) > FULL_EVERY_MS;
+    const full = manual || now - lastFullSyncAt.load() > FULL_EVERY_MS;
     const active = `mid:${link.noteTypeId} -is:suspended -is:buried`;
     const due = new Set(
         await anki<number[]>("findCards", { query: `${active} is:due` }),
@@ -150,9 +151,9 @@ async function sync(
         ? await anki<number[]>("findCards", { query: `${active} -is:new` })
         : [...due];
     // Recorded once Anki answered: a run cut short by a page load doesn't count.
-    GM_setValue(LAST_RUN_KEY, now);
+    lastSyncRunAt.save(now);
     if (cards.length === 0) {
-        if (full) GM_setValue(LAST_FULL_KEY, now);
+        if (full) lastFullSyncAt.save(now);
         if (manual) report("ok", "No bridged items to sync.");
         return;
     }
@@ -160,13 +161,13 @@ async function sync(
     const all = await readStubs(cards);
     if (all.some((stub) => !stub.countsField)) {
         // Note types from before 0.2.0 may lack it; nothing syncs without it.
-        const warned = GM_getValue<string[]>(WARNED_KEY, []);
+        const warned = reportedProblems.load();
         if (manual || !warned.includes(NO_FIELD))
             report(
                 "warn",
                 `Not synced: the note type ${link.noteTypeName} has no ${COUNTS_FIELD} field. Add it in Anki (Tools → Manage Note Types → Fields), then sync again.`,
             );
-        GM_setValue(WARNED_KEY, [NO_FIELD]);
+        reportedProblems.save([NO_FIELD]);
         return;
     }
     const stubs = all.filter(
@@ -317,7 +318,7 @@ async function sync(
     }
 
     // A full check counts once it got through (rule 2 waits an hour after it).
-    if (full) GM_setValue(LAST_FULL_KEY, now);
+    if (full) lastFullSyncAt.save(now);
 
     // Bunpro's review button and badge show the new due counts at once. Only
     // rules 1 and 2 change them: an item answered elsewhere wasn't due anyway.
@@ -340,17 +341,14 @@ async function sync(
             `Moved ${plural(moved.length, "item")} on Bunpro to Anki's due date (${moved.join("; ")}).`,
         );
     // Automatic runs report each problem once; a manual run lists them all.
-    const warned = new Set(GM_getValue<string[]>(WARNED_KEY, []));
+    const warned = new Set(reportedProblems.load());
     const shown = manual
         ? problems
         : problems.filter((p) => !warned.has(p.key));
     if (shown.length > 0)
         report("warn", `Not synced: ${shown.map((p) => p.text).join("; ")}`);
     // Only the current problems: a fixed one is reported again if it recurs.
-    GM_setValue(
-        WARNED_KEY,
-        problems.map((p) => p.key),
-    );
+    reportedProblems.save(problems.map((p) => p.key));
     if (manual && made.length === 0 && moved.length === 0 && shown.length === 0)
         report(
             "ok",

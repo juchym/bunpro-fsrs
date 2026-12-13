@@ -39,7 +39,7 @@ module.exports = {
         {
             name: "shared-helpers-stay-shared",
             severity: "error",
-            from: { path: "^src/[^/]+\\.tsx?$", pathNot: "^src/main\\.tsx$" },
+            from: { path: "^src/[^/]+\\.tsx?$", pathNot: "^src/main\\.ts$" },
             to: { path: "^src/(anki|bridge|ui)/" },
         },
         {
@@ -47,6 +47,14 @@ module.exports = {
             severity: "error",
             from: { path: "^src/" },
             to: { path: "^test/" },
+        },
+        {
+            name: "tampermonkey-behind-three-files",
+            comment:
+                "Tampermonkey's API (`$`) only in storage.ts (how settings persist), http.ts (requests) and main.ts (the menu): the rest of the script doesn't know it's a userscript.",
+            severity: "error",
+            from: { pathNot: "^src/(storage|http|main)\\.ts$|^test/" },
+            to: { path: "^\\$$" },
         },
         {
             name: "not-to-unresolvable",
