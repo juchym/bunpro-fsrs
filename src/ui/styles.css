@@ -120,6 +120,9 @@ li + li {
 .note > :last-child {
     margin-bottom: 0;
 }
+a {
+    color: var(--accent);
+}
 code {
     font:
         13px ui-monospace,

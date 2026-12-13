@@ -12,7 +12,7 @@ export const D = 86400e3;
 /** Anki's day number today. */
 export const DAY0 = 1000;
 /** Bunpro's stage intervals in seconds (stage 0..12). */
-export const STAGE = [
+const STAGE = [
     0,
     4 * 3600,
     8 * 3600,
@@ -28,7 +28,7 @@ export const STAGE = [
     730 * 86400,
 ];
 
-export interface Review {
+interface Review {
     id: number;
     streak: number;
     /** next_review in ms, or null. */
@@ -40,7 +40,7 @@ export interface Review {
     updated?: number;
 }
 
-export interface Stub {
+interface Stub {
     note: number;
     reviewId: number;
     gp: number;
@@ -172,22 +172,22 @@ const localDate = (t: number) => {
 };
 
 /** Anki's "Next day starts at" hour. */
-export const ROLLOVER_HOUR = 4;
+const ROLLOVER_HOUR = 4;
 
 /** When Anki's next day starts: the next 4 AM. */
-export function nextDayAt(): number {
+function nextDayAt(): number {
     const at = new Date();
     if (at.getHours() >= ROLLOVER_HOUR) at.setDate(at.getDate() + 1);
     at.setHours(ROLLOVER_HOUR, 0, 0, 0);
     return at.getTime();
 }
-export const ankiToday = () => localDate(nextDayAt() - D);
+const ankiToday = () => localDate(nextDayAt() - D);
 /** When Anki's day `dayNumber` starts. */
 export const dayStart = (dayNumber: number) =>
     nextDayAt() + (dayNumber - DAY0 - 1) * D;
 
 /** Bunpro: short stages round down to the hour, longer ones to 3 AM. */
-export function bunproNext(now: number, stage: number): number {
+function bunproNext(now: number, stage: number): number {
     const at = new Date(now + STAGE[stage] * 1000);
     if (STAGE[stage] < 86400) {
         at.setMinutes(0, 0, 0);
@@ -211,7 +211,7 @@ interface AnkiParams {
     query: string;
     cards: number[];
     answers: { cardId: number; ease: number }[];
-    note: { id: number; fields: Record<string, string> };
+    note: { id: number; fields: Partial<Record<string, string>> };
     actions: { action: string; params: AnkiParams }[];
     id: string;
 }
@@ -233,6 +233,13 @@ export function bunpro(
 ): [number, unknown] {
     const w = world();
     const body = raw as BunproBody;
+    // The methods the real API takes; any other is a script bug.
+    const expected = {
+        "/user": "GET",
+        "/reviews/hydrate_reviewables": "POST",
+        "/reviews/update_via_action_type": "PATCH",
+    }[path];
+    if (expected && method !== expected) return [405, null];
     if (path === "/user")
         return [
             200,

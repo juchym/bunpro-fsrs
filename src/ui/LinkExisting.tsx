@@ -41,8 +41,8 @@ export function LinkExisting({
             (found) => {
                 setDecks(found);
                 setDeckId(
-                    (found.find((d) => d.name === "Bunpro") ?? found[0])?.id ??
-                        null,
+                    (found.find((d) => d.name === "Bunpro") ?? found.at(0))
+                        ?.id ?? null,
                 );
                 setPhase({ kind: "pick" });
             },
@@ -89,8 +89,8 @@ export function LinkExisting({
             return (
                 <>
                     <p>
-                        Pick the deck that holds your stubs, e.g. after
-                        reinstalling the script or on another computer.
+                        Pick the deck with your stubs, e.g. after reinstalling
+                        the script.
                     </p>
                     <label for="deck">Deck</label>
                     <select

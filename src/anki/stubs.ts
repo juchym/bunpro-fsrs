@@ -291,8 +291,7 @@ async function findStubCard(
         query: `mid:${link.noteTypeId} ${query}`,
     });
     if (cards.length === 0) return null;
-    const [stub] = await readStubs([cards[0]]);
-    return stub ?? null;
+    return (await readStubs([cards[0]])).at(0) ?? null;
 }
 
 /** The stub for an item, if there is one. */

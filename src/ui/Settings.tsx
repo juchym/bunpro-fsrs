@@ -124,20 +124,15 @@ function Unlink({
         }
     };
 
-    const stubs = count === null ? "its stubs" : `its ${plural(count, "stub")}`;
     return (
         <>
             <p>
-                Unlink deck <b>{link.deckName}</b>: the script stops forwarding
-                answers and syncing, and Bunpro schedules every item itself from
-                where it is now (mastered items stay mastered).
+                Unlink deck <code>did:{link.deckId}</code>? Answers stop going
+                to Anki, and Bunpro schedules your items itself again.
             </p>
             <p class="hint">
-                Keep the stubs to pick up where you left off when you link the
-                deck again (Link existing); answers given on Bunpro meanwhile
-                won't be in Anki. Or delete {stubs} with their review history.
-                The deck, its preset and the note type stay in Anki either way,
-                so Link existing can link the deck again later. {CLOSE_ANKI}
+                Keep the stubs to link the deck again later (Link existing).
+                Deleting them deletes their review history too. {CLOSE_ANKI}
             </p>
             {error && <p class="error">{error}</p>}
             <Buttons>
@@ -199,25 +194,23 @@ function Setup(props: SetupProps) {
     );
 }
 
-export function LinkInfo({ link }: { link: AnkiLink }) {
+function LinkInfo({ link }: { link: AnkiLink }) {
+    // IDs, not names: they're what the link holds, they stay right after a
+    // rename, and Anki's Browser search takes them as they are.
     return (
         <>
             <p>
-                Linked to deck <b>{link.deckName}</b> (
-                <code>did:{link.deckId}</code>) and note type{" "}
-                <b>{link.noteTypeName}</b> (<code>mid:{link.noteTypeId}</code>)
+                Linked to deck <code>did:{link.deckId}</code> and note type{" "}
+                <code>mid:{link.noteTypeId}</code>
                 {link.bunproUsername && (
                     <>
-                        , for Bunpro account <b>{link.bunproUsername}</b>
+                        , for <b>{link.bunproUsername}</b>
                     </>
                 )}
                 .
             </p>
             <p class="hint">
-                Renaming them in Anki is fine; deleting them breaks the link.
-                Don't study this deck in Anki (its daily limits start at 0 to
-                keep it out of your queue): answers come from Bunpro. Steps,
-                retention and FSRS parameters are yours to change.
+                Don't study this deck in Anki: its answers come from Bunpro.
             </p>
         </>
     );
@@ -250,9 +243,8 @@ function AutoBridgeSettings() {
                 </label>
             ))}
             <p class="hint">
-                Each item you learn on Bunpro gets its stub right after its
-                lesson answer. Items learned earlier stay as they are: bridge
-                them from their page or deck.
+                For lessons from now on. Bridge earlier items from their page or
+                deck.
             </p>
         </div>
     );
@@ -296,7 +288,7 @@ function SyncCheck() {
     return (
         <div class="sync-check">
             <p>
-                Last synced with Anki: {last ? ago(now - last) : "not yet"}.{" "}
+                Last synced: {last ? ago(now - last) : "not yet"}.{" "}
                 <button
                     disabled={checking || running}
                     onClick={() => void check()}
@@ -304,12 +296,7 @@ function SyncCheck() {
                     {checking || running ? "Syncing…" : "Sync now"}
                 </button>
             </p>
-            <p class="hint">
-                Items due in Anki are due on Bunpro, items that aren't due in
-                Anki aren't, and answers given on another device or browser are
-                sent to Anki. Checked every minute while a Bunpro tab is open
-                (every item once an hour).
-            </p>
+            <p class="hint">Runs every minute while a Bunpro tab is open.</p>
             {reports.map((r, i) => (
                 <p key={i} class={r.kind === "warn" ? "error" : "hint"}>
                     {r.text}
@@ -319,75 +306,20 @@ function SyncCheck() {
     );
 }
 
-/** The bridge's known limits, in short (the README's list has the details). */
+/** Where the details are: the README's list of what to know. */
 function Caveats() {
     return (
-        <details>
-            <summary>Things to know</summary>
-            <ul class="hint">
-                <li>
-                    Answers given on another device or browser (Bunpro's mobile
-                    apps untested) reach Anki at a sync on bunpro.jp once the
-                    item has been left alone for two minutes, dated then (Anki
-                    dates an answer when it gets it; backdating would mean
-                    rescheduling the whole deck). A sync on the same Anki day
-                    changes nothing; a day late, almost nothing. A week late
-                    stretches a young card's next interval by about a quarter
-                    (recall when it comes due about 82% instead of 85%); mature
-                    cards barely notice, and the next review corrects it.
-                </li>
-                <li>
-                    Bunpro doesn't say which of those answers were misses: the
-                    script works them out from its answer count and accuracy
-                    (truncated to a whole percent). That's exact up to 100
-                    answers to an item; past that, one answer can now and then
-                    be taken as the wrong grade.
-                </li>
-                <li>
-                    A missed answer reaches Anki as Again, then Good for its
-                    wrap-up, as in the browser (Bunpro counts the two as one).
-                    Several answers to one item between syncs reach Anki as one,
-                    since their order isn't known. Not supported yet: a miss
-                    elsewhere whose wrap-up you finish here (Anki gets only the
-                    Good), and several misses of a wrap-up re-ask here (may
-                    reach Anki as several Agains).
-                </li>
-                <li>
-                    Answers in this browser go to Anki at once, each once (but
-                    see the rare cases below). Anki has to be running; answers
-                    it can't take wait for up to a day. Items you haven't
-                    bridged keep Bunpro's own schedule.
-                </li>
-                <li>
-                    An item that comes due in Anki is due on Bunpro within a
-                    minute, in background tabs too. The hourly full check moves
-                    items Bunpro would bring back in the next 70 minutes before
-                    Anki wants them; one that shows early anyway is moved back
-                    at the next full check. Until a sync runs, other devices
-                    show what Bunpro has due. After a sync that made items due
-                    or moved them, Bunpro's review button and badge are
-                    refreshed.
-                </li>
-                <li>
-                    Bunpro can't set a date, only a stage, so the script picks
-                    one whose next review isn't before Anki's day starts, and
-                    makes the item due when it does. Until a sync runs, other
-                    devices show the item later than Anki's date. Its stage,
-                    level and stats don't mean much for bridged items. Stages
-                    assume Bunpro's default interval modifier (1.0), and bridged
-                    items stop at stage 11, never Master (one already at Master
-                    when bridged stays there until Anki wants it).
-                </li>
-                <li>
-                    Rare cases that can still go wrong: answering in two tabs at
-                    the same moment can lose an answer; closing the tab right
-                    after Anki takes an answer can send it again at the next
-                    sync; a relearning step longer than Anki's learn-ahead (20
-                    min) lets a sync move the item mid wrap-up; answers waiting
-                    when Bunpro gives an item a new review are dropped.
-                </li>
-            </ul>
-        </details>
+        <p class="hint">
+            How syncing works, and its limits:{" "}
+            <a
+                href="https://github.com/juchym/bunpro-fsrs#things-to-know"
+                target="_blank"
+                rel="noreferrer"
+            >
+                Things to know
+            </a>
+            .
+        </p>
     );
 }
 
@@ -424,7 +356,8 @@ function CreateNew({ onDone, onCancel }: SetupProps) {
             (state) => {
                 // Default preset (ID 1) if it's in use, else the first one.
                 const clone =
-                    state.presets.find((p) => p.id === 1) ?? state.presets[0];
+                    state.presets.find((p) => p.id === 1) ??
+                    state.presets.at(0);
                 if (clone) choosePreset(clone);
                 setPhase({ kind: "form", state, problems: [] });
             },
@@ -502,7 +435,7 @@ function CreateNew({ onDone, onCancel }: SetupProps) {
     return (
         <form onSubmit={(event) => void submit(event)}>
             <p class="note">{CLOSE_ANKI}</p>
-            <p>Creates a new deck, preset and note type for the stub cards.</p>
+            <p>Creates a deck, a preset and a note type for the stubs.</p>
 
             <label for="deck">Deck name</label>
             <input
@@ -511,8 +444,8 @@ function CreateNew({ onDone, onCancel }: SetupProps) {
                 onInput={(e) => set("deckName", e.currentTarget.value)}
             />
             <p class="hint">
-                Must be new or empty. Can be a subdeck, e.g.{" "}
-                <code>Japanese::Bunpro</code>. The preset gets the same name.
+                A new or empty deck; subdecks like <code>Japanese::Bunpro</code>{" "}
+                work. The preset gets the same name.
             </p>
 
             <label for="notetype">Note type name</label>
@@ -539,10 +472,8 @@ function CreateNew({ onDone, onCancel }: SetupProps) {
                 ))}
             </select>
             <p class="hint">
-                Copies its FSRS parameters and retention, with a 3-minute
-                learning step, a 10-minute relearning step and daily limits of 0
-                to start. Change them in Anki as you like; optimise the
-                parameters after a few months of reviews.
+                Copies its FSRS parameters. Steps and daily limits are set for
+                stubs; the rest is yours to change in Anki.
             </p>
 
             <label for="retention">Desired retention</label>

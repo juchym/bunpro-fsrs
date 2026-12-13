@@ -214,8 +214,7 @@ function BunproRow({ review }: { review: ReviewState | null }) {
                         {review.recurringMastered && (
                             <>
                                 <br />
-                                Master+ review: doesn't apply while bridged
-                                (Anki schedules it, so it never reaches Master)
+                                Master+ is ignored while bridged
                             </>
                         )}
                     </>
@@ -273,15 +272,13 @@ function Stats({
             </table>
             {status?.memory?.estimated && (
                 <p class="hint">
-                    No FSRS answer yet: stability and difficulty are what Anki
-                    will derive from the interval and ease on the first answer.
+                    No FSRS answer yet: stability and difficulty are estimates.
                 </p>
             )}
             {mismatch && (
                 <p class="error">
-                    The stub points to review {stub.reviewId}, but this item's
-                    review is now {review.id}. The next sync updates it
-                    (Settings → Sync now).
+                    This item has a new Bunpro review. The next sync updates the
+                    stub.
                 </p>
             )}
         </Panel>
@@ -316,13 +313,12 @@ function ConfirmUnbridge({
                 </tbody>
             </table>
             <p>
-                Deletes the stub in Anki, with its review history. Bunpro keeps
-                the item where it is and schedules it itself from now on.
+                Deletes the stub and its review history. Bunpro schedules the
+                item itself again.
             </p>
             {review?.streak === MASTER_STAGE && !review.recurringMastered && (
                 <p class="hint">
-                    It's mastered on Bunpro, so Bunpro won't show it again
-                    unless you reset it.
+                    It's mastered, so it won't come back unless you reset it.
                 </p>
             )}
             <p class="hint">{CLOSE_ANKI}</p>
@@ -370,14 +366,12 @@ function Confirm({
             </table>
             {plan.neverAnswered && (
                 <p class="hint">
-                    Never answered on Bunpro (e.g. marked known): difficulty
-                    assumes one Good answer.
+                    Never answered on Bunpro: difficulty assumes one Good.
                 </p>
             )}
             {plan.mastered && (
                 <p class="hint">
-                    Mastered on Bunpro: the stub is due one interval ({plan.ivl}{" "}
-                    d) from now, and the script will bring the item back then.
+                    Mastered on Bunpro: it comes back in {plan.ivl} days.
                 </p>
             )}
             <p class="hint">

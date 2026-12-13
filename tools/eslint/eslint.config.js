@@ -24,6 +24,10 @@ export default tseslint.config(
                 "error",
                 { args: "after-used", ignoreRestSiblings: true },
             ],
+            // Checks that can never be true or false: dead code or a wrong type.
+            "@typescript-eslint/no-unnecessary-condition": "error",
+            // Every state of a union handled, so new states can't be forgotten.
+            "@typescript-eslint/switch-exhaustiveness-check": "error",
         },
     },
 );

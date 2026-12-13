@@ -47,7 +47,7 @@ _In Anki ✓_ on an item page shows both schedules side by side and has _Unbridg
 which deletes the stub and hands the item back to Bunpro's own schedule. Deck pages can
 unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
 
-Things to know (also in Settings):
+### Things to know
 
 - Anki has to be running while you review. Answers in the browser go to Anki at once;
   ones it can't take wait in Tampermonkey (even if you close the tab) and go through
@@ -122,6 +122,7 @@ pnpm build      # dist/bunpro-fsrs.user.js
 pnpm typecheck
 pnpm lint       # ESLint: eslint-config-preact + typescript-eslint
 pnpm test       # Vitest: syncing and forwarding against fake Bunpro and Anki
+pnpm knip       # unused files, exports and dependencies
 pnpm format
 ```
 

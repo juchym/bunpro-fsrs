@@ -103,8 +103,7 @@ const HydrateResponse = z.object({
 
 /** The user's review of an item, or null if it isn't in their reviews. */
 export async function fetchReview(item: Item): Promise<ReviewState | null> {
-    const [review] = await fetchReviewsFor([item]);
-    return review ?? null;
+    return (await fetchReviewsFor([item])).at(0) ?? null;
 }
 
 /** Items per request: Bunpro's own app sends a page's worth; this stays modest. */

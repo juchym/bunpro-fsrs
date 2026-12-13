@@ -4,7 +4,7 @@
  */
 import { requestJson } from "@/http";
 
-export const API_BASE = "https://api.bunpro.jp/api/frontend";
+const API_BASE = "https://api.bunpro.jp/api/frontend";
 const TOKEN_COOKIE = "frontend_api_token";
 
 export class BunproError extends Error {

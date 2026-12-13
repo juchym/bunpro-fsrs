@@ -104,7 +104,7 @@ export async function checkAccess(): Promise<void> {
 }
 
 /** Anki ignores spaces around `::`; an empty part would create an unnamed deck. */
-export function normaliseDeckName(name: string): string | null {
+function normaliseDeckName(name: string): string | null {
     const parts = name.split("::").map((part) => part.trim());
     return parts.some((part) => part === "") ? null : parts.join("::");
 }

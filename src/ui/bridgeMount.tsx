@@ -5,6 +5,7 @@
 import { render } from "preact";
 
 import { parseItemPath } from "@/bunpro/items";
+import { pageBody } from "@/util";
 
 import { Bridge } from "./Bridge";
 import { DeckBridge } from "./DeckBridge";
@@ -53,6 +54,6 @@ export function watchItemPages(): void {
         update();
         onPathChange(update);
     };
-    if (document.body) start();
+    if (pageBody()) start();
     else document.addEventListener("DOMContentLoaded", start, { once: true });
 }

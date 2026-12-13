@@ -51,7 +51,8 @@ const LOCK_NAME = "bunpro-fsrs-forward";
 async function exclusive<T>(task: () => Promise<T>): Promise<T> {
     // Web Locks are per origin, so every bunpro.jp tab shares this one.
     if (!("locks" in navigator)) return task();
-    let ran = false;
+    // Set inside the callback, which TypeScript doesn't follow.
+    let ran = false as boolean;
     try {
         return await navigator.locks.request(LOCK_NAME, () => {
             ran = true;
@@ -136,7 +137,7 @@ async function flushPending(): Promise<void> {
         );
         for (const answer of stale) unqueue(answer);
     }
-    for (let next = loadPending()[0]; next; next = loadPending()[0]) {
+    for (let next = loadPending().at(0); next; next = loadPending().at(0)) {
         if (!(await forward(next))) return;
         unqueue(next);
     }

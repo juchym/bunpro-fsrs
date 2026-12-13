@@ -8,7 +8,7 @@ import * as z from "@/schema";
 import { bunproRequest } from "./api";
 import { type AnkiLink, saveLink } from "@/storage";
 
-export interface BunproAccount {
+interface BunproAccount {
     id: number;
     username: string;
 }
@@ -24,7 +24,7 @@ const UserResponse = z.object({
 let current: Promise<BunproAccount> | null = null;
 
 /** The signed-in account, asked once per page load (switching reloads the page). */
-export function currentAccount(): Promise<BunproAccount> {
+function currentAccount(): Promise<BunproAccount> {
     current ??= bunproRequest<unknown>("GET", "/user").then((raw) => {
         const { id, username } = UserResponse.parse(raw).user.data.attributes;
         return { id, username };

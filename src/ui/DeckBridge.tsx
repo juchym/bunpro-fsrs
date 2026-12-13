@@ -212,14 +212,13 @@ export function DeckBridge({ code }: { code: string }) {
                     }
                 >
                     <p>
-                        Deletes {plural(n, "stub")} in Anki, with
-                        {n === 1 ? " its" : " their"} review history. Bunpro
-                        keeps the items where they are and schedules them itself
-                        from now on; mastered items stay mastered.
+                        Deletes {plural(n, "stub")} and{" "}
+                        {n === 1 ? "its" : "their"} review history. Bunpro
+                        schedules the items itself again; mastered ones stay
+                        mastered.
                     </p>
                     <p class="hint">
-                        Items in other decks are unbridged too if they're in
-                        this one: a stub belongs to the item, not the deck.{" "}
+                        Items that are also in other decks are unbridged too.{" "}
                         {CLOSE_ANKI}
                     </p>
                 </Panel>
@@ -319,13 +318,12 @@ function SummaryPanel({
                 </tbody>
             </table>
             <p class="hint">
-                Items you haven't started are skipped; bridging is a one-off, so
-                bridge the deck again after learning more of it.
+                Only items you've started are bridged. Bridge the deck again
+                after learning more of it.
             </p>
             {s.mastered > 0 && (
                 <p class="hint">
-                    {s.mastered} mastered: their stubs are due one interval (730
-                    d) from now.
+                    {s.mastered} mastered: they come back in 730 days.
                 </p>
             )}
             <p class="hint">

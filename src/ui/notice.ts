@@ -1,5 +1,6 @@
 /** Small notices in the bottom-left corner, above the bridge button. */
 import { mountShadow } from "./page";
+import { pageBody } from "@/util";
 
 let box: HTMLElement | null = null;
 
@@ -13,7 +14,7 @@ function container(): HTMLElement {
 
 export function notify(kind: "ok" | "warn", text: string): void {
     console.info(`[bunpro-fsrs] ${text}`);
-    if (!document.body) return;
+    if (!pageBody()) return;
     const el = document.createElement("div");
     el.className = `notice ${kind}`;
     el.textContent = text;

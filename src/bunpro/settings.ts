@@ -34,5 +34,5 @@ export async function masterPlusWarning(): Promise<string | null> {
         s.allow_recurring_mastered_vocab === true && "vocab",
     ].filter(Boolean);
     if (on.length === 0) return null;
-    return `Master+ is on for ${on.join(" and ")}. It doesn't apply to bridged items: they never reach Master on Bunpro, since Anki schedules them.`;
+    return `Master+ is on for ${on.join(" and ")}. It doesn't apply to bridged items, which never reach Master.`;
 }

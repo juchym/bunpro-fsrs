@@ -59,7 +59,7 @@ export async function repark(
 }
 
 async function reviewOf(item: ItemRef, reviewId: number): Promise<ReviewState> {
-    const [review] = await fetchReviewsFor([item]);
+    const review = (await fetchReviewsFor([item])).at(0);
     if (!review || review.id !== reviewId) {
         throw new Error(
             `Bunpro has no review ${reviewId} for this item any more.`,

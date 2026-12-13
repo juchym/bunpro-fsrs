@@ -1,0 +1,10 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "workspaces": {
+    ".": {
+      "entry": ["src/main.tsx", "eslint.config.js"],
+      "vitest": { "config": ["test/vitest.config.ts"] },
+      "paths": { "$": ["test/fakes/gm.ts"] }
+    }
+  }
+}

@@ -12,6 +12,7 @@
  * which crosses the boundary in every userscript manager.
  */
 import * as z from "@/schema";
+import { pageHead } from "@/util";
 
 const EVENT = "bunpro-fsrs:answer";
 const LESSON_EVENT = "bunpro-fsrs:lessons";
@@ -143,6 +144,6 @@ export function watchAnswers(onAnswer: (answer: BunproAnswer) => void): void {
     // Before Bunpro's app loads (@run-at document-start).
     const script = document.createElement("script");
     script.textContent = PAGE_HOOK;
-    (document.head ?? document.documentElement).append(script);
+    (pageHead() ?? document.documentElement).append(script);
     script.remove();
 }

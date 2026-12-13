@@ -3,7 +3,7 @@ import { vi } from "vitest";
 
 import { world } from "./fakes/world";
 
-export const LINK = {
+const LINK = {
     deckId: 1,
     deckName: "Bunpro",
     noteTypeId: 2,

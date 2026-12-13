@@ -8,6 +8,7 @@
  * counted only when the count goes up after a wrong attempt.
  */
 import type { ReviewableType } from "./reviews";
+import { pageRoot } from "@/util";
 
 const TYPES: Record<string, ReviewableType> = {
     grammar_point: "GrammarPoint",
@@ -72,7 +73,7 @@ export function watchLessonMisses(): void {
             ],
         });
     };
-    if (document.documentElement) start();
+    if (pageRoot()) start();
     else document.addEventListener("DOMContentLoaded", start, { once: true });
 }
 

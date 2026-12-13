@@ -54,12 +54,11 @@ export async function anki<T>(action: string, params: object = {}): Promise<T> {
 export async function ankiMulti<T>(
     actions: { action: string; params?: object }[],
 ): Promise<(T | null)[]> {
-    const results = await anki<{ result?: T; error?: string | null }[]>(
-        "multi",
-        {
-            actions: actions.map((a) => ({ ...a, version: 6 })),
-        },
-    );
+    const results = await anki<
+        ({ result?: T; error?: string | null } | null)[]
+    >("multi", {
+        actions: actions.map((a) => ({ ...a, version: 6 })),
+    });
     return results.map((r) => (r && !r.error ? (r.result ?? null) : null));
 }
 

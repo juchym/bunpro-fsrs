@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --config test/vitest.config.ts",
     "lint": "tools/eslint/node_modules/.bin/eslint .",
+    "knip": "knip",
     "format": "prettier --write ."
   },
   "packageManager": "pnpm@12.4.1",
@@ -32,6 +33,7 @@
   "devDependencies": {
     "@preact/preset-vite": "^2.10.6",
     "@types/node": "^26.6.11",
+    "knip": "^6.55.0",
     "prettier": "^3.10.2",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
