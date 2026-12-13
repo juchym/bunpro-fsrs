@@ -28,18 +28,26 @@ interface Request {
 
 /** Answers on a later task, as a real request would. */
 export function GM_xmlhttpRequest(req: Request): void {
+    const raw = req.url.startsWith(ANKI)
+        ? world().ankiReplies.shift()
+        : undefined;
+    if (raw && "throws" in raw) throw raw.throws;
     setTimeout(() => {
         const body: unknown =
             req.data === undefined ? undefined : JSON.parse(req.data);
         if (req.url.startsWith(ANKI)) {
-            if (world().ankiDown) {
+            if (world().ankiDown && !raw) {
                 req.onerror();
                 return;
             }
-            req.onload({
-                status: 200,
-                response: anki(req.url.slice(ANKI.length), body),
-            });
+            req.onload(
+                raw
+                    ? { status: raw.status ?? 200, response: raw.body }
+                    : {
+                          status: 200,
+                          response: anki(req.url.slice(ANKI.length), body),
+                      },
+            );
             return;
         }
         if (req.url.startsWith(BUNPRO)) {

@@ -179,12 +179,15 @@ export async function createNew(
     state: AnkiState,
     log: (line: string) => void,
 ): Promise<AnkiLink> {
-    const deckName = normaliseDeckName(options.deckName);
-    if (deckName === null) throw new Error("The deck name isn't valid.");
+    const typed = normaliseDeckName(options.deckName);
+    if (typed === null) throw new Error("The deck name isn't valid.");
     const noteTypeName = options.noteTypeName.trim();
     const existing = Object.entries(state.decks).find(([name]) =>
-        same(name, deckName),
+        same(name, typed),
     );
+    // An empty deck whose name differs only in case is used under its own
+    // name: the check reads deckNamesAndIds, which has Anki's spelling.
+    const deckName = existing?.[0] ?? typed;
 
     const undo: (() => Promise<unknown>)[] = [];
     let deckId: number;
@@ -197,18 +200,17 @@ export async function createNew(
             );
             log(`Created deck "${deckName}".`);
         } else {
-            const [existingDeck, id] = existing;
-            deckId = id;
+            deckId = existing[1];
             const previous = await anki<DeckConfig>("getDeckConfig", {
-                deck: existingDeck,
+                deck: deckName,
             });
             undo.push(() =>
                 anki("setDeckConfigId", {
-                    decks: [existingDeck],
+                    decks: [deckName],
                     configId: previous.id,
                 }),
             );
-            log(`Using empty deck "${existingDeck}".`);
+            log(`Using empty deck "${deckName}".`);
         }
 
         const cloned = await anki<number | false>("cloneDeckConfigId", {
@@ -334,16 +336,18 @@ async function verify(
     }
 }
 
-/** Anki's name order: case-insensitive, by Unicode code point (not locale). */
+/**
+ * Anki's name order: case-insensitive, by Unicode code point (not locale).
+ * UTF-8 bytes sort in code point order.
+ */
 function byCodePoint(a: string, b: string): number {
-    const codes = (s: string) =>
-        Array.from(s.toLowerCase(), (c) => c.codePointAt(0) ?? 0);
-    const x = codes(a);
-    const y = codes(b);
-    for (const [i, code] of x.entries()) {
+    const utf8 = new TextEncoder();
+    const x = utf8.encode(a.toLowerCase());
+    const y = utf8.encode(b.toLowerCase());
+    for (const [i, byte] of x.entries()) {
         const other = y[i];
         if (other === undefined) return 1; // b is a prefix of a
-        if (code !== other) return code - other;
+        if (byte !== other) return byte - other;
     }
     return x.length - y.length;
 }

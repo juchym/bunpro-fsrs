@@ -99,6 +99,8 @@ export interface World {
     answersLeft: number;
     /** No review card tells Anki's day number. */
     dayUnknown: boolean;
+    /** How many days from today the card that tells it is due (`prop:due=`). */
+    dayCardOffset: number;
     /** Runs once, on the next hydrate request (to act "meanwhile"). */
     onHydrate: (() => void) | null;
     /**
@@ -108,6 +110,12 @@ export interface World {
     before: Partial<Record<Hookable, () => unknown>>;
     /** Anki's decks, name → ID. */
     decks: Record<string, number>;
+    /** Anki's presets by ID. */
+    presets: Map<number, Preset>;
+    /** Deck name → its preset's ID; a deck not listed is filtered (no preset). */
+    deckPresets: Record<string, number>;
+    /** Replies for the next AnkiConnect requests, in order, instead of the fake's. */
+    ankiReplies: AnkiReply[];
     /** Anki's note types, name → ID and field names. */
     noteTypes: Record<string, { id: number; fields: string[] }>;
     otherNotes: OtherNote[];
@@ -131,6 +139,28 @@ export interface World {
     bunproDecks: Record<string, BunproDeck>;
 }
 
+/** fsrs-rs FSRS6_DEFAULT_PARAMETERS: a preset's FSRS-6 parameters. */
+export const FSRS6_DEFAULTS = [
+    0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722,
+    0.1666, 0.796, 1.4835, 0.0614, 0.2629, 1.6483, 0.6014, 1.8729, 0.5425,
+    0.0912, 0.0658, 0.1542,
+];
+
+/** A preset, as AnkiConnect's getDeckConfig gives it (the parts read here). */
+interface Preset {
+    id: number;
+    name: string;
+    new: { delays: number[]; perDay: number };
+    rev: { perDay: number };
+    lapse: { delays: number[] };
+    desiredRetention?: number;
+    fsrsParams6?: number[];
+    sm2Retention?: number;
+}
+
+/** A raw AnkiConnect reply; `throws`: Tampermonkey won't even send the request. */
+type AnkiReply = { status?: number; body?: unknown } | { throws: Error };
+
 export interface BunproItem {
     type: string;
     id: number;
@@ -153,6 +183,19 @@ interface BunproDeck {
 const HOOKABLE = [
     "findCards",
     "cardsInfo",
+    "getDeckConfig",
+    "createDeck",
+    "deleteDecks",
+    "cloneDeckConfigId",
+    "setDeckConfigId",
+    "removeDeckConfigId",
+    "saveDeckConfig",
+    "createModel",
+    "deckNamesAndIds",
+    "deckNameFromId",
+    "deleteNotes",
+    "setDueDate",
+    "setSpecificValueOfCard",
     "answerCards",
     "updateNoteFields",
     "addNote",
@@ -184,9 +227,27 @@ export function resetWorld(): World {
         refuse: new Set(),
         answersLeft: Infinity,
         dayUnknown: false,
+        dayCardOffset: 0,
         onHydrate: null,
         before: {},
         decks: { Default: 9, Bunpro: 1 },
+        presets: new Map([
+            [
+                1,
+                {
+                    id: 1,
+                    name: "Default",
+                    new: { delays: [1, 10], perDay: 20 },
+                    rev: { perDay: 200 },
+                    lapse: { delays: [10] },
+                    desiredRetention: 0.9,
+                    fsrsParams6: [],
+                    sm2Retention: 0.9,
+                },
+            ],
+        ]),
+        deckPresets: { Default: 1, Bunpro: 1 },
+        ankiReplies: [],
         noteTypes: {
             Basic: { id: 3, fields: ["Front", "Back"] },
             "Bunpro stub": { id: 2, fields: STUB_TYPE_FIELDS },
@@ -355,6 +416,20 @@ interface BunproBody {
 }
 interface AnkiParams {
     query: string;
+    deck: string;
+    decks: string[];
+    configId: number;
+    cloneFrom: number;
+    name: string;
+    config: Preset;
+    inOrderFields: string[];
+    cardTemplates: unknown[];
+    cardsToo: boolean;
+    warning_check: boolean;
+    days: string;
+    card: number;
+    keys: string[];
+    newValues: number[];
     modelName: string;
     notes: number[];
     cards: number[];
@@ -614,13 +689,18 @@ function v6(action: string, p: AnkiParams): unknown {
             const q = p.query;
             const dayProbe = /prop:due=(-?\d+)/.exec(q);
             if (dayProbe)
-                return !w.dayUnknown && Number(dayProbe[1]) === 0
+                return !w.dayUnknown && Number(dayProbe[1]) === w.dayCardOffset
                     ? [DAY_CARD]
                     : [];
-            const nid = /nid:(\d+)/.exec(q);
-            if (nid)
+            const did = /^did:(\d+)$/.exec(q);
+            if (did)
                 return [...w.stubs]
-                    .filter(([, s]) => s.note === Number(nid[1]))
+                    .filter(([, s]) => s.deck === Number(did[1]))
+                    .map(([c]) => c);
+            const nids = /nid:([\d,]+)/.exec(q)?.[1]?.split(",");
+            if (nids)
+                return [...w.stubs]
+                    .filter(([, s]) => nids.includes(String(s.note)))
                     .map(([c]) => c);
             const gp = /ReviewableId:(\d+)/.exec(q);
             if (gp)
@@ -635,7 +715,7 @@ function v6(action: string, p: AnkiParams): unknown {
             if (q.includes("is:due"))
                 return all.filter(([, s]) => s.isDue).map(([c]) => c);
             if (q.includes("-is:new")) return all.map(([c]) => c);
-            return [];
+            throw new Error(`unexpected findCards ${q}`);
         }
         case "cardsInfo":
             return p.cards.map((c) => {
@@ -646,7 +726,8 @@ function v6(action: string, p: AnkiParams): unknown {
                     queue: s.queue,
                     due: s.due,
                     interval: s.goodIvl,
-                    type: 2,
+                    // New until given a due date.
+                    type: s.queue === 0 ? 0 : 2,
                     fields: fields(s),
                 };
             });
@@ -703,6 +784,11 @@ function v6(action: string, p: AnkiParams): unknown {
             return type.fields;
         }
         case "findNotes": {
+            const mid = /^mid:(\d+)$/.exec(p.query);
+            if (mid)
+                return [...w.stubs.values()]
+                    .filter((s) => w.noteTypes[s.model]?.id === Number(mid[1]))
+                    .map((s) => s.note);
             const deck = /did:(\d+)/.exec(p.query);
             if (!deck) throw new Error(`unexpected findNotes ${p.query}`);
             const id = Number(deck[1]);
@@ -762,6 +848,86 @@ function v6(action: string, p: AnkiParams): unknown {
             w.anki.push(`add ${gp * 100 + 1}`);
             return gp * 100 + 1;
         }
+        case "modelNames":
+            return Object.keys(w.noteTypes);
+        case "getDeckConfig": {
+            const id = w.deckPresets[p.deck];
+            if (id === undefined) throw new Error("filtered deck");
+            return structuredClone(found(w.presets.get(id), `preset ${id}`));
+        }
+        case "createDeck": {
+            const id = Math.max(...Object.values(w.decks)) + 1;
+            w.decks[p.deck] = id;
+            w.deckPresets[p.deck] = 1;
+            w.anki.push(`create deck ${p.deck}`);
+            return id;
+        }
+        case "deleteDecks":
+            if (!p.cardsToo)
+                throw new Error(
+                    "Since Anki 2.1.28 it's not possible to delete decks without deleting cards as well",
+                );
+            w.decks = Object.fromEntries(
+                Object.entries(w.decks).filter(([n]) => !p.decks.includes(n)),
+            );
+            w.anki.push(`delete decks ${p.decks.join()}`);
+            return null;
+        case "cloneDeckConfigId": {
+            const from = w.presets.get(p.cloneFrom);
+            if (!from) return false;
+            const id = Math.max(...w.presets.keys()) + 1;
+            w.presets.set(id, { ...structuredClone(from), id, name: p.name });
+            w.anki.push(`clone preset ${p.cloneFrom} as ${id}`);
+            return id;
+        }
+        case "setDeckConfigId":
+            if (!w.presets.has(p.configId)) return false;
+            for (const d of p.decks) w.deckPresets[d] = p.configId;
+            w.anki.push(`set preset ${p.decks.join()} ${p.configId}`);
+            return true;
+        case "removeDeckConfigId":
+            w.presets.delete(p.configId);
+            for (const [d, id] of Object.entries(w.deckPresets))
+                if (id === p.configId) w.deckPresets[d] = 1;
+            w.anki.push(`remove preset ${p.configId}`);
+            return true;
+        case "saveDeckConfig":
+            w.presets.set(p.config.id, structuredClone(p.config));
+            w.anki.push(`save preset ${p.config.id}`);
+            return true;
+        case "createModel": {
+            if (p.cardTemplates.length === 0)
+                throw new Error(
+                    "Must provide at least one card for cardTemplates",
+                );
+            if (p.modelName in w.noteTypes)
+                throw new Error("Model name already exists");
+            const id =
+                Math.max(...Object.values(w.noteTypes).map((t) => t.id)) + 1;
+            w.noteTypes[p.modelName] = { id, fields: p.inOrderFields };
+            w.anki.push(`create note type ${p.modelName}`);
+            return { id, name: p.modelName };
+        }
+        case "deleteNotes":
+            for (const [card, s] of w.stubs)
+                if (p.notes.includes(s.note)) w.stubs.delete(card);
+            w.anki.push(`delete notes ${p.notes.join()}`);
+            return null;
+        case "setDueDate":
+            for (const card of p.cards) {
+                const s = stubOf(card);
+                s.queue = 2;
+                s.due = DAY0 + Number(p.days);
+            }
+            w.anki.push(`due ${p.cards.join()} in ${p.days}`);
+            return true;
+        case "setSpecificValueOfCard": {
+            if (!p.warning_check) return false; // ivl, reps and lapses are protected
+            const s = stubOf(p.card);
+            s.goodIvl = found(p.newValues[p.keys.indexOf("ivl")], "ivl");
+            w.anki.push(`values ${p.card} ${p.newValues.join()}`);
+            return p.keys.map(() => true);
+        }
         case "multi":
             return p.actions.map((a) => {
                 try {
@@ -788,7 +954,10 @@ function rpc(method: string, p: AnkiParams): unknown {
     if (method === "cards.get") {
         if (Number(p.id) === DAY_CARD)
             return {
-                scheduling: { type: "review", due: { kind: "day", day: DAY0 } },
+                scheduling: {
+                    type: "review",
+                    due: { kind: "day", day: DAY0 + world().dayCardOffset },
+                },
             };
         const s = stubOf(Number(p.id));
         return {

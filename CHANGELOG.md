@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Setup's "Create new" with the name of an empty deck typed in another case
+  ("bunpro" for "Bunpro") uses that deck under Anki's spelling. Before, it created the
+  preset and note type, then failed its own check with "deck ID doesn't match".
 - A stored sync time Tampermonkey can't read counts as never, so the hourly full check
   runs again instead of stopping for good.
 - Tests cover every line and branch of the bridge (src/bridge), including bridging new
@@ -10,6 +13,10 @@
 - Tests cover every line and branch of what the script reads from Bunpro (src/bunpro):
   its API, decks, items, settings, and the answers and lesson-quiz misses it picks up
   on Bunpro's pages. No change in behaviour.
+- Tests cover every line and branch of the Anki side (src/anki): AnkiConnect's
+  replies and failures, setup's checks, creation and undo, linking a deck, the FSRS
+  port, and planning, creating, reading and deleting stubs. Presets are sorted by
+  their UTF-8 bytes, the same code point order without a fallback that never applied.
 
 ## 0.2.2
 

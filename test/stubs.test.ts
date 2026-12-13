@@ -1,0 +1,545 @@
+/**
+ * Stub cards: planning one from Bunpro's state, creating them one at a time
+ * or in bulk, reading their scheduling, and deleting them.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { Fsrs6 } from "@/anki/fsrs";
+import type { ReviewState } from "@/bunpro/items";
+
+import {
+    DAY0,
+    dayStart,
+    FSRS6_DEFAULTS,
+    resetWorld,
+    setup,
+    stub,
+    world,
+} from "./fakes/world";
+
+let st: typeof import("@/anki/stubs");
+const NOW = new Date(2026, 11, 13, 10, 0).getTime();
+const LINK = {
+    deckId: 1,
+    deckName: "Bunpro",
+    noteTypeId: 2,
+    noteTypeName: "Bunpro stub",
+    linkedAt: "2026-12-11T00:00:00.000Z",
+};
+/** Anki's today in the fake: 13 December, day DAY0, next day at 4 AM. */
+const TODAY = {
+    date: "2026-12-13",
+    nextDayAt: new Date(2026, 11, 14, 4).getTime(),
+    number: DAY0,
+};
+const FSRS = { fsrsParams6: FSRS6_DEFAULTS, sm2Retention: 0.9 };
+const fsrs = new Fsrs6(FSRS6_DEFAULTS, 0.9);
+
+beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    resetWorld();
+    vi.resetModules();
+    st = await import("@/anki/stubs");
+});
+afterEach(() => {
+    vi.useRealTimers();
+});
+
+const item = (gp: number) => ({
+    type: "GrammarPoint" as const,
+    id: gp,
+    title: `gp${gp}`,
+    slug: `s${gp}`,
+});
+const at = (month: number, day: number, hour: number, year = 2026) =>
+    new Date(year, month - 1, day, hour).toISOString();
+function reviewOf(gp: number, state: Partial<ReviewState> = {}): ReviewState {
+    return {
+        id: gp * 10,
+        item: { type: "GrammarPoint", id: gp },
+        streak: 5,
+        nextReview: at(12, 15, 3),
+        timesStudied: 10,
+        accuracy: 90,
+        recurringMastered: false,
+        updatedAt: null,
+        ...state,
+    };
+}
+const entry = (gp: number, state: Partial<ReviewState> = {}) => {
+    const review = reviewOf(gp, state);
+    return {
+        item: item(gp),
+        review,
+        plan: st.planStub(review, {}, TODAY),
+    };
+};
+
+describe("planning a stub", () => {
+    it("copies the stage's interval, the counts and the next review's date", () => {
+        expect(st.planStub(reviewOf(1), {}, TODAY)).toEqual({
+            ivl: 4,
+            factor: 2500,
+            reps: 10,
+            lapses: 1,
+            dueInDays: 2,
+            difficulty: null,
+            neverAnswered: false,
+            mastered: false,
+        });
+        // Further out than the interval: Bunpro's date all the same.
+        expect(
+            st.planStub(reviewOf(1, { nextReview: at(12, 23, 3) }), {}, TODAY)
+                .dueInDays,
+        ).toBe(10);
+        // 66% of 6: two misses, as Bunpro truncates 4/6.
+        expect(
+            st.planStub(
+                reviewOf(1, { timesStudied: 6, accuracy: 66 }),
+                {},
+                TODAY,
+            ).lapses,
+        ).toBe(2);
+    });
+
+    it("counts the next review's calendar date, not the Anki day it falls in", () => {
+        const due = (nextReview: string | null, today = TODAY) =>
+            st.planStub(reviewOf(1, { nextReview }), {}, today).dueInDays;
+        expect(due(at(12, 14, 2))).toBe(1); // before the 4 AM rollover
+        expect(due(at(12, 13, 9))).toBe(0); // already due
+        expect(due(null)).toBe(0);
+        // At 2 AM, Anki's day is still yesterday's: due now is due today.
+        const night = new Date(2026, 11, 14, 2).getTime();
+        for (const nextReview of [at(12, 14, 1), at(12, 14, 2)])
+            expect(
+                st.planStub(reviewOf(1, { nextReview }), {}, TODAY, night)
+                    .dueInDays,
+            ).toBe(0);
+        // Later today, but the Anki day has already moved on.
+        expect(due(at(12, 13, 23), { ...TODAY, date: "2026-12-14" })).toBe(0);
+    });
+
+    it("starts a mastered item one interval out", () => {
+        const plan = st.planStub(
+            reviewOf(1, {
+                streak: 12,
+                nextReview: at(1, 1, 3, 2030),
+                timesStudied: 0,
+                accuracy: 0,
+            }),
+            {},
+            TODAY,
+        );
+        expect(plan).toMatchObject({
+            ivl: 730,
+            dueInDays: 730,
+            mastered: true,
+            neverAnswered: true,
+            lapses: 0,
+        });
+    });
+
+    it("replays the difficulty and picks the matching ease with FSRS-6 parameters", () => {
+        const d = fsrs.replayD(10, 1);
+        const plan = st.planStub(reviewOf(1), FSRS, TODAY);
+        expect(plan.difficulty).toBe(d);
+        expect(plan.factor).toBe(Math.round(fsrs.easeFor(d, 4) * 1000));
+        // Historical retention defaults to 0.9.
+        expect(
+            st.planStub(reviewOf(1), { fsrsParams6: FSRS6_DEFAULTS }, TODAY),
+        ).toEqual(plan);
+    });
+
+    it("keeps the ease at Anki's minimum of 1.3", () => {
+        const review = reviewOf(1, {
+            timesStudied: 20,
+            accuracy: 25,
+            streak: 11,
+        });
+        const d = fsrs.replayD(20, 15);
+        expect(fsrs.easeFor(d, 176)).toBeLessThan(1.3);
+        expect(st.planStub(review, FSRS, TODAY).factor).toBe(1300);
+    });
+
+    it("uses Anki's default ease without a full set of parameters", () => {
+        for (const preset of [{ fsrsParams6: FSRS6_DEFAULTS.slice(0, 19) }, {}])
+            expect(st.planStub(reviewOf(1), preset, TODAY)).toMatchObject({
+                factor: 2500,
+                difficulty: null,
+            });
+    });
+});
+
+describe("the linked deck", () => {
+    it("reads the deck's preset", async () => {
+        expect(await st.readLinkedPreset(LINK)).toEqual({
+            deckName: "Bunpro",
+            config: world().presets.get(1),
+        });
+    });
+
+    it("refuses to add stubs once the deck or note type is gone", async () => {
+        world().before.deckNameFromId = () => {
+            throw new Error("deck was not found");
+        };
+        await expect(
+            st.addStubNote(LINK, item(1), reviewOf(1)),
+        ).rejects.toThrow("The linked deck or note type is gone from Anki.");
+    });
+});
+
+describe("adding one stub", () => {
+    it("adds a note and gives its card", async () => {
+        expect(await st.addStubNote(LINK, item(1), reviewOf(1))).toEqual({
+            noteId: 101,
+            cardId: 100,
+        });
+    });
+
+    it("fails if Anki made the note without a card", async () => {
+        world().before.findCards = () => [];
+        await expect(
+            st.addStubNote(LINK, item(1), reviewOf(1)),
+        ).rejects.toThrow("Anki made note 101 without a card.");
+    });
+
+    it("creates and schedules a stub for an item without one", async () => {
+        await st.createStub(LINK, entry(1));
+        expect(stub(1)).toMatchObject({ queue: 2, due: DAY0 + 2, goodIvl: 4 });
+        await expect(st.createStub(LINK, entry(1))).rejects.toThrow(
+            '"gp1" already has a stub.',
+        );
+    });
+
+    it("reports a stub Anki didn't add", async () => {
+        world().before.addNote = () => {
+            throw new Error("cannot create note");
+        };
+        await expect(st.createStub(LINK, entry(1))).rejects.toThrow(
+            "Couldn't create the stub: Anki didn't add the note.",
+        );
+    });
+
+    it("finds no stub if Anki can't read its card", async () => {
+        setup([{ gp: 1, next: null }]);
+        world().before.cardsInfo = () => [];
+        expect(await st.findStub(LINK, item(1))).toBeNull();
+    });
+});
+
+describe("creating stubs in bulk", () => {
+    it("creates them in batches of 50, one due date request per day count", async () => {
+        const entries = Array.from({ length: 51 }, (_, i) =>
+            entry(i + 1, { nextReview: at(12, 14 + (i % 2), 9) }),
+        );
+        const progress: number[][] = [];
+        const result = await st.createStubs(LINK, entries, (done, total) =>
+            progress.push([done, total]),
+        );
+        expect(result).toEqual({ created: 51, failed: [] });
+        expect(world().anki.filter((l) => l.startsWith("delete"))).toEqual([]);
+        expect(progress).toEqual([
+            [0, 51],
+            [50, 51],
+            [51, 51],
+        ]);
+        expect(world().anki.filter((l) => l.startsWith("due"))).toHaveLength(3);
+        expect(stub(2)).toMatchObject({ queue: 2, due: DAY0 + 2, goodIvl: 4 });
+        expect(world().anki).toContain("values 5100 4,2500,10,1");
+    });
+
+    it("reports notes Anki didn't add and stubs whose values didn't stick", async () => {
+        const w = world();
+        w.before.addNote = () => {
+            throw new Error("cannot create note");
+        };
+        w.before.setSpecificValueOfCard = () => [false];
+        const result = await st.createStubs(LINK, [
+            entry(1),
+            entry(2),
+            entry(3),
+        ]);
+        expect(result).toEqual({
+            created: 1,
+            failed: [
+                { title: "gp1", reason: "Anki didn't add the note" },
+                { title: "gp2", reason: "its scheduling didn't stick" },
+            ],
+        });
+        expect(w.stubs.has(200)).toBe(false);
+        expect(w.stubs.has(300)).toBe(true);
+    });
+
+    it("counts a stub left new, or one Anki can't find, as failed", async () => {
+        const w = world();
+        w.before.setDueDate = () => [false];
+        w.before.cardsInfo = () => {
+            w.before.cardsInfo = () => [];
+            return undefined;
+        };
+        const result = await st.createStubs(LINK, [entry(1)]);
+        expect(result.failed).toEqual([
+            { title: "gp1", reason: "its scheduling didn't stick" },
+        ]);
+        world().stubs.clear();
+        w.before.cardsInfo = () => [];
+        expect((await st.createStubs(LINK, [entry(1)])).created).toBe(0);
+    });
+
+    it("keeps the result if the failed stubs can't be deleted", async () => {
+        const w = world();
+        w.before.setDueDate = () => [false];
+        w.before.deleteNotes = () => {
+            throw new Error("busy");
+        };
+        expect((await st.createStubs(LINK, [entry(1)])).failed).toHaveLength(1);
+        expect(w.stubs.has(100)).toBe(true);
+    });
+
+    it("deletes a batch's new notes if a request fails midway", async () => {
+        const w = world();
+        w.before.cardsInfo = () => {
+            throw new Error("collection closed");
+        };
+        await expect(
+            st.createStubs(LINK, [entry(1), entry(2)]),
+        ).rejects.toThrow("AnkiConnect cardsInfo: collection closed");
+        expect(w.stubs.size).toBe(0);
+        w.before.cardsInfo = () => {
+            throw new Error("collection closed");
+        };
+        w.before.deleteNotes = () => {
+            throw new Error("collection closed");
+        };
+        await expect(st.createStubs(LINK, [entry(1)])).rejects.toThrow(
+            "AnkiConnect cardsInfo: collection closed",
+        );
+    });
+});
+
+describe("reading stubs", () => {
+    it("reads a stub's card and fields", async () => {
+        setup([{ gp: 1, next: null, counts: "10/1" }]);
+        stub(1).type = " GrammarPoint ";
+        expect(await st.readStubs([100])).toEqual([
+            {
+                reviewId: 10,
+                item: { type: "GrammarPoint", id: 1 },
+                name: "gp1",
+                counts: { studied: 10, misses: 1 },
+                noteId: 101,
+                cardId: 100,
+                queue: 2,
+                due: DAY0,
+                interval: 10,
+                countsField: true,
+            },
+        ]);
+    });
+
+    it("tells suspended and buried cards apart", () => {
+        expect([-3, -2, -1, 0, 1, 2, 3].map(st.blockedBy)).toEqual([
+            "buried",
+            "buried",
+            "suspended",
+            null,
+            null,
+            null,
+            null,
+        ]);
+    });
+});
+
+describe("the stubs of a link", () => {
+    it("lists, counts and deletes them", async () => {
+        setup([
+            { gp: 1, next: null },
+            { gp: 2, next: null },
+            { gp: 3, next: null, model: "Basic" },
+        ]);
+        stub(2).type = "Kanji"; // no longer names a Bunpro item
+        const bridged = await st.bridgedItems(LINK);
+        expect([...bridged]).toEqual([
+            ["GrammarPoint:1", { noteId: 101, reviewId: 10 }],
+        ]);
+        expect(await st.countStubs(LINK)).toBe(2);
+
+        const storage = await import("@/storage");
+        storage.savePending([
+            { reviewId: 10, correct: true, at: NOW },
+            { reviewId: 20, correct: true, at: NOW },
+        ]);
+        await st.deleteStubs([...bridged.values()]);
+        expect(storage.loadPending().map((p) => p.reviewId)).toEqual([20]);
+        expect(await st.countStubs(LINK)).toBe(1);
+        await st.deleteAllStubs(LINK);
+        expect(await st.countStubs(LINK)).toBe(0);
+        expect(world().stubs.has(300)).toBe(true);
+    });
+});
+
+describe("a stub's scheduling", () => {
+    /** Anki's card record for the stub, as cards.get gives it. */
+    async function status(
+        scheduling: Record<string, unknown>,
+        preset: object = FSRS,
+    ) {
+        setup([{ gp: 1, next: null }]);
+        const [found] = await st.readStubs([100]);
+        if (!found) throw new Error("no stub");
+        await st.ankiDay(); // looked up before the stub's record is hooked
+        world().before["cards.get"] = () => ({
+            scheduling: {
+                type: "review",
+                due: { kind: "day", day: DAY0 + 3 },
+                intervalDays: 10,
+                repetitions: 12,
+                lapses: 1,
+                sm2EasePermille: 2500,
+                fsrsMemory: null,
+                ...scheduling,
+            },
+        });
+        return st.stubStatus(found, preset);
+    }
+
+    it("gives Anki's memory state and today's retrievability", async () => {
+        expect(
+            await status({ fsrsMemory: { difficulty: 5, stabilityDays: 20 } }),
+        ).toEqual({
+            type: "review",
+            ivl: 10,
+            factor: 2500,
+            reps: 12,
+            lapses: 1,
+            dueInDays: 3,
+            memory: { stability: 20, difficulty: 5, estimated: false },
+            retrievability: fsrs.retrievability(7, 20),
+        });
+    });
+
+    it("estimates the memory state of a card not yet answered in Anki", async () => {
+        const memory = fsrs.stateFromSm2(2.5, 10);
+        expect(await status({})).toMatchObject({
+            memory: { ...memory, estimated: true },
+            retrievability: fsrs.retrievability(7, memory.stability),
+        });
+        // Due further out than its interval (moved by hand): none elapsed.
+        expect(
+            (await status({ due: { kind: "day", day: DAY0 + 15 } }))
+                .retrievability,
+        ).toBe(1);
+    });
+
+    it("has no memory state without FSRS parameters or an interval", async () => {
+        expect(await status({}, {})).toMatchObject({
+            memory: null,
+            retrievability: null,
+        });
+        expect(await status({ intervalDays: 0 })).toMatchObject({
+            memory: null,
+        });
+        expect(await status({ type: "relearning" })).toMatchObject({
+            memory: null,
+        });
+    });
+
+    it("has no due day or retrievability while learning or relearning", async () => {
+        const memory = { fsrsMemory: { difficulty: 5, stabilityDays: 20 } };
+        expect(
+            await status({
+                ...memory,
+                type: "relearning",
+                due: { kind: "timestamp", at: at(12, 13, 10) },
+            }),
+        ).toMatchObject({ dueInDays: null, retrievability: null });
+        expect(await status({ ...memory, type: "learning" })).toMatchObject({
+            dueInDays: 3,
+            retrievability: null,
+        });
+        expect(await status({ ...memory, due: null })).toMatchObject({
+            dueInDays: null,
+        });
+        expect(await status({ ...memory, due: { kind: "day" } })).toMatchObject(
+            { dueInDays: null },
+        );
+    });
+
+    it("has no due day if Anki's day number is unknown", async () => {
+        world().dayUnknown = true;
+        expect(await status({})).toMatchObject({
+            dueInDays: null,
+            retrievability: null,
+        });
+    });
+});
+
+describe("Anki's day number", () => {
+    it("keeps today's day number until Anki's next day", async () => {
+        expect((await st.ankiDay()).number).toBe(DAY0);
+        world().dayUnknown = true;
+        expect((await st.ankiDay()).number).toBe(DAY0);
+        vi.setSystemTime(new Date(2026, 11, 14, 5)); // past the 4 AM rollover
+        expect(await st.ankiDay()).toMatchObject({
+            date: "2026-12-14",
+            number: null,
+        });
+    });
+
+    it.each([1, -1, -2, -3, 4, -60, 60])(
+        "finds it from a card due %i days from today",
+        async (offset) => {
+            world().dayCardOffset = offset;
+            expect((await st.ankiDay()).number).toBe(DAY0);
+        },
+    );
+
+    it("looks no further than 60 days", async () => {
+        world().dayCardOffset = 61;
+        expect((await st.ankiDay()).number).toBeNull();
+    });
+
+    it("goes past a search that fails", async () => {
+        world().dayCardOffset = 1;
+        world().before.findCards = () => {
+            throw new Error("bad search");
+        };
+        expect((await st.ankiDay()).number).toBe(DAY0);
+    });
+
+    it("skips a found card that isn't due on a day", async () => {
+        for (const due of [null, { kind: "day" }, { kind: "timestamp" }]) {
+            vi.resetModules();
+            st = await import("@/anki/stubs");
+            world().before["cards.get"] = () => ({
+                scheduling: { type: "review", due },
+            });
+            expect((await st.ankiDay()).number).toBeNull();
+        }
+    });
+
+    it("gives when Anki next wants a card, if it can tell", async () => {
+        setup([{ gp: 1, next: null }]);
+        await st.ankiDay();
+        const step = at(12, 13, 10);
+        const wanted = async (due: unknown) => {
+            world().before["cards.get"] = () => ({
+                scheduling: { type: "relearning", intervalDays: 1, due },
+            });
+            return (await st.cardState(100)).wantedAt;
+        };
+        expect(await wanted({ kind: "day", day: DAY0 + 1 })).toBe(
+            dayStart(DAY0 + 1),
+        );
+        expect(await wanted({ kind: "timestamp", at: step })).toBe(
+            Date.parse(step),
+        );
+        for (const due of [
+            null,
+            { kind: "day" },
+            { kind: "timestamp" },
+            { kind: "new", at: step },
+        ])
+            expect(await wanted(due)).toBeNull();
+    });
+});
