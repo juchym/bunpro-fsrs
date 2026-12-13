@@ -53,7 +53,30 @@ interface Stub {
     counts: string | undefined;
     /** Interval Anki gives on Good, in days. */
     goodIvl: number;
+    /** Its Name and ReviewableType fields. */
+    name: string;
+    type: string;
+    /** Its deck's ID and note type's name. */
+    deck: number;
+    model: string;
 }
+
+/** A note that isn't a stub, e.g. a Basic card in the linked deck. */
+interface OtherNote {
+    note: number;
+    deck: number;
+    model: string;
+}
+
+/** The fields of the stub note type, as Anki lists them. */
+export const STUB_TYPE_FIELDS = [
+    "ReviewId",
+    "ReviewableType",
+    "ReviewableId",
+    "Name",
+    "Link",
+    "BunproCounts",
+];
 
 export interface World {
     gm: Map<string, unknown>;
@@ -83,6 +106,47 @@ export interface World {
      * name: throwing fails it, returning a value replaces Anki's reply.
      */
     before: Partial<Record<Hookable, () => unknown>>;
+    /** Anki's decks, name → ID. */
+    decks: Record<string, number>;
+    /** Anki's note types, name → ID and field names. */
+    noteTypes: Record<string, { id: number; fields: string[] }>;
+    otherNotes: OtherNote[];
+    /** AnkiConnect's answer to requestPermission. */
+    permission: "granted" | "denied";
+    requireApikey: boolean;
+    /** The collection's scheduler setting. */
+    fsrs: boolean;
+    /** Bunpro's Master+ switches. */
+    masterPlus: { grammar: boolean; vocab: boolean };
+    /** Bunpro's /user/advanced_settings reply as given, instead of masterPlus's. */
+    settingsReply: unknown;
+    /** Bunpro paths that fail, with their HTTP status, e.g. "/user" → 500. */
+    failPaths: Map<string, number>;
+    /** Raw records added to every hydrate reply; `hydrateReply` replaces it. */
+    hydrateExtra: unknown[];
+    hydrateReply: unknown;
+    /** Bunpro's items, by type and slug (/reviewables/...). */
+    items: BunproItem[];
+    /** Bunpro's decks, by deck code. */
+    bunproDecks: Record<string, BunproDeck>;
+}
+
+export interface BunproItem {
+    type: string;
+    id: number;
+    title: string;
+    slug: string;
+}
+
+interface BunproDeck {
+    title: string;
+    units: { id: number | string; items: BunproItem[] }[];
+    /** Bunpro's count of the deck's items, if not the units' total. */
+    total?: number;
+    /** Items listed without their details (Bunpro's `included`). */
+    undetailed?: number[];
+    /** Contents replies leave out the page count. */
+    unpaged?: boolean;
 }
 
 /** The AnkiConnect actions and methods `before` can hook. */
@@ -92,6 +156,10 @@ const HOOKABLE = [
     "answerCards",
     "updateNoteFields",
     "addNote",
+    "findNotes",
+    "notesInfo",
+    "modelNamesAndIds",
+    "modelFieldNames",
     "cards.get",
     "statistics.getToday",
 ] as const;
@@ -118,6 +186,22 @@ export function resetWorld(): World {
         dayUnknown: false,
         onHydrate: null,
         before: {},
+        decks: { Default: 9, Bunpro: 1 },
+        noteTypes: {
+            Basic: { id: 3, fields: ["Front", "Back"] },
+            "Bunpro stub": { id: 2, fields: STUB_TYPE_FIELDS },
+        },
+        otherNotes: [],
+        permission: "granted",
+        requireApikey: false,
+        fsrs: true,
+        masterPlus: { grammar: false, vocab: false },
+        settingsReply: undefined,
+        failPaths: new Map(),
+        hydrateExtra: [],
+        hydrateReply: undefined,
+        items: [],
+        bunproDecks: {},
     };
     return globalThis.__world;
 }
@@ -160,6 +244,8 @@ export interface ItemSpec {
     /** The field's text as given. */
     rawCounts?: string;
     goodIvl?: number;
+    deck?: number;
+    model?: string;
 }
 
 /** Items: review ID gp·10, card gp·100, note gp·100+1. */
@@ -192,6 +278,10 @@ export function setup(items: ItemSpec[]): void {
                 x.rawCounts ??
                 (x.counts === null ? "" : countsJson(x.counts ?? own)),
             goodIvl: x.goodIvl ?? 10,
+            name: `gp${x.gp}`,
+            type: "GrammarPoint",
+            deck: x.deck ?? 1,
+            model: x.model ?? "Bunpro stub",
         });
     }
 }
@@ -256,12 +346,17 @@ function only<T>(list: T[]): T {
 /** The request bodies the script sends, as far as the fakes read them. */
 interface BunproBody {
     reviewables: [string, number][];
+    page: number;
+    per_page: number;
+    deck_unit_id: string;
     action_type: string;
     review_ids: number[];
     new_streak: number;
 }
 interface AnkiParams {
     query: string;
+    modelName: string;
+    notes: number[];
     cards: number[];
     answers: { cardId: number; ease: number }[];
     /** updateNoteFields' note; addNote's has no id and all the fields. */
@@ -271,6 +366,7 @@ interface AnkiParams {
             BunproCounts?: string;
             ReviewId?: string;
             ReviewableId?: string;
+            Name?: string;
         };
     };
     actions: { action: string; params: AnkiParams }[];
@@ -297,10 +393,47 @@ export function bunpro(
     // The methods the real API takes; any other is a script bug.
     const expected = {
         "/user": "GET",
+        "/user/advanced_settings": "GET",
         "/reviews/hydrate_reviewables": "POST",
         "/reviews/update_via_action_type": "PATCH",
     }[path];
     if (expected && method !== expected) return [405, null];
+    const failure = w.failPaths.get(path.split("?")[0] ?? path);
+    if (failure !== undefined) return [failure, null];
+    const item =
+        /^\/reviewables\/(grammar_point|vocab)\/([^?]+)\?locale=en$/.exec(path);
+    if (item) {
+        if (method !== "GET") return [405, null];
+        const type = item[1] === "vocab" ? "Vocab" : "GrammarPoint";
+        const slug = decodeURIComponent(item[2] ?? "");
+        const found = w.items.find((i) => i.type === type && i.slug === slug);
+        if (!found) return [404, null];
+        return [
+            200,
+            {
+                data: {
+                    id: String(found.id),
+                    attributes: { title: found.title, slug: found.slug },
+                },
+            },
+        ];
+    }
+    const deck = /^\/decks\/([^/]+)(\/contents(\/matches)?)?$/.exec(path);
+    if (deck) return bunproDeck(method, deck, body);
+    if (path === "/user/advanced_settings" && w.settingsReply !== undefined)
+        return [200, w.settingsReply];
+    if (path === "/user/advanced_settings")
+        return [
+            200,
+            {
+                data: {
+                    attributes: {
+                        allow_recurring_mastered_grammar: w.masterPlus.grammar,
+                        allow_recurring_mastered_vocab: w.masterPlus.vocab,
+                    },
+                },
+            },
+        ];
     if (path === "/user")
         return [
             200,
@@ -345,7 +478,8 @@ export function bunpro(
                 },
             ];
         });
-        return [200, { data }];
+        if (w.hydrateReply !== undefined) return [200, w.hydrateReply];
+        return [200, { data: [...data, ...w.hydrateExtra] }];
     }
     if (
         path === "/reviews/update_via_action_type" &&
@@ -368,6 +502,72 @@ export function bunpro(
     return [404, null];
 }
 
+/** A deck's info, unit counts, or one page of a unit's contents. */
+function bunproDeck(
+    method: string,
+    [, code = "", contents, matches]: RegExpExecArray,
+    body: BunproBody,
+): [number, unknown] {
+    const deck = world().bunproDecks[decodeURIComponent(code)];
+    if (!deck) return [404, null];
+    if (!contents) {
+        if (method !== "GET") return [405, null];
+        return [
+            200,
+            {
+                deck: {
+                    data: {
+                        attributes: { deck_code: code, title: deck.title },
+                    },
+                },
+            },
+        ];
+    }
+    if (method !== "POST") return [405, null];
+    if (matches) {
+        const counts = deck.units.map((u) => ({
+            deck_unit_id: u.id,
+            count: u.items.length,
+        }));
+        const total = counts.reduce((n, u) => n + u.count, 0);
+        return [200, { total: deck.total ?? total, unit_counts: counts }];
+    }
+    const unit = deck.units.find((u) => String(u.id) === body.deck_unit_id);
+    if (!unit) return [404, null];
+    const start = (body.page - 1) * body.per_page;
+    const page = unit.items.slice(start, start + body.per_page);
+    return [
+        200,
+        {
+            contents: {
+                data: page.map((i) => ({
+                    attributes: {
+                        contentable_type: i.type,
+                        contentable_id: i.id,
+                    },
+                })),
+                included: page
+                    .filter((i) => !deck.undetailed?.includes(i.id))
+                    .map((i) => ({
+                        id: String(i.id),
+                        attributes: {
+                            slug: i.slug,
+                            title: i.title,
+                            type_pascal: i.type,
+                        },
+                    })),
+            },
+            ...(deck.unpaged
+                ? {}
+                : {
+                      pagy: {
+                          pages: Math.ceil(unit.items.length / body.per_page),
+                      },
+                  }),
+        },
+    ];
+}
+
 // ---- AnkiConnect ----------------------------------------------------------
 
 /** A card that only tells the day-number lookup what today is. */
@@ -382,9 +582,9 @@ function stubOf(cardId: number): Stub {
 function fields(s: Stub) {
     return {
         ReviewId: { value: String(s.reviewId), order: 0 },
-        ReviewableType: { value: "GrammarPoint", order: 1 },
+        ReviewableType: { value: s.type, order: 1 },
         ReviewableId: { value: String(s.gp), order: 2 },
-        Name: { value: `gp${s.gp}`, order: 3 },
+        Name: { value: s.name, order: 3 },
         Link: { value: "", order: 4 },
         // Note types from before 0.2.0 lack it.
         ...(s.counts === undefined
@@ -486,6 +686,57 @@ function v6(action: string, p: AnkiParams): unknown {
             if (f.ReviewId) s.reviewId = Number(f.ReviewId);
             return null;
         }
+        case "requestPermission":
+            return {
+                permission: w.permission,
+                requireApikey: w.requireApikey,
+            };
+        case "deckNamesAndIds":
+            return w.decks;
+        case "modelNamesAndIds":
+            return Object.fromEntries(
+                Object.entries(w.noteTypes).map(([name, t]) => [name, t.id]),
+            );
+        case "modelFieldNames": {
+            const type = w.noteTypes[p.modelName];
+            if (!type) throw new Error("model was not found");
+            return type.fields;
+        }
+        case "findNotes": {
+            const deck = /did:(\d+)/.exec(p.query);
+            if (!deck) throw new Error(`unexpected findNotes ${p.query}`);
+            const id = Number(deck[1]);
+            return [
+                ...[...w.stubs.values()]
+                    .filter((s) => s.deck === id)
+                    .map((s) => s.note),
+                ...w.otherNotes.filter((n) => n.deck === id).map((n) => n.note),
+            ];
+        }
+        case "notesInfo":
+            return p.notes.map((note) => {
+                const stub = [...w.stubs].find(([, s]) => s.note === note);
+                if (stub) {
+                    const [cardId, s] = stub;
+                    return {
+                        noteId: note,
+                        modelName: s.model,
+                        fields: fields(s),
+                        cards: [cardId],
+                    };
+                }
+                const other = w.otherNotes.find((n) => n.note === note);
+                if (!other) throw new Error(`no note ${note}`);
+                return {
+                    noteId: note,
+                    modelName: other.model,
+                    fields: {
+                        Front: { value: "", order: 0 },
+                        Back: { value: "", order: 1 },
+                    },
+                    cards: [],
+                };
+            });
         case "deckNameFromId":
             return "Bunpro";
         case "modelNameFromId":
@@ -503,6 +754,10 @@ function v6(action: string, p: AnkiParams): unknown {
                 isDue: false,
                 counts: f.BunproCounts,
                 goodIvl: 10,
+                name: f.Name ?? "",
+                type: "GrammarPoint",
+                deck: 1,
+                model: "Bunpro stub",
             });
             w.anki.push(`add ${gp * 100 + 1}`);
             return gp * 100 + 1;
@@ -523,6 +778,8 @@ function v6(action: string, p: AnkiParams): unknown {
 function rpc(method: string, p: AnkiParams): unknown {
     const replaced = runBefore(method);
     if (replaced !== undefined) return replaced;
+    if (method === "collection.get")
+        return { scheduler: world().fsrs ? "fsrs" : "sm2" };
     if (method === "statistics.getToday")
         return {
             day: ankiToday(),

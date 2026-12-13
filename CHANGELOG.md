@@ -7,6 +7,9 @@
 - Tests cover every line and branch of the bridge (src/bridge), including bridging new
   lessons. Removes a check that could never apply and moves the "already sent" check
   to where answers are forwarded. No change in behaviour.
+- Tests cover every line and branch of what the script reads from Bunpro (src/bunpro):
+  its API, decks, items, settings, and the answers and lesson-quiz misses it picks up
+  on Bunpro's pages. No change in behaviour.
 
 ## 0.2.2
 
