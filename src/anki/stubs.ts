@@ -156,8 +156,9 @@ export interface BunproCounts {
      * When the last answer given in this browser and sent to the stub was
      * captured (ms since epoch). Kept in Anki, so every tab and page load sees
      * it at once: an answer captured no later than this has gone through.
+     * Undefined is the same as absent: none recorded (JSON drops it).
      */
-    forwardedAt?: number;
+    forwardedAt?: number | undefined;
 }
 
 /**
@@ -290,8 +291,9 @@ async function findStubCard(
     const cards = await anki<number[]>("findCards", {
         query: `mid:${link.noteTypeId} ${query}`,
     });
-    if (cards.length === 0) return null;
-    return (await readStubs([cards[0]])).at(0) ?? null;
+    const [cardId] = cards;
+    if (cardId === undefined) return null;
+    return (await readStubs([cardId])).at(0) ?? null;
 }
 
 /** The stub for an item, if there is one. */
@@ -366,6 +368,8 @@ export async function addStubNote(
     const [cardId] = await anki<number[]>("findCards", {
         query: `nid:${noteId}`,
     });
+    if (cardId === undefined)
+        throw new Error(`Anki made note ${noteId} without a card.`);
     return { noteId, cardId };
 }
 
@@ -387,7 +391,7 @@ function presetFsrs(
 ): Fsrs6 | null {
     const params = Array.isArray(preset.fsrsParams6) ? preset.fsrsParams6 : [];
     return params.length === 21
-        ? new Fsrs6(params, Number(preset.sm2Retention ?? 0.9))
+        ? new Fsrs6(params, preset.sm2Retention ?? 0.9)
         : null;
 }
 
@@ -492,16 +496,17 @@ async function lookUpDayNumber(): Promise<number | null> {
                 params: { query: `is:review -is:learn prop:due=${k}` },
             })),
         );
-        for (const [index, cards] of found.entries()) {
-            if (!cards || cards.length === 0) continue;
+        for (const [index, k] of offsets.entries()) {
+            const card = found[index]?.at(0);
+            if (card === undefined) continue;
             const { scheduling } = await ankiRpc<CardRecord>("cards.get", {
-                id: String(cards[0]),
+                id: String(card),
             });
             if (
                 scheduling.due?.kind === "day" &&
                 scheduling.due.day !== undefined
             )
-                return scheduling.due.day - offsets[index];
+                return scheduling.due.day - k;
         }
     }
     return null;

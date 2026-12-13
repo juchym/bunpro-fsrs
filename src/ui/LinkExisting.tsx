@@ -138,7 +138,7 @@ function Result({
     onLink,
 }: {
     check: LinkCheck;
-    error?: string;
+    error?: string | undefined;
     onBack: () => void;
     onLink: () => void;
 }) {

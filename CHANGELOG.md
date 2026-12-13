@@ -5,10 +5,11 @@
 - Shorter texts in Settings and the item and deck panels. Settings links to the
   README's _Things to know_ instead of repeating it, and shows the linked deck and note
   type by ID (`did:…`, `mid:…`, searchable in Anki's Browser).
-- Stricter checks in development: more TypeScript and ESLint rules, knip for unused
-  code, dependency-cruiser for the layers (both in the release workflow), and
-  `pnpm coverage` and `pnpm mutate` (Stryker) to find what the tests miss. No change in
-  behaviour.
+- Stricter checks in development: TypeScript's unchecked-index, exact-optional and
+  index-signature rules, typescript-eslint's strict preset, knip for unused code,
+  dependency-cruiser for the layers, all run on every push; `pnpm coverage` and
+  `pnpm mutate` (Stryker) to find what the tests miss, and tests for the gaps it
+  found. No change in behaviour.
 
 ## 0.2.1
 

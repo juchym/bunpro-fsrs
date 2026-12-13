@@ -32,19 +32,29 @@ export function GM_xmlhttpRequest(req: Request): void {
         const body: unknown =
             req.data === undefined ? undefined : JSON.parse(req.data);
         if (req.url.startsWith(ANKI)) {
-            if (world().ankiDown) return req.onerror();
-            return req.onload({
+            if (world().ankiDown) {
+                req.onerror();
+                return;
+            }
+            req.onload({
                 status: 200,
                 response: anki(req.url.slice(ANKI.length), body),
             });
+            return;
         }
         if (req.url.startsWith(BUNPRO)) {
-            const [status, response] = bunpro(
-                req.method,
-                req.url.slice(BUNPRO.length),
-                body,
-            );
-            return req.onload({ status, response });
+            // A request the fake can't take (a script bug) fails as a 500,
+            // so the test fails instead of waiting forever for an answer.
+            let answer: [number, unknown];
+            try {
+                answer = bunpro(req.method, req.url.slice(BUNPRO.length), body);
+            } catch (error) {
+                console.error("[fake Bunpro]", error);
+                answer = [500, null];
+            }
+            const [status, response] = answer;
+            req.onload({ status, response });
+            return;
         }
         req.onerror();
     }, 0);

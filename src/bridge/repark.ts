@@ -19,10 +19,8 @@ import { notify } from "@/ui/notice";
 
 /** Lowest stage whose interval is at least `seconds`, up to PARK_MAX_STAGE. */
 function stageForSeconds(seconds: number): number {
-    for (let stage = 1; stage < PARK_MAX_STAGE; stage++) {
-        if (STAGE_SECONDS[stage] >= seconds) return stage;
-    }
-    return PARK_MAX_STAGE;
+    const stage = STAGE_SECONDS.findIndex((s, i) => i > 0 && s >= seconds);
+    return stage === -1 ? PARK_MAX_STAGE : Math.min(stage, PARK_MAX_STAGE);
 }
 
 interface Reparked {

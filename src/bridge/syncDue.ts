@@ -32,7 +32,12 @@ import {
     writeCounts,
 } from "@/anki/stubs";
 import { accountMismatch, pausedForAccount } from "@/bunpro/account";
-import { fetchReviewsFor, itemKey, type ReviewState } from "@/bunpro/items";
+import {
+    fetchReviewsFor,
+    type ItemRef,
+    itemKey,
+    type ReviewState,
+} from "@/bunpro/items";
 import { setStreak } from "@/bunpro/streak";
 import { GM_getValue, GM_setValue } from "$";
 import { type AnkiLink, loadLink, loadPending } from "@/storage";
@@ -167,11 +172,13 @@ async function sync(
         GM_setValue(WARNED_KEY, [NO_FIELD]);
         return;
     }
-    const stubs = all.filter((stub) => stub.item !== null);
+    const stubs = all.filter(
+        (stub): stub is Stub & { item: ItemRef } => stub.item !== null,
+    );
     // Only rule 2 (full checks) needs Anki's day; without it, those stubs
     // are reported instead.
     const [reviews, today] = await Promise.all([
-        fetchReviewsFor(stubs.map((stub) => stub.item!)),
+        fetchReviewsFor(stubs.map((stub) => stub.item)),
         full ? ankiDay().catch(() => null) : null,
     ]);
     const byItem = new Map(reviews.map((r) => [itemKey(r.item), r]));
@@ -197,7 +204,7 @@ async function sync(
     let inStep = 0;
     for (const stub of stubs) {
         if (waiting(stub)) continue;
-        const item = stub.item!;
+        const { item } = stub;
         // One item failing (a Bunpro or Anki request) doesn't stop the others.
         try {
             const review = byItem.get(itemKey(item));

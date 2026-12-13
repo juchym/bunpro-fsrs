@@ -56,13 +56,19 @@ export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
 
     const load = useCallback(() => {
         const link = loadLink();
-        if (!link) return setState({ kind: "unlinked" });
+        if (!link) {
+            setState({ kind: "unlinked" });
+            return;
+        }
         setState({ kind: "loading" });
         (async () => {
             // Independent requests in parallel: each AnkiConnect request costs
             // 150–250 ms through Tampermonkey.
             const mismatch = await accountMismatch(link);
-            if (mismatch) return setState({ kind: "error", message: mismatch });
+            if (mismatch) {
+                setState({ kind: "error", message: mismatch });
+                return;
+            }
             const presetP = readLinkedPreset(link);
             // Looked up while Bunpro is asked; awaited (and its error shown) below.
             const todayP = ankiDay();
@@ -75,7 +81,7 @@ export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
             ]);
             if (stub) {
                 const status = await stubStatus(stub, config);
-                return setState({
+                setState({
                     kind: "bridged",
                     item,
                     stub,
@@ -83,8 +89,12 @@ export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
                     status,
                     view: "button",
                 });
+                return;
             }
-            if (!review) return setState({ kind: "not-in-reviews", item });
+            if (!review) {
+                setState({ kind: "not-in-reviews", item });
+                return;
+            }
             const plan = planStub(review, config, await todayP);
             setState({
                 kind: "ready",
@@ -104,7 +114,10 @@ export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
 
     const create = (s: Extract<State, { kind: "ready" }>) => {
         const link = loadLink();
-        if (!link) return setState({ kind: "unlinked" });
+        if (!link) {
+            setState({ kind: "unlinked" });
+            return;
+        }
         setState({ kind: "creating", item: s.item });
         createStub(link, s).then(
             () => load(),

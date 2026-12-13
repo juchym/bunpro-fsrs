@@ -57,11 +57,17 @@ export function DeckBridge({ code }: { code: string }) {
 
     const check = () => {
         const link = loadLink();
-        if (!link) return openSettings();
+        if (!link) {
+            openSettings();
+            return;
+        }
         setState({ kind: "checking", step: "Reading the deck…" });
         (async () => {
             const mismatch = await accountMismatch(link);
-            if (mismatch) return setState({ kind: "error", message: mismatch });
+            if (mismatch) {
+                setState({ kind: "error", message: mismatch });
+                return;
+            }
             const presetP = readLinkedPreset(link);
             const deck = await fetchDeck(code);
             const items = await fetchDeckItems(code, (done, units) =>
@@ -121,7 +127,10 @@ export function DeckBridge({ code }: { code: string }) {
 
     const bridge = (summary: Summary) => {
         const link = loadLink();
-        if (!link) return openSettings();
+        if (!link) {
+            openSettings();
+            return;
+        }
         const total = summary.entries.length;
         setState({ kind: "bridging", done: 0, total });
         createStubs(link, summary.entries, (done) =>

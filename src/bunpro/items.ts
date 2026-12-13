@@ -37,11 +37,11 @@ export function parseItemPath(
     path: string,
 ): { type: ReviewableType; slug: string } | null {
     for (const [type, paths] of Object.entries(ITEM_PATHS)) {
-        const match = new RegExp(`^/${paths.page}/([^/?#]+)`).exec(path);
-        if (match)
+        const slug = new RegExp(`^/${paths.page}/([^/?#]+)`).exec(path)?.[1];
+        if (slug !== undefined)
             return {
                 type: type as ReviewableType,
-                slug: decodeURIComponent(match[1]),
+                slug: decodeURIComponent(slug),
             };
     }
     return null;

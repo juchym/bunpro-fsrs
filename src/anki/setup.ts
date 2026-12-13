@@ -179,9 +179,10 @@ export async function createNew(
     state: AnkiState,
     log: (line: string) => void,
 ): Promise<AnkiLink> {
-    const deckName = normaliseDeckName(options.deckName)!;
+    const deckName = normaliseDeckName(options.deckName);
+    if (deckName === null) throw new Error("The deck name isn't valid.");
     const noteTypeName = options.noteTypeName.trim();
-    const existingDeck = Object.keys(state.decks).find((name) =>
+    const existing = Object.entries(state.decks).find(([name]) =>
         same(name, deckName),
     );
 
@@ -189,14 +190,15 @@ export async function createNew(
     let deckId: number;
     let presetId: number;
     try {
-        if (existingDeck === undefined) {
+        if (existing === undefined) {
             deckId = await anki<number>("createDeck", { deck: deckName });
             undo.push(() =>
                 anki("deleteDecks", { decks: [deckName], cardsToo: true }),
             );
             log(`Created deck "${deckName}".`);
         } else {
-            deckId = state.decks[existingDeck];
+            const [existingDeck, id] = existing;
+            deckId = id;
             const previous = await anki<DeckConfig>("getDeckConfig", {
                 deck: existingDeck,
             });
@@ -334,11 +336,14 @@ async function verify(
 
 /** Anki's name order: case-insensitive, by Unicode code point (not locale). */
 function byCodePoint(a: string, b: string): number {
-    const x = [...a.toLowerCase()];
-    const y = [...b.toLowerCase()];
-    for (let i = 0; i < Math.min(x.length, y.length); i++) {
-        const d = x[i].codePointAt(0)! - y[i].codePointAt(0)!;
-        if (d !== 0) return d;
+    const codes = (s: string) =>
+        Array.from(s.toLowerCase(), (c) => c.codePointAt(0) ?? 0);
+    const x = codes(a);
+    const y = codes(b);
+    for (const [i, code] of x.entries()) {
+        const other = y[i];
+        if (other === undefined) return 1; // b is a prefix of a
+        if (code !== other) return code - other;
     }
     return x.length - y.length;
 }

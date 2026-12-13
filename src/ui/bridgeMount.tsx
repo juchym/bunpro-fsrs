@@ -20,33 +20,36 @@ const DECK_PATH = /^\/decks\/([^/?#]+)\/[^/?#]+/;
 
 function update() {
     const item = parseItemPath(location.pathname);
-    const deck = item ? null : DECK_PATH.exec(location.pathname)?.[1];
-    const key = item
-        ? `${item.type}:${item.slug}`
+    const deck = item ? undefined : DECK_PATH.exec(location.pathname)?.[1];
+    // The key remounts the panel on another page.
+    const shown = item
+        ? {
+              key: `${item.type}:${item.slug}`,
+              view: (key: string) => (
+                  <Bridge key={key} type={item.type} slug={item.slug} />
+              ),
+          }
         : deck
-          ? `deck:${deck}`
+          ? {
+                key: `deck:${deck}`,
+                view: (key: string) => <DeckBridge key={key} code={deck} />,
+            }
           : null;
+    const key = shown?.key ?? null;
     if (key === shownKey) return;
     shownKey = key;
-    if (key === null) {
+    if (shown === null) {
         if (container) render(null, container);
         host?.remove();
         host = container = null;
         return;
     }
-    if (!host) {
+    if (!container) {
         container = document.createElement("div");
         container.className = "bridge";
         host = mountShadow("bunpro-fsrs-bridge", container);
     }
-    render(
-        item ? (
-            <Bridge key={key} type={item.type} slug={item.slug} />
-        ) : (
-            <DeckBridge key={key} code={deck!} />
-        ),
-        container!,
-    );
+    render(shown.view(shown.key), container);
 }
 
 export function watchItemPages(): void {

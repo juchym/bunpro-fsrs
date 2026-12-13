@@ -81,8 +81,9 @@ export async function checkDeck(deck: {
         list.push(note);
         byType.set(note.modelName, list);
     }
-    const stubTypes = [...byType].filter(([, list]) =>
-        isStubType(Object.keys(list[0].fields)),
+    // Every list has a note: one is enough to see the type's fields.
+    const stubTypes = [...byType].filter(
+        ([, [first]]) => first && isStubType(Object.keys(first.fields)),
     );
     if (stubTypes.length > 1) {
         check.problems.push(
@@ -94,15 +95,25 @@ export async function checkDeck(deck: {
     }
     const noteTypes = await anki<Record<string, number>>("modelNamesAndIds");
     let stubs: NoteInfo[] = [];
-    if (stubTypes.length === 1) {
-        const [noteTypeName, list] = stubTypes[0];
-        check.noteType = { name: noteTypeName, id: noteTypes[noteTypeName] };
+    const [stubType] = stubTypes;
+    if (stubType) {
+        const [name, list] = stubType;
+        const id = noteTypes[name];
+        if (id === undefined) {
+            // Renamed or deleted since the notes were read.
+            check.problems.push(
+                `Note type "${name}" isn't in Anki any more. Check again.`,
+            );
+            return check;
+        }
+        check.noteType = { name, id };
         stubs = list;
     } else {
         // No stubs (all unbridged, or unlinked with "delete stubs"): link the
         // collection's one stub note type, if there is exactly one.
         const found = await stubNoteTypes(noteTypes);
-        if (found.length !== 1) {
+        const [only] = found;
+        if (!only || found.length > 1) {
             check.problems.push(
                 found.length === 0
                     ? `Deck "${deck.name}" has no stub notes, and no note type has the stub fields (${STUB_FIELDS.join(", ")}). Use "Create new" instead.`
@@ -114,9 +125,9 @@ export async function checkDeck(deck: {
             );
             return check;
         }
-        check.noteType = found[0];
+        check.noteType = only;
         check.warnings.push(
-            `Deck "${deck.name}" has no stubs yet: it will use note type "${found[0].name}". Bridge items from their pages or decks.`,
+            `Deck "${deck.name}" has no stubs yet: it will use note type "${only.name}". Bridge items from their pages or decks.`,
         );
     }
     check.stubCount = stubs.length;
@@ -143,16 +154,16 @@ export async function checkDeck(deck: {
 async function stubNoteTypes(
     noteTypes: Record<string, number>,
 ): Promise<{ name: string; id: number }[]> {
-    const names = Object.keys(noteTypes);
+    const types = Object.entries(noteTypes);
     const fields = await ankiMulti<string[]>(
-        names.map((modelName) => ({
+        types.map(([modelName]) => ({
             action: "modelFieldNames",
             params: { modelName },
         })),
     );
-    return names
+    return types
         .filter((_, i) => isStubType(fields[i] ?? []))
-        .map((name) => ({ name, id: noteTypes[name] }));
+        .map(([name, id]) => ({ name, id }));
 }
 
 async function checkAccount(notes: NoteInfo[], check: LinkCheck) {

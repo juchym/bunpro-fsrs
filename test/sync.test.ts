@@ -8,6 +8,7 @@ import {
     countsJson,
     dayStart,
     expectedStage,
+    nextOf,
     resetWorld,
     review,
     setup,
@@ -33,7 +34,7 @@ describe("rule 1: due in Anki → due on Bunpro", () => {
         setup([{ gp: 1, isDue: true, next: NOW + D }]);
         const out = await t.quick();
         expect(review(1).streak).toBe(4);
-        expect(review(1).next!).toBeLessThanOrEqual(Date.now());
+        expect(nextOf(1)).toBeLessThanOrEqual(Date.now());
         expect(texts(out)).toContain("Made 1 item due");
         expect(world().refreshes).toBe(1);
     });
@@ -93,7 +94,7 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
         const out = await t.full();
         const stage = expectedStage(dayStart(DAY0 + 3));
         expect(review(5).streak).toBe(stage);
-        expect(review(5).next!).toBeGreaterThanOrEqual(dayStart(DAY0 + 3));
+        expect(nextOf(5)).toBeGreaterThanOrEqual(dayStart(DAY0 + 3));
         expect(texts(out)).toContain("Moved 1 item");
     });
 
@@ -102,20 +103,25 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
         setup([{ gp: 6, streak: 2, due: DAY0 + 1, next: NOW - H }]);
         await t.full();
         expect(world().bunpro).toEqual(["set 60 3", "set 60 4"]);
-        expect(review(6).next!).toBeGreaterThanOrEqual(dayStart(DAY0 + 1));
+        expect(nextOf(6)).toBeGreaterThanOrEqual(dayStart(DAY0 + 1));
     });
 
     it("parks at most at stage 11 (never Master)", async () => {
-        setup([{ gp: 7, due: DAY0 + 400, next: NOW - H }]);
+        setup([
+            { gp: 7, due: DAY0 + 400, next: NOW - H },
+            // Past even Master's 730 d.
+            { gp: 9, due: DAY0 + 800, next: NOW - H },
+        ]);
         await t.full();
         expect(review(7).streak).toBe(11);
+        expect(review(9).streak).toBe(11);
     });
 
     it("moves an item due after a learning step to the step's time or later", async () => {
         const step = Math.floor(NOW / 1000) + 3600;
         setup([{ gp: 8, queue: 1, due: step, next: NOW - H }]);
         await t.full();
-        expect(review(8).next!).toBeGreaterThanOrEqual(step * 1000);
+        expect(nextOf(8)).toBeGreaterThanOrEqual(step * 1000);
     });
 
     it("isn't applied by quick checks", async () => {
@@ -158,7 +164,7 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
         it("moves an item Bunpro releases within 70 min, before Anki wants it", async () => {
             setup([{ gp: 11, due: DAY0 + 1, next: NOW + 30 * 60e3 }]);
             await t.full();
-            expect(review(11).next!).toBeGreaterThanOrEqual(dayStart(DAY0 + 1));
+            expect(nextOf(11)).toBeGreaterThanOrEqual(dayStart(DAY0 + 1));
         });
 
         it("leaves one released later (a later full check gets it)", async () => {
@@ -210,7 +216,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         ]);
         const out = await t.full();
         expect(answers()).toEqual(["answer 2000 3"]);
-        expect(JSON.parse(stub(20).counts!)).toMatchObject({
+        expect(JSON.parse(stub(20).counts ?? "")).toMatchObject({
             times_studied: 11,
             misses: 1,
         });

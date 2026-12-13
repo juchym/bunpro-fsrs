@@ -17,7 +17,7 @@ export default tseslint.config(
     ...preact,
     {
         files: ["**/*.{ts,tsx}"],
-        extends: [tseslint.configs.recommendedTypeChecked],
+        extends: [tseslint.configs.strictTypeChecked],
         languageOptions: {
             parserOptions: {
                 projectService: true,
@@ -35,6 +35,16 @@ export default tseslint.config(
             "@typescript-eslint/no-unnecessary-condition": "error",
             // Every state of a union handled, so new states can't be forgotten.
             "@typescript-eslint/switch-exhaustiveness-check": "error",
+            // strictTypeChecked, but numbers may go in template strings ("3 d")
+            // and arrow shorthands may return void (onClick={() => go()}).
+            "@typescript-eslint/restrict-template-expressions": [
+                "error",
+                { allowNumber: true },
+            ],
+            "@typescript-eslint/no-confusing-void-expression": [
+                "error",
+                { ignoreArrowShorthand: true },
+            ],
         },
     },
 );

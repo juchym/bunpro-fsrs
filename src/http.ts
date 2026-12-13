@@ -26,10 +26,9 @@ export function requestJson(options: {
             method: options.method,
             url: options.url,
             headers: { "Content-Type": "application/json", ...options.headers },
-            data:
-                options.body === undefined
-                    ? undefined
-                    : JSON.stringify(options.body),
+            ...(options.body === undefined
+                ? {}
+                : { data: JSON.stringify(options.body) }),
             responseType: "json",
             // Auth goes in headers; no cookies needed.
             anonymous: true,

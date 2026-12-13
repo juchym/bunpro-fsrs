@@ -37,7 +37,7 @@ interface Review {
     /** Accuracy in whole percent (Bunpro truncates). */
     acc: number;
     /** updated_at in ms; absent → not sent (the settle guard doesn't apply). */
-    updated?: number;
+    updated?: number | undefined;
 }
 
 interface Stub {
@@ -168,8 +168,17 @@ export function setup(items: ItemSpec[]): void {
     }
 }
 
-export const review = (gp: number) => world().reviews.get(gp)!;
-export const stub = (gp: number) => world().stubs.get(gp * 100)!;
+function found<T>(x: T | undefined, what: string): T {
+    if (x === undefined) throw new Error(`no ${what}`);
+    return x;
+}
+export const review = (gp: number) =>
+    found(world().reviews.get(gp), `review gp${gp}`);
+export const stub = (gp: number) =>
+    found(world().stubs.get(gp * 100), `stub gp${gp}`);
+/** The review's next_review; throws if it has none. */
+export const nextOf = (gp: number) =>
+    found(review(gp).next ?? undefined, `next review for gp${gp}`);
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const localDate = (t: number) => {
@@ -194,8 +203,10 @@ export const dayStart = (dayNumber: number) =>
 
 /** Bunpro: short stages round down to the hour, longer ones to 3 AM. */
 function bunproNext(now: number, stage: number): number {
-    const at = new Date(now + STAGE[stage] * 1000);
-    if (STAGE[stage] < 86400) {
+    const seconds = STAGE[stage];
+    if (seconds === undefined) throw new Error(`no stage ${stage}`);
+    const at = new Date(now + seconds * 1000);
+    if (seconds < 86400) {
         at.setMinutes(0, 0, 0);
         return at.getTime();
     }
@@ -205,6 +216,14 @@ function bunproNext(now: number, stage: number): number {
 }
 
 // ---- Bunpro -------------------------------------------------------------
+
+/** The one element the script sends (it never batches these). */
+function only<T>(list: T[]): T {
+    const [x] = list;
+    if (x === undefined || list.length > 1)
+        throw new Error(`expected one, got ${list.length}`);
+    return x;
+}
 
 /** The request bodies the script sends, as far as the fakes read them. */
 interface BunproBody {
@@ -217,7 +236,8 @@ interface AnkiParams {
     query: string;
     cards: number[];
     answers: { cardId: number; ease: number }[];
-    note: { id: number; fields: Partial<Record<string, string>> };
+    /** The only fields the script updates. */
+    note: { id: number; fields: { BunproCounts?: string; ReviewId?: string } };
     actions: { action: string; params: AnkiParams }[];
     id: string;
 }
@@ -296,7 +316,7 @@ export function bunpro(
         path === "/reviews/update_via_action_type" &&
         body.action_type === "set_streak"
     ) {
-        const id = body.review_ids[0];
+        const id = only(body.review_ids);
         if (w.failSet.has(id)) return [500, null];
         for (const r of w.reviews.values()) {
             if (r.id !== id) continue;
@@ -325,15 +345,17 @@ function stubOf(cardId: number): Stub {
 }
 
 function fields(s: Stub) {
-    const f: Record<string, { value: string; order: number }> = {
+    return {
         ReviewId: { value: String(s.reviewId), order: 0 },
         ReviewableType: { value: "GrammarPoint", order: 1 },
         ReviewableId: { value: String(s.gp), order: 2 },
         Name: { value: `gp${s.gp}`, order: 3 },
         Link: { value: "", order: 4 },
+        // Note types from before 0.2.0 lack it.
+        ...(s.counts === undefined
+            ? {}
+            : { BunproCounts: { value: s.counts, order: 5 } }),
     };
-    if (s.counts !== undefined) f.BunproCounts = { value: s.counts, order: 5 };
-    return f;
 }
 
 function v6(action: string, p: AnkiParams): unknown {
@@ -372,7 +394,7 @@ function v6(action: string, p: AnkiParams): unknown {
                 };
             });
         case "answerCards": {
-            const { cardId, ease } = p.answers[0];
+            const { cardId, ease } = only(p.answers);
             const s = stubOf(cardId);
             if (w.refuse.has(cardId) || s.queue < 0 || w.answersLeft <= 0)
                 return [false];

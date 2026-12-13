@@ -1,0 +1,23 @@
+name: Check
+# Every push, so a failing check shows up at once, not on release day.
+# Tags are left to release.yml, which runs the same checks.
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/setup@v2
+        with:
+          cache: true
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm knip
+      - run: pnpm depcruise
+      - run: pnpm test
+      - run: pnpm build

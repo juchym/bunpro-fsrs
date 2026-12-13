@@ -6,6 +6,7 @@ import {
     DAY0,
     dayStart,
     expectedStage,
+    nextOf,
     resetWorld,
     review,
     setup,
@@ -47,14 +48,21 @@ describe("forwarding", () => {
         await t.settled();
         expect(answers()).toEqual(["answer 6000 3"]);
         expect(world().anki).toContain(`counts 6001 6/0 ${NOW}`);
-        expect(review(60).next!).toBeGreaterThan(NOW);
+        expect(nextOf(60)).toBeGreaterThan(NOW);
         expect(t.loadPending()).toEqual([]);
-        const next = new Date(review(60).next!).toLocaleDateString(undefined, {
+        const next = new Date(nextOf(60)).toLocaleDateString(undefined, {
             dateStyle: "medium",
         });
         expect(notices()).toBe(
             `gp60: Good → review, 10 d · Bunpro stage ${expectedStage(dayStart(DAY0 + 10))}, next ${next}`,
         );
+    });
+
+    it("parks at stage 1, not 0, when Anki wants it again today", async () => {
+        setup([{ ...due(92), goodIvl: 0 }]);
+        t.forwardAnswer({ reviewId: 920, correct: true, at: NOW });
+        await t.settled();
+        expect(review(92).streak).toBe(1);
     });
 
     it("sends a miss as Again and leaves Bunpro's wrap-up alone", async () => {

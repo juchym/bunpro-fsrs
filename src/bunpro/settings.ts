@@ -1,13 +1,18 @@
 /** Bunpro settings the bridge cares about but doesn't change. */
+import * as z from "@/schema";
+
 import { bunproRequest } from "./api";
 
+/** The Master+ switches; anything else in their object is ignored. */
+const MasterPlus = z.object({
+    allow_recurring_mastered_grammar: z.optional(z.boolean()),
+    allow_recurring_mastered_vocab: z.optional(z.boolean()),
+});
+
 /** Finds the object that holds `key`, wherever the response nests it. */
-function findHolder(
-    value: unknown,
-    key: string,
-): Record<string, unknown> | null {
+function findHolder(value: unknown, key: string): object | null {
     if (value === null || typeof value !== "object") return null;
-    if (key in value) return value as Record<string, unknown>;
+    if (key in value) return value;
     for (const child of Object.values(value)) {
         const found = findHolder(child, key);
         if (found) return found;
@@ -27,8 +32,11 @@ function findHolder(
  */
 export async function masterPlusWarning(): Promise<string | null> {
     const raw = await bunproRequest<unknown>("GET", "/user/advanced_settings");
-    const s = findHolder(raw, "allow_recurring_mastered_vocab");
-    if (!s) return null;
+    const parsed = MasterPlus.safeParse(
+        findHolder(raw, "allow_recurring_mastered_vocab"),
+    );
+    if (!parsed.success) return null;
+    const s = parsed.data;
     const on = [
         s.allow_recurring_mastered_grammar === true && "grammar",
         s.allow_recurring_mastered_vocab === true && "vocab",

@@ -30,6 +30,7 @@ export const stageDays = (stage: number): number =>
     Math.max(
         1,
         Math.round(
-            STAGE_SECONDS[Math.min(Math.max(stage, 0), MASTER_STAGE)] / 86400,
+            (STAGE_SECONDS[Math.min(Math.max(stage, 0), MASTER_STAGE)] ?? 0) /
+                86400,
         ),
     );

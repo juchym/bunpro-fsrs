@@ -7,13 +7,16 @@
  * gets the difficulty replayed from Bunpro's pass/fail counts.
  */
 export class Fsrs6 {
+    private readonly w: Weights;
+
     constructor(
-        private readonly w: readonly number[],
+        w: readonly number[],
         /** The preset's `sm2Retention` (historical retention). */
         private readonly historicalRetention: number,
     ) {
-        if (w.length !== 21)
+        if (!isWeights(w))
             throw new Error(`expected 21 FSRS-6 parameters, got ${w.length}`);
+        this.w = w;
     }
 
     initD(grade: number): number {
@@ -71,6 +74,16 @@ export class Fsrs6 {
         return (1 + (factor * days) / stability) ** decay;
     }
 }
+
+/** `n` numbers, as a tuple type. */
+type Numbers<N extends number, T extends number[] = []> = T["length"] extends N
+    ? T
+    : Numbers<N, [...T, number]>;
+
+/** FSRS-6's 21 parameters, w[0] to w[20]. */
+type Weights = Readonly<Numbers<21>>;
+
+const isWeights = (w: readonly number[]): w is Weights => w.length === 21;
 
 const clampD = (d: number) => Math.min(10, Math.max(1, d));
 

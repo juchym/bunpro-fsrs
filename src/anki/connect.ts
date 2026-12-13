@@ -44,7 +44,7 @@ export async function anki<T>(action: string, params: object = {}): Promise<T> {
         throw new AnkiError(`AnkiConnect ${action}: unexpected response`);
     }
     if (body.error) throw new AnkiError(`AnkiConnect ${action}: ${body.error}`);
-    return body.result as T;
+    return body.result;
 }
 
 /**
@@ -83,5 +83,8 @@ export async function ankiRpc<T>(
             `AnkiConnect ${method}: ${body.error.message ?? JSON.stringify(body.error)}`,
         );
     }
-    return body.result as T;
+    if (!("result" in body)) {
+        throw new AnkiError(`AnkiConnect ${method}: unexpected response`);
+    }
+    return body.result;
 }
