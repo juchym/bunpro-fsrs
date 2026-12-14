@@ -89,6 +89,9 @@ function _enum<const T extends readonly string[]>(values: T) {
 }
 export { _enum as enum };
 
+export const literal = <const T extends number>(expected: T) =>
+    primitive(String(expected), (v): v is T => v === expected);
+
 export const int = (): Check<number> => ({
     test: Number.isSafeInteger,
     expected: "integer",

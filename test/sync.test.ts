@@ -104,7 +104,7 @@ describe("rule 1: due in Anki → due on Bunpro", () => {
             },
             { gp: 17, isDue: true, next: NOW + D },
         ]);
-        t.savePending([{ reviewId: 160, correct: true, at: NOW }]);
+        t.saveAnswer({ reviewId: 160, grades: [3], at: NOW });
         world().refuse.add(1600); // so it stays waiting
         await t.quick();
         expect(review(17).streak).toBe(4);
@@ -469,7 +469,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 next: NOW + 3 * D,
             },
         ]);
-        t.savePending([{ reviewId: 240, correct: true, at: NOW }]);
+        t.saveAnswer({ reviewId: 240, grades: [3], at: NOW });
         world().refuse.add(2400); // open in Anki's reviewer: it stays waiting
         await t.full();
         expect(answers()).toEqual([]);
@@ -491,7 +491,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
             },
         ]);
         world().onHydrate = () =>
-            t.savePending([{ reviewId: 250, correct: true, at: NOW }]);
+            t.saveAnswer({ reviewId: 250, grades: [3], at: NOW });
         world().refuse.add(2500); // so it stays waiting
         await t.full();
         expect(answers()).toEqual([]);

@@ -10,12 +10,12 @@ import { setStreak } from "@/bunpro/streak";
 import type {
     AnkiDue,
     BunproDue,
+    FoundAnswer,
     Problem,
     RecordCounts,
-    ReviewElsewhere,
     ReviewReplaced,
 } from "./events";
-import { applyToStub } from "./forward";
+import { handleAnswer } from "./forward";
 import { formatDay, repark } from "./repark";
 
 /** Something to tell the user now. */
@@ -52,19 +52,13 @@ export const handleCounts = (stub: Stub, event: RecordCounts): Promise<void> =>
         forwardedAt: stub.counts?.forwardedAt,
     });
 
-/**
- * Answers Bunpro has that the stub never got. Bunpro counts a miss
- * and its wrap-up re-ask as one answer (seen 2026-12-12: Again, Good took a
- * stub from 1/0 to 2/1), so a missed one is Again, Good, as in the browser,
- * and a correct one Good. Several collapse into one (missed if any was): their
- * order is unknown, and same-moment repeats would teach FSRS nothing anyway.
- */
-export async function handleReview(
+/** Answers Bunpro has that the stub never got (see detect.ts); the notice or problem to show. */
+export async function handleFoundAnswer(
     stub: Stub,
-    { review, answered, missed }: ReviewElsewhere,
+    answer: FoundAnswer,
 ): Promise<Notice | Problem> {
-    const grades: (1 | 3)[] = missed > 0 ? [1, 3] : [3];
-    const result = await applyToStub(stub, review.id, grades, { review });
+    const { review, answered, grades } = answer;
+    const result = await handleAnswer(answer, stub);
     if (result.kind === "refused") {
         // A suspended or buried stub drops them, as in the browser; otherwise
         // the counts stay behind and the next check tries again.

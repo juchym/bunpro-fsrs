@@ -15,6 +15,14 @@ export function GM_setValue(key: string, value: unknown): void {
     world().gm.set(key, structuredClone(value));
 }
 
+export function GM_listValues(): string[] {
+    return [...world().gm.keys()];
+}
+
+export function GM_deleteValue(key: string): void {
+    world().gm.delete(key);
+}
+
 /** The modern API object: present unless a test takes it away (a stale dev loader). */
 export let GM: object | undefined = {};
 export function removeGM(): void {

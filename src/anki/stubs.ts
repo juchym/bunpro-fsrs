@@ -15,7 +15,7 @@ import { COUNTS_FIELD } from "./stub";
 import { type Item, itemKey, itemLink, type ReviewState } from "@/bunpro/items";
 import { isReviewableType } from "@/bunpro/reviews";
 import { MASTER_STAGE, stageDays } from "@/bunpro/stages";
-import { type AnkiLink, dropPending } from "@/storage";
+import { type AnkiLink, dropAnswers } from "@/storage";
 import { chunks } from "@/util";
 
 const MIN_FACTOR = 1300;
@@ -594,7 +594,7 @@ export const countStubs = async (link: AnkiLink) =>
  */
 export async function deleteStubs(stubs: StubNote[]): Promise<void> {
     await deleteNotes(stubs.map((s) => s.noteId));
-    dropPending(new Set(stubs.map((s) => s.reviewId)));
+    dropAnswers(new Set(stubs.map((s) => s.reviewId)));
 }
 
 /** Deletes every note of the linked stub note type. */

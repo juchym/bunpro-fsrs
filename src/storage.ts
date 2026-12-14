@@ -1,6 +1,6 @@
 /** Script settings in Tampermonkey's storage. Anki stays the source of truth. */
 import * as z from "@/schema";
-import { GM_getValue, GM_setValue } from "$";
+import { GM_deleteValue, GM_getValue, GM_listValues, GM_setValue } from "$";
 
 import { REVIEWABLE_TYPES } from "@/bunpro/reviews";
 
@@ -43,7 +43,7 @@ export function saveLink(link: AnkiLink, { quiet = false } = {}): void {
 /** Unlink: forget the deck and any answers still waiting for it. */
 export function clearLink(): void {
     GM_setValue(LINK_KEY, null);
-    savePending([]);
+    clearAnswers();
     window.dispatchEvent(new Event(LINK_EVENT));
 }
 
@@ -63,10 +63,14 @@ const LessonSchema = z.object({
 });
 export type Lesson = z.infer<typeof LessonSchema>;
 
-/** Answers captured but not yet taken by Anki (stored at once, see forwardAnswer). */
-const PendingAnswerSchema = z.object({
+/** What waits in storage for an answer heard here; `v` is the entry's format version. */
+const StoredAnswerSchema = z.object({
+    v: z.literal(1),
     reviewId: z.number(),
-    correct: z.boolean(),
+    /** Anki grades in order: Again = 1, Good = 3. */
+    grades: z
+        .array(z.union([z.literal(1), z.literal(3)]))
+        .check({ test: (g) => g.length > 0, expected: "at least one grade" }),
     at: z.number(),
     /**
      * For a lesson answer: the item and its quiz misses, as the capturing tab
@@ -74,22 +78,95 @@ const PendingAnswerSchema = z.object({
      */
     lesson: z.optional(LessonSchema),
 });
-export type PendingAnswer = z.infer<typeof PendingAnswerSchema>;
+/** An answer captured here and not yet taken by Anki (see forwardAnswer). */
+export type StoredAnswer = Omit<z.infer<typeof StoredAnswerSchema>, "v">;
 
-const PENDING_KEY = "pendingAnswers";
+/**
+ * One key per answer, so a tab saving one never rewrites the others (a shared
+ * list loses answers when two tabs write at once).
+ */
+const ANSWER_PREFIX = "answer:";
+const answerKey = ({ reviewId, at }: StoredAnswer) =>
+    `${ANSWER_PREFIX}${reviewId}:${at}`;
+const answerKeys = () =>
+    GM_listValues().filter((key) => key.startsWith(ANSWER_PREFIX));
 
-export const loadPending = (): PendingAnswer[] =>
-    load(PENDING_KEY, z.array(PendingAnswerSchema), []);
+/** Stores the answer under its own key, reading nothing. */
+export function saveAnswer(answer: StoredAnswer): void {
+    const { reviewId, grades, at, lesson } = answer;
+    GM_setValue(answerKey(answer), {
+        v: 1,
+        reviewId,
+        grades,
+        at,
+        ...(lesson ? { lesson } : {}),
+    });
+}
 
-export function savePending(pending: PendingAnswer[]): void {
-    GM_setValue(PENDING_KEY, pending);
+/** Only the entry's format version, to tell a newer script's entry from a broken one. */
+const EntryVersionSchema = z.object({ v: z.number() });
+
+/**
+ * Every waiting answer, oldest first. An entry that can't be read is deleted;
+ * one from a newer script version (`v` above 1) is skipped and left for it.
+ */
+export function loadAnswers(): StoredAnswer[] {
+    const found: [key: string, answer: StoredAnswer][] = [];
+    for (const key of answerKeys()) {
+        const parsed = StoredAnswerSchema.safeParse(GM_getValue(key, null));
+        if (!parsed.success) {
+            const entry = EntryVersionSchema.safeParse(GM_getValue(key, null));
+            if (!entry.success || entry.data.v <= 1) GM_deleteValue(key);
+            continue;
+        }
+        const { v: _, ...answer } = parsed.data;
+        found.push([key, answer]);
+    }
+    found.sort(([a, x], [b, y]) => x.at - y.at || (a < b ? -1 : 1));
+    return found.map(([, answer]) => answer);
+}
+
+export function deleteAnswer(answer: StoredAnswer): void {
+    GM_deleteValue(answerKey(answer));
 }
 
 /** Drops waiting answers for reviews whose stubs were deleted. */
-export function dropPending(reviewIds: ReadonlySet<number>): void {
-    const pending = loadPending();
-    const kept = pending.filter((p) => !reviewIds.has(p.reviewId));
-    if (kept.length !== pending.length) savePending(kept);
+export function dropAnswers(reviewIds: ReadonlySet<number>): void {
+    for (const answer of loadAnswers())
+        if (reviewIds.has(answer.reviewId)) deleteAnswer(answer);
+}
+
+/** Forgets every waiting answer, and any list an older script version left. */
+export function clearAnswers(): void {
+    for (const key of answerKeys()) GM_deleteValue(key);
+    GM_deleteValue(LEGACY_ANSWERS_KEY);
+}
+
+/** Older versions kept the waiting answers as one shared list under this key. */
+const LEGACY_ANSWERS_KEY = "pendingAnswers";
+const LegacyAnswerSchema = z.object({
+    reviewId: z.number(),
+    correct: z.boolean(),
+    at: z.number(),
+    lesson: z.optional(LessonSchema),
+});
+
+/**
+ * Moves the answers of the old list to their own keys, then deletes the list.
+ * Safe to repeat and to run in two tabs at once (an answer always gets the
+ * same key); runs again at every flush, as a tab still running an older
+ * script version may write the list until it reloads.
+ */
+export function adoptLegacyAnswers(): void {
+    const list = GM_getValue<unknown>(LEGACY_ANSWERS_KEY, null);
+    if (list === null) return;
+    for (const entry of Array.isArray(list) ? list : []) {
+        const parsed = LegacyAnswerSchema.safeParse(entry);
+        if (!parsed.success) continue;
+        const { correct, ...rest } = parsed.data;
+        saveAnswer({ ...rest, grades: [correct ? 3 : 1] });
+    }
+    GM_deleteValue(LEGACY_ANSWERS_KEY);
 }
 
 /** Item types whose new lessons are bridged automatically (off unless switched on). */

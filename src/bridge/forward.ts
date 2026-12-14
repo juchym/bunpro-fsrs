@@ -30,12 +30,15 @@ import type { BunproAnswer } from "@/bunpro/answers";
 import type { ReviewState } from "@/bunpro/items";
 
 import { bridgeLesson, takeLesson } from "./autoBridge";
+import type { Answer } from "./events";
 import { followAnki } from "./repark";
 import {
+    adoptLegacyAnswers,
+    deleteAnswer,
+    loadAnswers,
     loadLink,
-    loadPending,
-    type PendingAnswer,
-    savePending,
+    saveAnswer,
+    type StoredAnswer,
 } from "@/storage";
 import { notify } from "@/ui/notice";
 import { plural } from "@/util";
@@ -104,71 +107,58 @@ export function afterAnswers<T>(task: () => Promise<T>): Promise<T> {
 export function forwardAnswer(answer: BunproAnswer): void {
     if (!loadLink()) return;
     const lesson = takeLesson(answer.reviewId);
-    savePending([
-        ...loadPending(),
-        {
-            reviewId: answer.reviewId,
-            correct: answer.correct,
-            at: answer.at,
-            ...(lesson ? { lesson } : {}),
-        },
-    ]);
+    saveAnswer({
+        reviewId: answer.reviewId,
+        grades: [answer.correct ? 3 : 1],
+        at: answer.at,
+        ...(lesson ? { lesson } : {}),
+    });
     enqueue(flushPending);
-}
-
-const same = (a: PendingAnswer, b: PendingAnswer) =>
-    a.reviewId === b.reviewId && a.at === b.at && a.correct === b.correct;
-
-/** Removes one answer from the stored list, re-read (others may have been added meanwhile). */
-function unqueue(answer: PendingAnswer) {
-    const pending = loadPending();
-    const index = pending.findIndex((p) => same(p, answer));
-    if (index >= 0) savePending(pending.filter((_, i) => i !== index));
 }
 
 /** Forwards waiting answers, oldest first, until one has to wait. */
 async function flushPending(): Promise<void> {
+    // A tab still running an older script version may have written the old list.
+    adoptLegacyAnswers();
     const now = Date.now();
-    const stale = loadPending().filter((p) => now - p.at > PENDING_MAX_AGE_MS);
+    const stale = loadAnswers().filter((a) => now - a.at > PENDING_MAX_AGE_MS);
     if (stale.length > 0) {
         notify(
             "warn",
             `Dropped ${plural(stale.length, "answer")} that couldn't reach Anki within a day.`,
         );
-        for (const answer of stale) unqueue(answer);
+        for (const answer of stale) deleteAnswer(answer);
     }
-    for (let next = loadPending().at(0); next; next = loadPending().at(0)) {
+    for (let next = loadAnswers().at(0); next; next = loadAnswers().at(0)) {
         if (!(await forward(next))) return;
-        unqueue(next);
+        deleteAnswer(next);
     }
 }
 
-/** Sends one answer to its stub; false if it should wait and be retried. */
-async function forward(answer: PendingAnswer): Promise<boolean> {
+/** Sends one waiting answer to its stub; false if it should wait and be retried. */
+async function forward(stored: StoredAnswer): Promise<boolean> {
     const link = loadLink();
     if (!link) return true;
     // Another account's answers don't belong to these stubs; this account's
     // wait until it's signed in again (up to the usual day).
     if (await pausedForAccount(link, (text) => notify("warn", text)))
         return false;
-    const label = answer.correct ? "Good" : "Again";
+    const label = stored.grades.at(-1) === 3 ? "Good" : "Again";
     try {
-        const stub = await findStubByReviewId(link, answer.reviewId);
+        const stub = await findStubByReviewId(link, stored.reviewId);
+        const { lesson, ...rest } = stored;
+        const answer: Answer = {
+            kind: "answer",
+            ...rest,
+            ...(lesson ? { lesson } : {}),
+        };
+        const onTaken = () => deleteAnswer(stored);
         if (!stub) {
-            // Not bridged; a new lesson may get its stub now.
-            await bridgeLesson(answer.reviewId, answer.correct, answer.lesson);
+            await handleAnswer(answer, null, onTaken);
             return true;
         }
-        // The stub's counts record an answer captured then or later: this one
-        // went through already (a tab closed, or another tab sent it before
-        // the waiting list caught up).
-        if ((stub.counts?.forwardedAt ?? 0) >= answer.at) return true;
-        const result = await applyToStub(
-            stub,
-            answer.reviewId,
-            [answer.correct ? 3 : 1],
-            { capturedAt: answer.at, onTaken: () => unqueue(answer) },
-        );
+        const result = await handleAnswer(answer, stub, onTaken);
+        if (result.kind === "sent") return true;
         if (result.kind === "refused") {
             if (result.blocked) {
                 notify(
@@ -197,6 +187,54 @@ async function forward(answer: PendingAnswer): Promise<boolean> {
         );
         return false;
     }
+}
+
+/** What happened to one answer (see handleAnswer); `Applied` is what Anki did with it. */
+export type Handled =
+    | Applied
+    /** The item isn't bridged. */
+    | { kind: "noStub" }
+    /** The stub's counts record this answer or a later one: it went through already. */
+    | { kind: "sent" };
+
+/**
+ * Carries one answer to its stub, whether heard here (stored, `onTaken`
+ * deletes it once Anki has it) or found by syncing (which has the stub in
+ * hand and gives no `onTaken`). Whether a stub exists, and so whether a lesson
+ * answer is bridged, is decided here, not when it's captured.
+ */
+export function handleAnswer(
+    answer: Answer,
+    stub: Stub,
+    onTaken: () => void,
+): Promise<Applied | { kind: "sent" }>;
+export function handleAnswer(answer: Answer, stub: Stub): Promise<Applied>;
+export function handleAnswer(
+    answer: Answer,
+    stub: Stub | null,
+    onTaken: () => void,
+): Promise<Handled>;
+export async function handleAnswer(
+    answer: Answer,
+    stub: Stub | null,
+    onTaken?: () => void,
+): Promise<Handled> {
+    if (!stub) {
+        // Not bridged; a new lesson may get its stub now.
+        const correct = answer.grades.at(-1) === 3;
+        await bridgeLesson(answer.reviewId, correct, answer.lesson);
+        return { kind: "noStub" };
+    }
+    // The stub's counts record an answer captured then or later: this one
+    // went through already (a tab closed, or another tab sent it before
+    // the waiting list caught up).
+    if (answer.at !== undefined && (stub.counts?.forwardedAt ?? 0) >= answer.at)
+        return { kind: "sent" };
+    return applyToStub(stub, answer.reviewId, answer.grades, {
+        ...(answer.at === undefined ? {} : { capturedAt: answer.at }),
+        ...(answer.review ? { review: answer.review } : {}),
+        ...(onTaken ? { onTaken } : {}),
+    });
 }
 
 export type Applied =

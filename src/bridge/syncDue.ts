@@ -36,7 +36,7 @@ import {
     lastFullSyncAt,
     lastSyncRunAt,
     loadLink,
-    loadPending,
+    loadAnswers,
     reportedProblems,
 } from "@/storage";
 import { notify } from "@/ui/notice";
@@ -51,7 +51,7 @@ import {
     handleBunproDue,
     handleCounts,
     handleReplaced,
-    handleReview,
+    handleFoundAnswer,
     type Notice,
 } from "./handle";
 import { messageOf, plural } from "@/util";
@@ -178,7 +178,7 @@ async function sync(
      * answer may come in while Bunpro or Anki is being asked.
      */
     const waiting = (stub: Stub) =>
-        loadPending().some((p) => p.reviewId === stub.reviewId);
+        loadAnswers().some((p) => p.reviewId === stub.reviewId);
 
     const made: string[] = [];
     const moved: string[] = [];
@@ -211,8 +211,8 @@ async function sync(
                     case "counts":
                         await handleCounts(stub, step);
                         break;
-                    case "review": {
-                        const outcome = await handleReview(stub, step);
+                    case "answer": {
+                        const outcome = await handleFoundAnswer(stub, step);
                         if (outcome.kind === "problem") problems.push(outcome);
                         else tell(outcome);
                         break;

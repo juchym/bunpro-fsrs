@@ -66,11 +66,17 @@ export function detect(input: DetectInput): Plan {
         // review left unchanged for a while has answers from elsewhere.
         if (review.updatedAt !== null && now - review.updatedAt < SETTLE_MS)
             return { kind: "skip" };
+        // Bunpro counts a miss and its wrap-up re-ask as one answer (seen
+        // 2026-12-12: Again, Good took a stub from 1/0 to 2/1), so a missed
+        // one is Again, Good, as in the browser, and a correct one Good.
+        // Several collapse into one (missed if any was): their order is
+        // unknown, and same-moment repeats would teach FSRS nothing anyway.
         steps.push({
-            kind: "review",
-            review,
+            kind: "answer",
+            reviewId: review.id,
+            grades: counts.misses > known.misses ? [1, 3] : [3],
             answered,
-            missed: counts.misses - known.misses,
+            review,
         });
         // The next check looks at due status.
         return { kind: "steps", steps };

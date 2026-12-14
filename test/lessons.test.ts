@@ -45,14 +45,12 @@ function answer(
     misses = 0,
     type: "GrammarPoint" | "Vocab" = "GrammarPoint",
 ) {
-    t.savePending([
-        {
-            reviewId: gp * 10,
-            correct,
-            at: NOW,
-            lesson: { type, id: gp, title: `gp${gp}`, slug: `gp${gp}`, misses },
-        },
-    ]);
+    t.saveAnswer({
+        reviewId: gp * 10,
+        grades: [correct ? 3 : 1],
+        at: NOW,
+        lesson: { type, id: gp, title: `gp${gp}`, slug: `gp${gp}`, misses },
+    });
     return t.settled();
 }
 
@@ -91,7 +89,7 @@ describe("lesson quizzes", () => {
         ]);
         world().ankiDown = true; // so the answer stays waiting
         t.forwardAnswer({ reviewId: 10, correct: true, at: NOW });
-        expect(t.loadPending().at(0)?.lesson?.title).toBe("a");
+        expect(t.loadAnswers().at(0)?.lesson?.title).toBe("a");
     });
 });
 

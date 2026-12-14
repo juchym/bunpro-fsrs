@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Answering in two tabs at once no longer loses an answer: each waiting answer is stored on
+  its own, and answers waiting from before are moved over on load.
+- For development, the header gains two grants (`GM_listValues`, `GM_deleteValue`), so
+  reinstall the dev script after `pnpm dev`.
 - Syncing is split into detecting events (pure, unit-tested on its own) and handling them;
   the events are named in `src/bridge/events.ts`. No change in behaviour.
 - `pnpm test:anki` (opt-in, not part of `pnpm verify`): runs AnkiConnect scenarios against a

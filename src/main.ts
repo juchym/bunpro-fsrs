@@ -6,9 +6,11 @@ import { rememberLessons } from "./bridge/autoBridge";
 import { watchAnswers, watchLessons } from "./bunpro/answers";
 import { watchLessonMisses } from "./bunpro/lessonMisses";
 import { watchItemPages } from "./ui/bridgeMount";
+import { adoptLegacyAnswers } from "./storage";
 import { openSettings } from "./ui/dialog";
 
 function start() {
+    adoptLegacyAnswers();
     watchLessons(rememberLessons);
     watchLessonMisses();
     watchAnswers(forwardAnswer);

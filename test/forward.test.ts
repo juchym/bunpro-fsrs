@@ -53,7 +53,7 @@ describe("forwarding", () => {
         expect(answers()).toEqual(["answer 6000 3"]);
         expect(world().anki).toContain(`counts 6001 6/0 ${NOW}`);
         expect(nextOf(60)).toBeGreaterThan(NOW);
-        expect(t.loadPending()).toEqual([]);
+        expect(t.loadAnswers()).toEqual([]);
         const next = new Date(nextOf(60)).toLocaleDateString(undefined, {
             dateStyle: "medium",
         });
@@ -110,7 +110,7 @@ describe("forwarding", () => {
             "answer 6200 3",
             `counts 6201 6/0 ${NOW}`,
         ]);
-        expect(t.loadPending()).toEqual([]);
+        expect(t.loadAnswers()).toEqual([]);
     });
 
     it("keeps an answer while Anki is down and sends it once later", async () => {
@@ -118,14 +118,14 @@ describe("forwarding", () => {
         world().ankiDown = true;
         t.forwardAnswer({ reviewId: 630, correct: true, at: NOW });
         await t.settled();
-        expect(t.loadPending()).toHaveLength(1);
+        expect(t.loadAnswers()).toHaveLength(1);
         expect(notices()).toContain(
             "Answer not sent to Anki yet: Can't reach AnkiConnect",
         );
         world().ankiDown = false;
         await t.settled();
         expect(answers()).toEqual(["answer 6300 3"]);
-        expect(t.loadPending()).toEqual([]);
+        expect(t.loadAnswers()).toEqual([]);
     });
 
     it("keeps an answer Anki refuses (card open in its reviewer)", async () => {
@@ -133,21 +133,41 @@ describe("forwarding", () => {
         world().refuse.add(6400);
         t.forwardAnswer({ reviewId: 640, correct: true, at: NOW });
         await t.settled();
-        expect(t.loadPending()).toHaveLength(1);
+        expect(t.loadAnswers()).toHaveLength(1);
         expect(notices()).toContain("Will retry");
     });
 
     it("doesn't resend an answer the stub's counts already record", async () => {
         setup([{ ...due(65), counts: `6/0 ${NOW + 1000}` }]);
-        t.savePending([{ reviewId: 650, correct: true, at: NOW }]);
+        t.saveAnswer({ reviewId: 650, grades: [3], at: NOW });
         await t.settled();
         expect(answers()).toEqual([]);
-        expect(t.loadPending()).toEqual([]);
+        expect(t.loadAnswers()).toEqual([]);
+        expect(notices()).toBe("");
+    });
+
+    it("names the grade in what it says about a refused or blocked answer", async () => {
+        setup([due(74), due(75)]);
+        world().refuse.add(7400);
+        stub(75).queue = -3;
+        for (const correct of [false, true]) {
+            t.forwardAnswer({ reviewId: 740, correct, at: NOW });
+            await t.settled();
+            const grade = correct ? "Good" : "Again";
+            expect(notices()).toContain(`gp74: Anki refused ${grade} (card`);
+            world().notices.length = 0;
+            t.clearAnswers(); // the refused one would wait ahead of the next
+            t.forwardAnswer({ reviewId: 750, correct, at: NOW + 1 });
+            await t.settled();
+            expect(notices()).toContain(`so ${grade} wasn't sent`);
+            world().notices.length = 0;
+            t.clearAnswers();
+        }
     });
 
     it("drops answers older than a day, with a warning", async () => {
         setup([due(66)]);
-        t.savePending([{ reviewId: 660, correct: true, at: NOW - 2 * D }]);
+        t.saveAnswer({ reviewId: 660, grades: [3], at: NOW - 2 * D });
         await t.settled();
         expect(answers()).toEqual([]);
         expect(notices()).toContain("Dropped 1 answer");
@@ -169,15 +189,54 @@ describe("forwarding", () => {
         t.forwardAnswer({ reviewId: 690, correct: true, at: NOW });
         await t.settled();
         expect(answers()).toEqual([]);
-        expect(t.loadPending()).toHaveLength(1);
+        expect(t.loadAnswers()).toHaveLength(1);
     });
 
     it("drops an answer for an item that isn't bridged", async () => {
         setup([]);
         t.forwardAnswer({ reviewId: 12345, correct: true, at: NOW });
         await t.settled();
-        expect(t.loadPending()).toEqual([]);
+        expect(t.loadAnswers()).toEqual([]);
         expect(world().anki).toEqual([]);
+    });
+});
+
+describe("waiting answers", () => {
+    it("send a review's two answers in the order they were given", async () => {
+        setup([due(70)]);
+        // Stored out of order: a miss, then its wrap-up re-ask.
+        t.saveAnswer({ reviewId: 700, grades: [3], at: NOW + 2 });
+        t.saveAnswer({ reviewId: 700, grades: [1], at: NOW + 1 });
+        await t.settled();
+        expect(answers()).toEqual(["answer 7000 1", "answer 7000 3"]);
+        expect(t.loadAnswers()).toEqual([]);
+    });
+
+    it("move over from the old list on the next flush, and are sent", async () => {
+        setup([due(71), due(72)]);
+        world().gm.set("pendingAnswers", [
+            { reviewId: 720, correct: false, at: NOW + 1 },
+            { reviewId: 710, correct: true, at: NOW },
+        ]);
+        await t.settled();
+        expect(answers()).toEqual(["answer 7100 3", "answer 7200 1"]);
+        expect(world().gm.has("pendingAnswers")).toBe(false);
+        // An old tab writes the list again.
+        world().gm.set("pendingAnswers", [
+            { reviewId: 710, correct: true, at: NOW + 5 },
+        ]);
+        await t.settled();
+        expect(answers()).toHaveLength(3);
+        expect(world().gm.has("pendingAnswers")).toBe(false);
+    });
+
+    it("don't wait behind an entry that can't be read", async () => {
+        setup([due(73)]);
+        world().gm.set("answer:1:0", { v: 1, reviewId: "x" });
+        t.saveAnswer({ reviewId: 730, grades: [3], at: NOW });
+        await t.settled();
+        expect(answers()).toEqual(["answer 7300 3"]);
+        expect(world().gm.has("answer:1:0")).toBe(false);
     });
 });
 
@@ -192,7 +251,7 @@ describe("when something fails", () => {
         await t.settled();
         expect(world().anki).toEqual(["answer 9300 3"]);
         expect(review(93).next).toBeGreaterThan(NOW);
-        expect(t.loadPending()).toEqual([]);
+        expect(t.loadAnswers()).toEqual([]);
         expect(warn).toHaveBeenCalledWith(
             "[bunpro-fsrs] couldn't record Bunpro's counts",
             expect.any(Error),
@@ -221,16 +280,16 @@ describe("unusual cases", () => {
     it("keeps nothing while not linked", () => {
         t.clearLink();
         t.forwardAnswer({ reviewId: 880, correct: true, at: NOW });
-        expect(t.loadPending()).toEqual([]);
+        expect(t.loadAnswers()).toEqual([]);
     });
 
     it("drops a waiting answer when the stored link can't be read", async () => {
         setup([due(88)]);
-        t.savePending([{ reviewId: 880, correct: true, at: NOW }]);
+        t.saveAnswer({ reviewId: 880, grades: [3], at: NOW });
         // E.g. left by a version that stored it differently.
         world().gm.set("ankiLink", { deck: "Bunpro" });
         await t.settled();
-        expect(t.loadPending()).toEqual([]);
+        expect(t.loadAnswers()).toEqual([]);
         expect(world().anki).toEqual([]);
     });
 
@@ -245,7 +304,7 @@ describe("unusual cases", () => {
             "Answer not sent to Anki yet: AnkiConnect answerCards: collection is locked It will be retried.",
         );
         expect(answers()).toEqual(["answer 8900 3"]);
-        expect(t.loadPending()).toEqual([]);
+        expect(t.loadAnswers()).toEqual([]);
     });
 
     it("keeps an answer when Anki's reply makes no sense, and sends it on the retry", async () => {
@@ -366,7 +425,7 @@ describe("across tabs", () => {
         world().ankiDown = true;
         t.forwardAnswer({ reviewId: 800, correct: true, at: NOW });
         await t.settled();
-        expect(t.loadPending()[0]?.lesson).toEqual({
+        expect(t.loadAnswers()[0]?.lesson).toEqual({
             type: "GrammarPoint",
             id: 80,
             title: "gp80",
@@ -387,7 +446,7 @@ describe("with syncing", () => {
                 studied: 6,
             },
         ]);
-        t.savePending([{ reviewId: 810, correct: true, at: NOW }]);
+        t.saveAnswer({ reviewId: 810, grades: [3], at: NOW });
         await t.full();
         // Bunpro already counted it (6); it went to Anki once, as this browser's answer.
         expect(answers()).toEqual(["answer 8100 3"]);

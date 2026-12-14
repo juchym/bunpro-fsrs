@@ -34,28 +34,161 @@ describe("the link", () => {
 
     it("forgets the answers still waiting when cleared", () => {
         st.saveLink(LINK);
-        st.savePending([{ reviewId: 10, correct: true, at: 1 }]);
+        st.saveAnswer({ reviewId: 10, grades: [3], at: 1 });
+        world().gm.set("pendingAnswers", [
+            { reviewId: 11, correct: true, at: 1 },
+        ]);
+        world().gm.set("syncLastRun", 5);
         st.clearLink();
         expect(st.loadLink()).toBeNull();
-        expect(st.loadPending()).toEqual([]);
+        expect(st.loadAnswers()).toEqual([]);
+        expect([...world().gm.keys()].sort()).toEqual([
+            "ankiLink",
+            "syncLastRun",
+        ]);
     });
 });
 
 describe("waiting answers", () => {
-    it("drops those of the given reviews, and writes only if any went", () => {
-        // Stored with a field the schema doesn't know: a write drops it.
+    const lesson = {
+        type: "Vocab" as const,
+        id: 1,
+        title: "a",
+        slug: "a",
+        misses: 2,
+    };
+
+    it("are stored one key each; saving reads and writes only its own", () => {
+        st.saveAnswer({ reviewId: 10, grades: [3], at: 1 });
+        const set = vi.spyOn(world().gm, "set");
+        const get = vi.spyOn(world().gm, "get");
+        st.saveAnswer({ reviewId: 20, grades: [1], at: 2, lesson });
+        expect(set.mock.calls.map(([key]) => key)).toEqual(["answer:20:2"]);
+        expect(get).not.toHaveBeenCalled();
+        expect(world().gm.get("answer:20:2")).toEqual({
+            v: 1,
+            reviewId: 20,
+            grades: [1],
+            at: 2,
+            lesson,
+        });
+    });
+
+    it("keep what two tabs wrote at once, oldest first (ties by key)", () => {
+        st.saveAnswer({ reviewId: 30, grades: [3], at: 5 });
+        st.saveAnswer({ reviewId: 10, grades: [3], at: 5 });
+        st.saveAnswer({ reviewId: 20, grades: [1, 3], at: 1 });
+        // The same review again, a moment later: its own key.
+        st.saveAnswer({ reviewId: 10, grades: [3], at: 6 });
+        expect(st.loadAnswers().map((a) => [a.reviewId, a.at])).toEqual([
+            [20, 1],
+            [10, 5],
+            [30, 5],
+            [10, 6],
+        ]);
+    });
+
+    it("delete an unreadable entry, skip it and keep the rest", () => {
+        st.saveAnswer({ reviewId: 10, grades: [3], at: 1 });
+        world().gm.set("answer:11:1", { v: 1, reviewId: 11 });
+        world().gm.set("answer:12:1", { reviewId: 12, grades: [3], at: 1 });
+        world().gm.set("answer:13:1", {
+            v: 1,
+            reviewId: 13,
+            grades: [],
+            at: 1,
+        });
+        world().gm.set("answer:14:1", "garbage");
+        expect(st.loadAnswers()).toEqual([
+            { reviewId: 10, grades: [3], at: 1 },
+        ]);
+        expect([...world().gm.keys()]).toEqual(["answer:10:1"]);
+    });
+
+    it("leave an entry from a newer script version alone", () => {
+        st.saveAnswer({ reviewId: 10, grades: [3], at: 1 });
+        const newer = { v: 2, reviewId: 12, shape: "unknown" };
+        world().gm.set("answer:12:1", newer);
+        expect(st.loadAnswers()).toEqual([
+            { reviewId: 10, grades: [3], at: 1 },
+        ]);
+        expect(world().gm.get("answer:12:1")).toEqual(newer);
+    });
+
+    it("delete one answer, leaving the same review's others", () => {
+        st.saveAnswer({ reviewId: 10, grades: [3], at: 1 });
+        st.saveAnswer({ reviewId: 10, grades: [3], at: 2 });
+        st.deleteAnswer({ reviewId: 10, grades: [3], at: 1 });
+        expect(st.loadAnswers().map((a) => a.at)).toEqual([2]);
+    });
+
+    it("drop those of the given reviews, and only those", () => {
+        st.saveAnswer({ reviewId: 10, grades: [3], at: 1 });
+        st.saveAnswer({ reviewId: 10, grades: [1], at: 2 });
+        st.saveAnswer({ reviewId: 20, grades: [3], at: 1 });
+        st.dropAnswers(new Set([30]));
+        expect(st.loadAnswers()).toHaveLength(3);
+        st.dropAnswers(new Set([10]));
+        expect(st.loadAnswers()).toEqual([
+            { reviewId: 20, grades: [3], at: 1 },
+        ]);
+    });
+});
+
+describe("answers from the old shared list", () => {
+    it("move to their own keys, then the list goes; invalid entries are dropped", () => {
         world().gm.set("pendingAnswers", [
-            { reviewId: 10, correct: true, at: 1, extra: 1 },
-            { reviewId: 20, correct: false, at: 2, extra: 1 },
+            { reviewId: 10, correct: true, at: 2 },
+            {
+                reviewId: 20,
+                correct: false,
+                at: 1,
+                lesson: {
+                    type: "Vocab",
+                    id: 1,
+                    title: "a",
+                    slug: "a",
+                    misses: 1,
+                },
+            },
+            { reviewId: "x", correct: true, at: 3 },
         ]);
-        st.dropPending(new Set([30]));
-        expect(world().gm.get("pendingAnswers")).toHaveLength(2);
-        expect(world().gm.get("pendingAnswers")).toContainEqual(
-            expect.objectContaining({ extra: 1 }),
-        );
-        st.dropPending(new Set([10]));
-        expect(world().gm.get("pendingAnswers")).toEqual([
-            { reviewId: 20, correct: false, at: 2 },
+        st.adoptLegacyAnswers();
+        expect(world().gm.has("pendingAnswers")).toBe(false);
+        expect(st.loadAnswers()).toEqual([
+            {
+                reviewId: 20,
+                grades: [1],
+                at: 1,
+                lesson: {
+                    type: "Vocab",
+                    id: 1,
+                    title: "a",
+                    slug: "a",
+                    misses: 1,
+                },
+            },
+            { reviewId: 10, grades: [3], at: 2 },
         ]);
+    });
+
+    it("don't duplicate an answer already under its key, and can be repeated", () => {
+        st.saveAnswer({ reviewId: 10, grades: [3], at: 2 });
+        world().gm.set("pendingAnswers", [
+            { reviewId: 10, correct: true, at: 2 },
+        ]);
+        st.adoptLegacyAnswers();
+        st.adoptLegacyAnswers();
+        expect(st.loadAnswers()).toEqual([
+            { reviewId: 10, grades: [3], at: 2 },
+        ]);
+    });
+
+    it("do nothing without a list, and drop one that isn't a list", () => {
+        st.adoptLegacyAnswers();
+        expect(world().gm.size).toBe(0);
+        world().gm.set("pendingAnswers", "garbage");
+        st.adoptLegacyAnswers();
+        expect(world().gm.size).toBe(0);
     });
 });

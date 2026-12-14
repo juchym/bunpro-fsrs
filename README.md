@@ -90,11 +90,11 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
 - **Not supported yet:** missing an item elsewhere and finishing its wrap-up in the
   browser (Anki gets only the Good); missing a wrap-up re-ask several times in the
   browser (may reach Anki as several Agains).
-- **Rare cases that can go wrong:** answering in two tabs at once can lose an answer;
-  the tab closing or Anki failing right after Anki takes an answer sends it again; a
-  relearning step longer than Anki's learn-ahead limit (20 min by default, 10 in the
-  created preset) lets a sync move the item mid-wrap-up; answers still waiting when
-  Bunpro gives the item a new review (a reset, or removed and added again) are dropped.
+- **Rare cases that can go wrong:** the tab closing or Anki failing right after Anki
+  takes an answer sends it again; a relearning step longer than Anki's learn-ahead limit
+  (20 min by default, 10 in the created preset) lets a sync move the item mid-wrap-up;
+  answers still waiting when Bunpro gives the item a new review (a reset, or removed
+  and added again) are dropped.
 
 ## Development
 

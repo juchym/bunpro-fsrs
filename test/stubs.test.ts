@@ -382,12 +382,10 @@ describe("the stubs of a link", () => {
         expect(await st.countStubs(LINK)).toBe(2);
 
         const storage = await import("@/storage");
-        storage.savePending([
-            { reviewId: 10, correct: true, at: NOW },
-            { reviewId: 20, correct: true, at: NOW },
-        ]);
+        storage.saveAnswer({ reviewId: 10, grades: [3], at: NOW });
+        storage.saveAnswer({ reviewId: 20, grades: [3], at: NOW });
         await st.deleteStubs([...bridged.values()]);
-        expect(storage.loadPending().map((p) => p.reviewId)).toEqual([20]);
+        expect(storage.loadAnswers().map((p) => p.reviewId)).toEqual([20]);
         expect(await st.countStubs(LINK)).toBe(1);
         await st.deleteAllStubs(LINK);
         expect(await st.countStubs(LINK)).toBe(0);

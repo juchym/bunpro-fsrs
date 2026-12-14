@@ -17,6 +17,9 @@ describe("schema", () => {
         const type = z.enum(["Vocab", "GrammarPoint"]);
         expect(type.parse("Vocab")).toBe("Vocab");
         expect(ok(type, "Kanji")).toBe(false);
+        expect(z.literal(3).parse(3)).toBe(3);
+        expect(ok(z.literal(3), 1)).toBe(false);
+        expect(ok(z.literal(3), "3")).toBe(false);
     });
 
     it("checks", () => {

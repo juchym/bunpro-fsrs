@@ -234,10 +234,11 @@ describe("answers given elsewhere", () => {
     it("are brought in, and nothing else is looked at", () => {
         expect(stepsOf(input({ dueInAnki: true }, elsewhere))).toEqual([
             {
-                kind: "review",
-                review: review(elsewhere),
+                kind: "answer",
+                reviewId: 10,
+                grades: [3],
                 answered: 1,
-                missed: 0,
+                review: review(elsewhere),
             },
         ]);
     });
@@ -245,10 +246,11 @@ describe("answers given elsewhere", () => {
         const i = input({}, { timesStudied: 6, accuracy: 50 });
         expect(stepsOf(i)).toEqual([
             {
-                kind: "review",
-                review: review({ timesStudied: 6, accuracy: 50 }),
+                kind: "answer",
+                reviewId: 10,
+                grades: [1, 3],
                 answered: 2,
-                missed: 2,
+                review: review({ timesStudied: 6, accuracy: 50 }),
             },
         ]);
     });
