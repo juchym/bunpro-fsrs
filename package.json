@@ -3,7 +3,7 @@
   "description": "A userscript that lets Anki's FSRS schedule your Bunpro reviews.",
   "author": "Euthy",
   "license": "MIT",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": true,
   "type": "module",
   "repository": {

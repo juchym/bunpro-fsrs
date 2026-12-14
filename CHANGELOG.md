@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.4
 
 - A new stub is due on the Anki day its Bunpro review falls in, as Anki schedules.
   With daily Review Queueing Timing, Bunpro's 3 AM comes before a 4 AM rollover, so
