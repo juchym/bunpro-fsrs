@@ -22,6 +22,8 @@ export default defineConfig({
             include: ["src/**"],
             reporter: ["text-summary", "text", "html"],
             reportsDirectory: "coverage",
+            // Every line and branch: a gap fails the run.
+            thresholds: { 100: true },
         },
     },
 });

@@ -20,7 +20,8 @@
     "lint": "eslint .",
     "knip": "knip",
     "depcruise": "depcruise src",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "verify": "pnpm typecheck && pnpm lint && pnpm knip && pnpm depcruise && prettier --check src test README.md CHANGELOG.md package.json pnpm-workspace.yaml tsconfig.json knip.json stryker.config.json eslint.config.js vite.config.ts .dependency-cruiser.cjs && pnpm coverage && pnpm build"
   },
   "packageManager": "pnpm@12.29.0",
   "devEngines": {
