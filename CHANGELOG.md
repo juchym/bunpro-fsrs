@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.3
 
 - Setup's "Create new" with the name of an empty deck typed in another case
   ("bunpro" for "Bunpro") uses that deck under Anki's spelling. Before, it created the
