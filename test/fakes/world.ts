@@ -91,6 +91,10 @@ export interface World {
     notices: { kind: string; text: string }[];
     refreshes: number;
     userId: number;
+    /** The account's SRS interval modifiers, as /user gives them (absent: not sent). */
+    modifiers: { grammar?: number; vocab?: number };
+    /** Bunpro's Review Queueing Timing: daily floors day-long stages to 3 AM. */
+    rounding: "daily" | "hourly";
     /** AnkiConnect not running. */
     ankiDown: boolean;
     /** Review IDs whose set_streak fails (HTTP 500). */
@@ -229,6 +233,8 @@ export function resetWorld(): World {
         notices: [],
         refreshes: 0,
         userId: 1,
+        modifiers: { grammar: 1, vocab: 1 },
+        rounding: "daily",
         ankiDown: false,
         failSet: new Set(),
         refuse: new Set(),
@@ -387,12 +393,16 @@ const ankiToday = () => localDate(nextDayAt() - D);
 export const dayStart = (dayNumber: number) =>
     nextDayAt() + (dayNumber - DAY0 - 1) * D;
 
-/** Bunpro: short stages round down to the hour, longer ones to 3 AM. */
+/**
+ * Bunpro: the stage's interval times the (grammar) modifier; short stages, and
+ * all with hourly timing, round down to the hour, longer ones to 3 AM.
+ */
 function bunproNext(now: number, stage: number): number {
-    const seconds = STAGE[stage];
-    if (seconds === undefined) throw new Error(`no stage ${stage}`);
+    const base = STAGE[stage];
+    if (base === undefined) throw new Error(`no stage ${stage}`);
+    const seconds = base * (world().modifiers.grammar ?? 1);
     const at = new Date(now + seconds * 1000);
-    if (seconds < 86400) {
+    if (seconds < 86400 || world().rounding === "hourly") {
         at.setMinutes(0, 0, 0);
         return at.getTime();
     }
@@ -525,6 +535,8 @@ export function bunpro(
                         attributes: {
                             id: w.userId,
                             username: `user${w.userId}`,
+                            srs_interval_modifier_grammar: w.modifiers.grammar,
+                            srs_interval_modifier_vocab: w.modifiers.vocab,
                         },
                     },
                 },

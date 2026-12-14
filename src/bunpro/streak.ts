@@ -2,7 +2,8 @@
  * Setting an item's SRS stage (Bunpro's own "set streak" action).
  *
  * Tested 2026-12-04/11: raising sets next_review = now + the stage's interval
- * (floored to 3 AM with daily Review Queueing Timing); lowering makes the item
+ * times the SRS interval modifier (floored to 3 AM with daily Review Queueing
+ * Timing; hourly timing untested); lowering makes the item
  * due at once.
  */
 import { bunproRequest } from "./api";

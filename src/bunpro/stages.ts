@@ -25,12 +25,13 @@ export const MASTER_STAGE = 12;
  */
 export const PARK_MAX_STAGE = 11;
 
-/** A stage's interval in whole days, at least 1 (Anki review cards need one). */
-export const stageDays = (stage: number): number =>
+/** A stage's interval in whole days, at least 1 (Anki review cards need one), times the SRS interval modifier. */
+export const stageDays = (stage: number, modifier = 1): number =>
     Math.max(
         1,
         Math.round(
-            (STAGE_SECONDS[Math.min(Math.max(stage, 0), MASTER_STAGE)] ?? 0) /
+            ((STAGE_SECONDS[Math.min(Math.max(stage, 0), MASTER_STAGE)] ?? 0) *
+                modifier) /
                 86400,
         ),
     );

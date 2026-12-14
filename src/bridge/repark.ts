@@ -1,13 +1,16 @@
 /**
  * Re-parking: move the Bunpro item to the lowest stage whose next review,
- * counted from now and floored to Bunpro's 3 AM, isn't before Anki wants it:
- * the start of Anki's day on the due date ("Next day starts at", e.g. 4 AM),
- * or a learning step's time. Bunpro's 3 AM on the due date is too early for a
- * 4 AM rollover, so that takes the next stage. Capped at PARK_MAX_STAGE (an
- * interval past 176 d is parked again shortly before Bunpro brings it back).
- * Syncing makes it due on Bunpro when the stub comes due.
+ * counted from now, isn't before Anki wants it: the start of Anki's day on the
+ * due date ("Next day starts at", e.g. 4 AM), or a learning step's time.
+ * Bunpro may round the time down (to its 3 AM with daily Review Queueing
+ * Timing, which on the due date is too early for a 4 AM rollover), so the date
+ * Bunpro gives is read back and the stage raised while it's early.
+ * Capped at PARK_MAX_STAGE (an interval past 176 d is parked again shortly
+ * before Bunpro brings it back). Syncing makes it due on Bunpro when the stub
+ * comes due.
  */
 import { cardState } from "@/anki/stubs";
+import { intervalModifier } from "@/bunpro/account";
 import {
     fetchReviewsFor,
     type ItemRef,
@@ -17,9 +20,14 @@ import { PARK_MAX_STAGE, STAGE_SECONDS } from "@/bunpro/stages";
 import { setStreak } from "@/bunpro/streak";
 import { notify } from "@/ui/notice";
 
-/** Lowest stage whose interval is at least `seconds`, up to PARK_MAX_STAGE. */
-function stageForSeconds(seconds: number): number {
-    const stage = STAGE_SECONDS.findIndex((s, i) => i > 0 && s >= seconds);
+/**
+ * Lowest stage whose interval (times the SRS interval modifier) is at least
+ * `seconds`, up to PARK_MAX_STAGE.
+ */
+function stageForSeconds(seconds: number, modifier: number): number {
+    const stage = STAGE_SECONDS.findIndex(
+        (s, i) => i > 0 && s * modifier >= seconds,
+    );
     return stage === -1 ? PARK_MAX_STAGE : Math.min(stage, PARK_MAX_STAGE);
 }
 
@@ -34,8 +42,11 @@ export async function repark(
     /** When Anki wants it (cardState's wantedAt). */
     wanted: number,
 ): Promise<Reparked> {
-    const current = await reviewOf(item, reviewId);
-    let stage = stageForSeconds((wanted - Date.now()) / 1000);
+    const [current, modifier] = await Promise.all([
+        reviewOf(item, reviewId),
+        intervalModifier(item.type),
+    ]);
+    let stage = stageForSeconds((wanted - Date.now()) / 1000, modifier);
     const early = (next: string) => Date.parse(next) < wanted;
 
     // Only a raise sets next_review from now; drop below first if needed.
@@ -43,7 +54,7 @@ export async function repark(
     await setStreak(reviewId, stage);
     let after = await reviewOf(item, reviewId);
 
-    // Bunpro floors to its review hour; if that lands before Anki wants it, go one higher.
+    // Bunpro rounds down; if that lands before Anki wants it, go one higher.
     while (
         stage < PARK_MAX_STAGE &&
         after.nextReview !== null &&

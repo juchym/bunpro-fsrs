@@ -106,6 +106,17 @@ describe("bridging a deck", () => {
         await button("Bridge deck to Anki");
     });
 
+    it("plans each stub's interval with its type's SRS interval modifier", async () => {
+        world().modifiers = { grammar: 2 };
+        await show();
+        await click("Bridge deck to Anki");
+        await button("Bridge 2 items");
+        await click("Bridge 2 items");
+        await screen.findByText("Bridged 2 items.");
+        const ivls = [...world().stubs.values()].map((s) => s.goodIvl);
+        expect(ivls.filter((ivl) => ivl === 8)).toHaveLength(2);
+    });
+
     it("lists the stubs that failed, and notes mastered items", async () => {
         await show();
         review(2).streak = 12;

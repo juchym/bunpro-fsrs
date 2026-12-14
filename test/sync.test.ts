@@ -129,6 +129,33 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
         expect(nextOf(6)).toBeGreaterThanOrEqual(dayStart(DAY0 + 1));
     });
 
+    it("takes the first stage that reaches Anki's day with hourly timing", async () => {
+        // No 3 AM floor: stage 3 (1 d) is released tomorrow at 10:00.
+        world().rounding = "hourly";
+        setup([{ gp: 13, streak: 2, due: DAY0 + 1, next: NOW - H }]);
+        await t.full();
+        expect(world().bunpro).toEqual(["set 130 3"]);
+        expect(nextOf(13)).toBe(NOW + D);
+    });
+
+    it("picks the stage with the SRS interval modifier at once", async () => {
+        // Anki wants it in 3 days (66 h). At ×0.5, stage 5 is 2 d and stage 6 is 4 d.
+        world().modifiers = { grammar: 0.5 };
+        setup([{ gp: 14, streak: 1, due: DAY0 + 3, next: NOW - H }]);
+        await t.full();
+        expect(world().bunpro).toEqual(["set 140 6"]);
+        expect(nextOf(14)).toBeGreaterThanOrEqual(dayStart(DAY0 + 3));
+    });
+
+    it("parks no later than needed with a modifier above 1", async () => {
+        // At ×2, stage 4 (2 d) is 4 d: without the modifier, stage 5 would be 8 d.
+        world().modifiers = { grammar: 2 };
+        setup([{ gp: 15, streak: 1, due: DAY0 + 3, next: NOW - H }]);
+        await t.full();
+        expect(world().bunpro).toEqual(["set 150 4"]);
+        expect(nextOf(15)).toBeGreaterThanOrEqual(dayStart(DAY0 + 3));
+    });
+
     it("parks at most at stage 11 (never Master)", async () => {
         setup([
             { gp: 7, due: DAY0 + 400, next: NOW - H },

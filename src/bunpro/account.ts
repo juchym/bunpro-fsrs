@@ -1,38 +1,80 @@
 /**
  * Which Bunpro account the browser is signed in to, so a link made for one
  * account isn't used with another (answers would go nowhere, and auto-bridged
- * lessons would land in the wrong deck).
+ * lessons would land in the wrong deck), and its SRS interval modifiers.
  */
 import * as z from "@/schema";
 
 import { bunproRequest } from "./api";
+import type { ReviewableType } from "./reviews";
 import { type AnkiLink, saveLink } from "@/storage";
 
 interface BunproAccount {
     id: number;
     username: string;
+    /** The SRS interval modifiers: Bunpro multiplies every stage's interval by them. */
+    modifiers: Record<ReviewableType, number>;
 }
 
 const UserResponse = z.object({
     user: z.object({
         data: z.object({
-            attributes: z.object({ id: z.number(), username: z.string() }),
+            attributes: z.object({
+                id: z.number(),
+                username: z.string(),
+                srs_interval_modifier_grammar: z.optional(z.number()),
+                srs_interval_modifier_vocab: z.optional(z.number()),
+            }),
         }),
     }),
 });
 
-let current: Promise<BunproAccount> | null = null;
+/** Missing or not a usable factor: Bunpro's default. */
+const modifier = (value: number | undefined) =>
+    value !== undefined && value > 0 ? value : 1;
 
-/** The signed-in account, asked once per page load (switching reloads the page). */
+/** Asked again after this long, so a hidden tab sees a changed modifier. */
+const USER_MAX_AGE_MS = 60 * 60 * 1000;
+
+let current: { at: number; account: Promise<BunproAccount> } | null = null;
+
+/** The signed-in account and its modifiers (switching accounts reloads the page). */
 function currentAccount(): Promise<BunproAccount> {
-    current ??= bunproRequest<unknown>("GET", "/user").then((raw) => {
-        const { id, username } = UserResponse.parse(raw).user.data.attributes;
-        return { id, username };
-    });
-    current.catch(() => {
+    const now = Date.now();
+    if (current && now - current.at < USER_MAX_AGE_MS) return current.account;
+    const asked = {
+        at: now,
+        account: bunproRequest<unknown>("GET", "/user").then((raw) => {
+            const a = UserResponse.parse(raw).user.data.attributes;
+            return {
+                id: a.id,
+                username: a.username,
+                modifiers: {
+                    GrammarPoint: modifier(a.srs_interval_modifier_grammar),
+                    Vocab: modifier(a.srs_interval_modifier_vocab),
+                },
+            };
+        }),
+    };
+    current = asked;
+    // A failure isn't kept: the next caller asks again.
+    asked.account.catch(() => {
         current = null;
     });
-    return current;
+    return asked.account;
+}
+
+/**
+ * The SRS interval modifier for an item type; 1 (Bunpro's default) if Bunpro
+ * can't be asked. Only a starting point: re-parking reads back the date Bunpro
+ * actually gave.
+ */
+export async function intervalModifier(type: ReviewableType): Promise<number> {
+    try {
+        return (await currentAccount()).modifiers[type];
+    } catch {
+        return 1;
+    }
 }
 
 /**

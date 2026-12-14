@@ -20,7 +20,7 @@ import {
     type ReviewState,
 } from "@/bunpro/items";
 import type { ReviewableType } from "@/bunpro/reviews";
-import { accountMismatch } from "@/bunpro/account";
+import { accountMismatch, intervalModifier } from "@/bunpro/account";
 import { MASTER_STAGE } from "@/bunpro/stages";
 import { loadLink, onLinkChanged } from "@/storage";
 
@@ -95,7 +95,12 @@ export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
                 setState({ kind: "not-in-reviews", item });
                 return;
             }
-            const plan = planStub(review, config, await todayP);
+            const plan = planStub(
+                review,
+                config,
+                await todayP,
+                await intervalModifier(item.type),
+            );
             setState({
                 kind: "ready",
                 item,

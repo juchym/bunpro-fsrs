@@ -112,6 +112,41 @@ describe("the account", () => {
     });
 });
 
+describe("the SRS interval modifiers", () => {
+    const modifier = async (type: "GrammarPoint" | "Vocab") =>
+        (await import("@/bunpro/account")).intervalModifier(type);
+
+    it("reads each type's modifier from the account", async () => {
+        world().modifiers = { grammar: 0.8, vocab: 1.5 };
+        expect(await modifier("GrammarPoint")).toBe(0.8);
+        expect(await modifier("Vocab")).toBe(1.5);
+    });
+
+    it("takes Bunpro's default for a missing or unusable one", async () => {
+        world().modifiers = { vocab: 0 };
+        expect(await modifier("GrammarPoint")).toBe(1);
+        expect(await modifier("Vocab")).toBe(1);
+    });
+
+    it("takes the default when Bunpro can't be asked, and asks again next time", async () => {
+        world().modifiers = { grammar: 2 };
+        world().failPaths.set("/user", 500);
+        expect(await modifier("GrammarPoint")).toBe(1);
+        world().failPaths.clear();
+        expect(await modifier("GrammarPoint")).toBe(2);
+    });
+
+    it("asks again after an hour, so a long-open tab sees a change", async () => {
+        world().modifiers = { grammar: 2 };
+        expect(await modifier("GrammarPoint")).toBe(2);
+        world().modifiers = { grammar: 3 };
+        vi.setSystemTime(Date.now() + 59 * 60 * 1000);
+        expect(await modifier("GrammarPoint")).toBe(2);
+        vi.setSystemTime(Date.now() + 60 * 1000);
+        expect(await modifier("GrammarPoint")).toBe(3);
+    });
+});
+
 describe("items", () => {
     it("reads an item page's path", async () => {
         const { parseItemPath } = await items();
@@ -336,9 +371,13 @@ describe("Master+", () => {
 describe("stages", () => {
     it("gives a stage's interval in whole days, at least 1", async () => {
         const { stageDays } = await import("@/bunpro/stages");
-        expect([0, 1, 3, 5, 11, 12].map(stageDays)).toEqual([
+        expect([0, 1, 3, 5, 11, 12].map((stage) => stageDays(stage))).toEqual([
             1, 1, 1, 4, 176, 730,
         ]);
+        // Times the SRS interval modifier.
+        expect(stageDays(5, 2)).toBe(8);
+        expect(stageDays(11, 0.5)).toBe(88);
+        expect(stageDays(1, 0.5)).toBe(1);
         expect(stageDays(-1)).toBe(1);
         expect(stageDays(99)).toBe(730);
         expect(stageDays(NaN)).toBe(1);

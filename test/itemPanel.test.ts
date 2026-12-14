@@ -207,6 +207,13 @@ describe("a bridged item", () => {
 });
 
 describe("an item to bridge", () => {
+    it("scales the planned interval by the SRS interval modifier", async () => {
+        world().modifiers = { grammar: 2 };
+        await show(1, { stubbed: false });
+        await click("Bridge to Anki");
+        expect(text()).toContain("interval 8 d");
+    });
+
     it("shows the plan, then creates the stub", async () => {
         await show(1, { stubbed: false });
         await click("Bridge to Anki");

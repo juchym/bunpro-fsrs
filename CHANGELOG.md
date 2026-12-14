@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- A new stub is due on the Anki day its Bunpro review falls in, as Anki schedules.
+  With daily Review Queueing Timing, Bunpro's 3 AM comes before a 4 AM rollover, so
+  the stub is due the day before Bunpro's date (it used to take the calendar date).
+- Bunpro's SRS interval modifiers (grammar and vocab) are read from the account:
+  a new stub's starting interval is the stage's interval times the modifier, and
+  re-parking picks the right stage at once instead of correcting a guess.
 - Linting moves to ESLint 10 with @eslint-react, replacing eslint-config-preact
   (stuck on ESLint 9). Its rules found a panel title or buttons value of 0 could show
   as a stray "0"; titles are now text only. No other change in behaviour.

@@ -18,7 +18,6 @@ import { MASTER_STAGE, stageDays } from "@/bunpro/stages";
 import { type AnkiLink, dropPending } from "@/storage";
 import { chunks } from "@/util";
 
-const DAY_MS = 86_400_000;
 const MIN_FACTOR = 1300;
 /** Anki's default starting ease, used when the preset has no FSRS-6 parameters. */
 const DEFAULT_FACTOR = 2500;
@@ -39,12 +38,10 @@ export interface StubPlan {
 }
 
 /**
- * Anki's today: its calendar date, when the next day starts (Anki's "Next day
- * starts at" hour) and its day number, which cards' due days count in.
+ * Anki's today: when the next day starts (Anki's "Next day starts at" hour)
+ * and today's day number, which cards' due days count in.
  */
 export interface AnkiDay {
-    /** "2026-12-13". */
-    date: string;
     nextDayAt: number;
     /** Null if no review card near today gave it away (see lookUpDayNumber). */
     number: number | null;
@@ -57,14 +54,13 @@ let inFlight: Promise<AnkiDay> | null = null;
 /** Anki's today. Callers in parallel share one lookup. */
 export function ankiDay(): Promise<AnkiDay> {
     inFlight ??= (async () => {
-        const { day, nextDayAt } = await ankiRpc<{
-            day: string;
-            nextDayAt: string;
-        }>("statistics.getToday");
+        const { nextDayAt } = await ankiRpc<{ nextDayAt: string }>(
+            "statistics.getToday",
+        );
         const until = Date.parse(nextDayAt);
         if (known?.until !== until)
             known = { number: await lookUpDayNumber(), until };
-        return { date: day, nextDayAt: until, number: known.number };
+        return { nextDayAt: until, number: known.number };
     })().finally(() => {
         inFlight = null;
     });
@@ -83,24 +79,29 @@ export function dayStarts(day: AnkiDay, dueDay: number): number | null {
     return at.getTime();
 }
 
-/** A time's calendar date in the browser's (the user's) time zone. */
-function localDate(time: number): string {
-    const d = new Date(time);
-    const pad = (n: number) => String(n).padStart(2, "0");
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+/**
+ * Anki days from today to the one `time` falls in; 0 for today or earlier.
+ * Counted in calendar days from the next rollover, like dayStarts.
+ */
+function ankiDaysUntil(day: AnkiDay, time: number): number {
+    const at = new Date(day.nextDayAt);
+    let days = 0;
+    while (at.getTime() <= time) {
+        days++;
+        at.setDate(at.getDate() + 1);
+    }
+    return days;
 }
-
-/** Whole days from one calendar date to another. */
-const daysBetween = (from: string, to: string) =>
-    Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS);
 
 export function planStub(
     review: ReviewState,
     preset: Pick<DeckConfig, "fsrsParams6" | "sm2Retention">,
     today: AnkiDay,
+    /** The item type's SRS interval modifier (intervalModifier). */
+    modifier: number,
     now = Date.now(),
 ): StubPlan {
-    const ivl = stageDays(review.streak);
+    const ivl = stageDays(review.streak, modifier);
     const reps = review.timesStudied;
     const lapses = Math.round(reps * (1 - review.accuracy / 100));
     const mastered = review.streak >= MASTER_STAGE;
@@ -116,14 +117,11 @@ export function planStub(
         );
     }
 
-    // The local calendar date of Bunpro's next review, not the Anki day that
-    // time falls in: with daily Review Queueing Timing Bunpro's reviews come
-    // due at 3 AM, before a 4 AM Anki rollover, so the Anki day would be the
-    // day before. With hourly timing, items due between midnight and Anki's
-    // rollover come due a few hours early in Anki, which is harmless.
+    // Due on the Anki day Bunpro's next review falls in, as Anki itself
+    // schedules: a 3 AM review (daily Review Queueing Timing) before a 4 AM
+    // rollover is due on the Anki day before.
     const next = review.nextReview ? Date.parse(review.nextReview) : now;
-    let dueInDays =
-        next <= now ? 0 : Math.max(0, daysBetween(today.date, localDate(next)));
+    let dueInDays = next <= now ? 0 : ankiDaysUntil(today, next);
     // Mastered items get a far-off next review (or none to come); start Anki's
     // schedule one interval out instead.
     if (mastered) dueInDays = Math.min(dueInDays, ivl);

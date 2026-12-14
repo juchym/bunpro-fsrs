@@ -28,7 +28,6 @@ const LINK = {
 };
 /** Anki's today in the fake: 13 December, day DAY0, next day at 4 AM. */
 const TODAY = {
-    date: "2026-12-13",
     nextDayAt: new Date(2026, 11, 14, 4).getTime(),
     number: DAY0,
 };
@@ -71,52 +70,69 @@ const entry = (gp: number, state: Partial<ReviewState> = {}) => {
     return {
         item: item(gp),
         review,
-        plan: st.planStub(review, {}, TODAY),
+        plan: st.planStub(review, {}, TODAY, 1),
     };
 };
 
 describe("planning a stub", () => {
-    it("copies the stage's interval, the counts and the next review's date", () => {
-        expect(st.planStub(reviewOf(1), {}, TODAY)).toEqual({
+    it("copies the stage's interval, the counts and the next review's Anki day", () => {
+        expect(st.planStub(reviewOf(1), {}, TODAY, 1)).toEqual({
             ivl: 4,
             factor: 2500,
             reps: 10,
             lapses: 1,
-            dueInDays: 2,
+            // Bunpro's Dec 15, 3 AM is in Anki's Dec 14 (4 AM rollover).
+            dueInDays: 1,
             difficulty: null,
             neverAnswered: false,
             mastered: false,
         });
         // Further out than the interval: Bunpro's date all the same.
         expect(
-            st.planStub(reviewOf(1, { nextReview: at(12, 23, 3) }), {}, TODAY)
-                .dueInDays,
-        ).toBe(10);
+            st.planStub(
+                reviewOf(1, { nextReview: at(12, 23, 3) }),
+                {},
+                TODAY,
+                1,
+            ).dueInDays,
+        ).toBe(9);
         // 66% of 6: two misses, as Bunpro truncates 4/6.
         expect(
             st.planStub(
                 reviewOf(1, { timesStudied: 6, accuracy: 66 }),
                 {},
                 TODAY,
+                1,
             ).lapses,
         ).toBe(2);
     });
 
-    it("counts the next review's calendar date, not the Anki day it falls in", () => {
-        const due = (nextReview: string | null, today = TODAY) =>
-            st.planStub(reviewOf(1, { nextReview }), {}, today).dueInDays;
-        expect(due(at(12, 14, 2))).toBe(1); // before the 4 AM rollover
+    it("scales the interval by the SRS interval modifier", () => {
+        expect(st.planStub(reviewOf(1), {}, TODAY, 2).ivl).toBe(8);
+        expect(st.planStub(reviewOf(1), {}, TODAY, 0.5).ivl).toBe(2);
+        // At least a day.
+        expect(
+            st.planStub(reviewOf(1, { streak: 1 }), {}, TODAY, 0.5).ivl,
+        ).toBe(1);
+    });
+
+    it("is due on the Anki day the next review falls in, as Anki schedules", () => {
+        const due = (nextReview: string | null, now?: number) =>
+            st.planStub(reviewOf(1, { nextReview }), {}, TODAY, 1, now)
+                .dueInDays;
+        // Anki's today runs to Dec 14, 4 AM.
+        expect(due(at(12, 13, 23))).toBe(0);
+        expect(due(at(12, 14, 3))).toBe(0); // daily timing's 3 AM
+        expect(due(at(12, 14, 4))).toBe(1); // the rollover itself
+        expect(due(at(12, 14, 23))).toBe(1);
+        expect(due(at(12, 15, 3))).toBe(1);
+        expect(due(at(12, 15, 4))).toBe(2);
         expect(due(at(12, 13, 9))).toBe(0); // already due
         expect(due(null)).toBe(0);
         // At 2 AM, Anki's day is still yesterday's: due now is due today.
         const night = new Date(2026, 11, 14, 2).getTime();
         for (const nextReview of [at(12, 14, 1), at(12, 14, 2)])
-            expect(
-                st.planStub(reviewOf(1, { nextReview }), {}, TODAY, night)
-                    .dueInDays,
-            ).toBe(0);
-        // Later today, but the Anki day has already moved on.
-        expect(due(at(12, 13, 23), { ...TODAY, date: "2026-12-14" })).toBe(0);
+            expect(due(nextReview, night)).toBe(0);
     });
 
     it("starts a mastered item one interval out", () => {
@@ -129,6 +145,7 @@ describe("planning a stub", () => {
             }),
             {},
             TODAY,
+            1,
         );
         expect(plan).toMatchObject({
             ivl: 730,
@@ -141,12 +158,12 @@ describe("planning a stub", () => {
 
     it("replays the difficulty and picks the matching ease with FSRS-6 parameters", () => {
         const d = fsrs.replayD(10, 1);
-        const plan = st.planStub(reviewOf(1), FSRS, TODAY);
+        const plan = st.planStub(reviewOf(1), FSRS, TODAY, 1);
         expect(plan.difficulty).toBe(d);
         expect(plan.factor).toBe(Math.round(fsrs.easeFor(d, 4) * 1000));
         // Historical retention defaults to 0.9.
         expect(
-            st.planStub(reviewOf(1), { fsrsParams6: FSRS6_DEFAULTS }, TODAY),
+            st.planStub(reviewOf(1), { fsrsParams6: FSRS6_DEFAULTS }, TODAY, 1),
         ).toEqual(plan);
     });
 
@@ -158,12 +175,12 @@ describe("planning a stub", () => {
         });
         const d = fsrs.replayD(20, 15);
         expect(fsrs.easeFor(d, 176)).toBeLessThan(1.3);
-        expect(st.planStub(review, FSRS, TODAY).factor).toBe(1300);
+        expect(st.planStub(review, FSRS, TODAY, 1).factor).toBe(1300);
     });
 
     it("uses Anki's default ease without a full set of parameters", () => {
         for (const preset of [{ fsrsParams6: FSRS6_DEFAULTS.slice(0, 19) }, {}])
-            expect(st.planStub(reviewOf(1), preset, TODAY)).toMatchObject({
+            expect(st.planStub(reviewOf(1), preset, TODAY, 1)).toMatchObject({
                 factor: 2500,
                 difficulty: null,
             });
@@ -205,7 +222,7 @@ describe("adding one stub", () => {
 
     it("creates and schedules a stub for an item without one", async () => {
         await st.createStub(LINK, entry(1));
-        expect(stub(1)).toMatchObject({ queue: 2, due: DAY0 + 2, goodIvl: 4 });
+        expect(stub(1)).toMatchObject({ queue: 2, due: DAY0 + 1, goodIvl: 4 });
         await expect(st.createStub(LINK, entry(1))).rejects.toThrow(
             '"gp1" already has a stub.',
         );
@@ -480,8 +497,8 @@ describe("Anki's day number", () => {
         world().dayUnknown = true;
         expect((await st.ankiDay()).number).toBe(DAY0);
         vi.setSystemTime(new Date(2026, 11, 14, 5)); // past the 4 AM rollover
-        expect(await st.ankiDay()).toMatchObject({
-            date: "2026-12-14",
+        expect(await st.ankiDay()).toEqual({
+            nextDayAt: new Date(2026, 11, 15, 4).getTime(),
             number: null,
         });
     });

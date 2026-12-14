@@ -16,7 +16,7 @@ import {
     type StubNote,
 } from "@/anki/stubs";
 import { type DeckInfo, fetchDeck, fetchDeckItems } from "@/bunpro/decks";
-import { accountMismatch } from "@/bunpro/account";
+import { accountMismatch, intervalModifier } from "@/bunpro/account";
 import { fetchReviewsFor, itemKey } from "@/bunpro/items";
 import { loadLink, onLinkChanged } from "@/storage";
 
@@ -79,11 +79,15 @@ export function DeckBridge({ code }: { code: string }) {
             setState({ kind: "checking", step: "Reading your reviews…" });
             const reviews = await fetchReviewsFor(items);
             setState({ kind: "checking", step: "Checking Anki…" });
-            const [bridged, { deckName, config }, today] = await Promise.all([
-                bridgedItems(link),
-                presetP,
-                ankiDay(),
-            ]);
+            const [bridged, { deckName, config }, today, grammar, vocab] =
+                await Promise.all([
+                    bridgedItems(link),
+                    presetP,
+                    ankiDay(),
+                    intervalModifier("GrammarPoint"),
+                    intervalModifier("Vocab"),
+                ]);
+            const modifier = { GrammarPoint: grammar, Vocab: vocab };
 
             const reviewOf = new Map(reviews.map((r) => [itemKey(r.item), r]));
             const entries: StubEntry[] = [];
@@ -105,7 +109,13 @@ export function DeckBridge({ code }: { code: string }) {
                 entries.push({
                     item,
                     review,
-                    plan: planStub(review, config, today, now),
+                    plan: planStub(
+                        review,
+                        config,
+                        today,
+                        modifier[item.type],
+                        now,
+                    ),
                 });
             }
             setState({

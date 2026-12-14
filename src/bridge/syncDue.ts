@@ -11,8 +11,9 @@
  * "Due in Anki" is Anki's own `is:due` (reviews due on Anki's day, which starts
  * at its "Next day starts at" hour; steps within the learn-ahead). Nothing
  * else counts: never the calendar date, which after midnight is already Anki's
- * next day. Re-parking keeps Bunpro's 3 AM release from coming before Anki's day starts
- * (repark.ts), so rule 1 makes items due when Anki's day begins.
+ * next day. Re-parking keeps Bunpro's release (3 AM with daily timing) from
+ * coming before Anki's day starts (repark.ts), so rule 1 makes items due when
+ * Anki's day begins.
  *
  * A quick check (every minute) looks at stubs due in Anki:
  * rules 3 and 1. A full check (on load and hourly, shared by all tabs) looks
