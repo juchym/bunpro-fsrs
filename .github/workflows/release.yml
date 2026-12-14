@@ -4,20 +4,20 @@ on:
     tags:
       - "v*.*.*"
 permissions:
-  contents: write
+  contents: read
 jobs:
+  check:
+    uses: ./.github/workflows/check.yml
   release:
+    needs: check
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/setup@v2
         with:
           cache: true
-      - run: pnpm typecheck
-      - run: pnpm lint
-      - run: pnpm knip
-      - run: pnpm depcruise
-      - run: pnpm test
       - run: pnpm build
       - uses: softprops/action-gh-release@v3
         with:

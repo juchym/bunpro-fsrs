@@ -1,10 +1,11 @@
 name: Check
 # Every push, so a failing check shows up at once, not on release day.
-# Tags are left to release.yml, which runs the same checks.
+# Tags run it through release.yml, which calls this before releasing.
 on:
   push:
     branches: ["**"]
   pull_request:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -15,9 +16,4 @@ jobs:
       - uses: pnpm/setup@v2
         with:
           cache: true
-      - run: pnpm typecheck
-      - run: pnpm lint
-      - run: pnpm knip
-      - run: pnpm depcruise
-      - run: pnpm test
-      - run: pnpm build
+      - run: pnpm verify
