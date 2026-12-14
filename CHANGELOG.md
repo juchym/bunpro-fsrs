@@ -7,7 +7,8 @@
   ignore a deck's Default Progress Level.
 - Releases run the same check as every push (`pnpm verify`, now including Prettier and
   100% coverage) before publishing, instead of a copy of its steps. `pnpm format` is
-  split into `format:check` and `format:write`; Prettier skips `pnpm-lock.yaml`.
+  split into `format:check` and `format:write`; Prettier skips `pnpm-lock.yaml` and reads
+  only `.gitignore` and `.prettierignore`, so the checks also run in a git worktree.
 
 ## 0.2.4
 
