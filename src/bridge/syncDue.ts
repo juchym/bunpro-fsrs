@@ -8,6 +8,10 @@
  *    another device or browser) show as higher Bunpro counts; they're answered
  *    in Anki first, late (Anki dates them now).
  *
+ * These are the events in events.ts. For each stub, this reads both sides,
+ * detect.ts (pure) decides which events it has, handle.ts carries them out,
+ * and the outcomes become the notices here.
+ *
  * "Due in Anki" is Anki's own `is:due` (reviews due on Anki's day, which starts
  * at its "Next day starts at" hour; steps within the learn-ahead). Nothing
  * else counts: never the calendar date, which after midnight is already Anki's
@@ -24,22 +28,9 @@
  */
 import { anki } from "@/anki/connect";
 import { COUNTS_FIELD } from "@/anki/stub";
-import {
-    ankiDay,
-    countsOf,
-    dayStarts,
-    readStubs,
-    type Stub,
-    writeCounts,
-} from "@/anki/stubs";
+import { ankiDay, readStubs, type Stub } from "@/anki/stubs";
 import { accountMismatch, pausedForAccount } from "@/bunpro/account";
-import {
-    fetchReviewsFor,
-    type ItemRef,
-    itemKey,
-    type ReviewState,
-} from "@/bunpro/items";
-import { setStreak } from "@/bunpro/streak";
+import { fetchReviewsFor, type ItemRef, itemKey } from "@/bunpro/items";
 import {
     type AnkiLink,
     lastFullSyncAt,
@@ -52,24 +43,24 @@ import { notify } from "@/ui/notice";
 import { onPathChange } from "@/ui/page";
 import { refreshDueCounts } from "@/bunpro/answers";
 
-import { afterAnswers, applyToStub } from "./forward";
-import { formatDay, repark } from "./repark";
+import { detect } from "./detect";
+import type { Problem } from "./events";
+import { afterAnswers } from "./forward";
+import {
+    handleAnkiDue,
+    handleBunproDue,
+    handleCounts,
+    handleReplaced,
+    handleReview,
+    type Notice,
+} from "./handle";
 import { messageOf, plural } from "@/util";
 
 const NO_FIELD = "noCountsField";
 /** Quick checks, in every open Bunpro tab. */
 const POLL_MS = 60 * 1000;
-/** How long a review must be unchanged on Bunpro before new counts count as answers given elsewhere. */
-const SETTLE_MS = 2 * 60 * 1000;
 /** Full checks, across all tabs. */
 const FULL_EVERY_MS = 60 * 60 * 1000;
-/**
- * A full check also moves items Bunpro releases within this long, if that's
- * before Anki wants them: the next full check (an hour on, or later in a
- * throttled tab) would come too late. Only these few, not every stub.
- */
-const PREEMPT_MS = 70 * 60 * 1000;
-
 /** This tab's sync in progress, if any. */
 let current: Promise<void> | null = null;
 
@@ -189,129 +180,61 @@ async function sync(
     const waiting = (stub: Stub) =>
         loadPending().some((p) => p.reviewId === stub.reviewId);
 
-    /** When Anki next wants the stub; null if Anki's day is unknown. */
-    const wantedAt = (stub: Stub): number | null =>
-        // Queue 1: intraday step, `due` in epoch seconds. Reviews (2) and
-        // interday steps (3) are due on a day number.
-        stub.queue === 1
-            ? stub.due * 1000
-            : today && dayStarts(today, stub.due);
-
     const made: string[] = [];
     const moved: string[] = [];
-    const problems: { key: string; text: string }[] = [];
+    const problems: Problem[] = [];
     let inStep = 0;
+    const tell = (notice: Notice) => report(notice.level, notice.text);
     for (const stub of stubs) {
         if (waiting(stub)) continue;
         const { item } = stub;
         // One item failing (a Bunpro or Anki request) doesn't stop the others.
         try {
-            const review = byItem.get(itemKey(item));
-            if (!review) {
-                problems.push({
-                    key: `${stub.reviewId}:removed`,
-                    text: `${stub.name} (not in your Bunpro reviews any more; unbridge it from its page if you removed it)`,
-                });
+            const plan = detect({
+                stub,
+                review: byItem.get(itemKey(item)) ?? null,
+                dueInAnki: due.has(stub.cardId),
+                now,
+                full,
+                today,
+            });
+            if (plan.kind === "skip") continue;
+            if (plan.kind === "problem") {
+                problems.push(plan);
                 continue;
             }
-            if (review.id !== stub.reviewId) {
-                // Same item, new review (e.g. reset, or removed and added again;
-                // the account was checked): follow it, as Link existing would.
-                // The old review's counts don't apply to the new one.
-                await anki("updateNoteFields", {
-                    note: {
-                        id: stub.noteId,
-                        fields: { ReviewId: String(review.id) },
-                    },
-                });
-                stub.reviewId = review.id;
-                stub.counts = null;
-                report(
-                    "ok",
-                    `${stub.name}: Bunpro gave it a new review, so its stub now follows that one.`,
-                );
-            }
-
-            // Rule 3: answers given elsewhere first.
-            const counts = countsOf(review);
-            const answered = stub.counts
-                ? counts.studied - stub.counts.studied
-                : 0;
-            if (answered > 0 && stub.counts) {
-                // Bunpro counts an answer a moment before this browser hears of
-                // it; one given here reaches the stub within seconds. Only a
-                // review left unchanged for a while has answers from elsewhere.
-                if (
-                    review.updatedAt !== null &&
-                    now - review.updatedAt < SETTLE_MS
-                )
-                    continue;
-                await bringIn(
-                    stub,
-                    review,
-                    answered,
-                    counts.misses - stub.counts.misses,
-                    report,
-                    problems,
-                );
-                continue; // the next check applies rules 1 and 2
-            }
-            if (
-                stub.counts?.studied !== counts.studied ||
-                stub.counts.misses !== counts.misses
-            )
-                await writeCounts(stub.noteId, {
-                    ...counts,
-                    forwardedAt: stub.counts?.forwardedAt,
-                });
-
-            const wanted = wantedAt(stub);
-            const dueInAnki = due.has(stub.cardId);
-            const next =
-                review.nextReview === null
-                    ? null
-                    : Date.parse(review.nextReview);
-            const dueOnBunpro = next !== null && next <= now;
-            // Rule 2 ahead of time: released soon, but before Anki wants it.
-            const releasedEarlySoon =
-                full &&
-                !dueInAnki &&
-                next !== null &&
-                next - now < PREEMPT_MS &&
-                wanted !== null &&
-                next < wanted;
-
-            if (dueInAnki && !dueOnBunpro) {
-                // Rule 1.
-                if (review.streak <= 0) {
-                    problems.push({
-                        key: `${review.id}:stage0`,
-                        text: `${stub.name} (already at stage 0)`,
-                    });
-                    continue;
+            for (const step of plan.steps) {
+                switch (step.kind) {
+                    case "reviewReplaced":
+                        tell(await handleReplaced(stub, step));
+                        break;
+                    case "counts":
+                        await handleCounts(stub, step);
+                        break;
+                    case "review": {
+                        const outcome = await handleReview(stub, step);
+                        if (outcome.kind === "problem") problems.push(outcome);
+                        else tell(outcome);
+                        break;
+                    }
+                    case "ankiDue":
+                        await handleAnkiDue(step);
+                        made.push(stub.name);
+                        break;
+                    case "bunproDue":
+                        moved.push(await handleBunproDue(stub, item, step));
+                        break;
+                    case "problem":
+                        problems.push(step);
+                        break;
+                    case "inStep":
+                        inStep++;
+                        break;
                 }
-                await setStreak(review.id, review.streak - 1);
-                made.push(stub.name);
-            } else if (!dueInAnki && (dueOnBunpro || releasedEarlySoon)) {
-                // Rule 2.
-                if (wanted === null) {
-                    problems.push({
-                        key: `${review.id}:nodate`,
-                        text: `${stub.name} (couldn't read its due date in Anki)`,
-                    });
-                    continue;
-                }
-                const parked = await repark(item, review.id, wanted);
-                moved.push(
-                    parked.nextReview
-                        ? `${stub.name} → ${formatDay(parked.nextReview)}`
-                        : stub.name,
-                );
-            } else {
-                inStep++;
             }
         } catch (error) {
             problems.push({
+                kind: "problem",
                 key: `${stub.reviewId}:error`,
                 text: `${stub.name} (${messageOf(error)})`,
             });
@@ -355,51 +278,6 @@ async function sync(
             "ok",
             `Nothing to change: Bunpro matches Anki for ${inStep === 1 ? "the bridged item" : `all ${inStep} bridged items`}.`,
         );
-}
-
-/**
- * Rule 3: answers Bunpro has that the stub never got. Bunpro counts a miss
- * and its wrap-up re-ask as one answer (seen 2026-12-12: Again, Good took a
- * stub from 1/0 to 2/1), so a missed one is Again, Good, as in the browser,
- * and a correct one Good. Several collapse into one (missed if any was): their
- * order is unknown, and same-moment repeats would teach FSRS nothing anyway.
- */
-async function bringIn(
-    stub: Stub,
-    review: ReviewState,
-    answered: number,
-    missed: number,
-    report: (kind: SyncReport["kind"], text: string) => void,
-    problems: { key: string; text: string }[],
-): Promise<void> {
-    const grades: (1 | 3)[] = missed > 0 ? [1, 3] : [3];
-    const result = await applyToStub(stub, review.id, grades, { review });
-    if (result.kind === "refused") {
-        problems.push({
-            key: `${review.id}:elsewhere`,
-            text: `${stub.name} (answered on another device, but Anki refused it${result.blocked ? `: the stub is ${result.blocked}` : "; will retry"})`,
-        });
-        // A suspended or buried stub drops them, as in the browser; otherwise
-        // the counts stay behind and the next check tries again.
-        if (result.blocked)
-            await writeCounts(stub.noteId, {
-                ...countsOf(review),
-                forwardedAt: stub.counts?.forwardedAt,
-            });
-        return;
-    }
-    const given =
-        result.taken === 2
-            ? "a miss: Again, then Good for its wrap-up"
-            : grades[0] === 3
-              ? "Good"
-              : "Again";
-    const collapsed = answered > 1;
-    const partial = result.taken < grades.length;
-    report(
-        collapsed || partial || result.followFailed ? "warn" : "ok",
-        `${stub.name}: ${answered === 1 ? "an answer" : `${answered} answers`} from another device sent to Anki${collapsed ? ` as one (${given}): their order is unknown` : ` (${given})`}${partial ? ", the rest refused" : ""}. ${result.followed}`,
-    );
 }
 
 /**

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Syncing is split into detecting events (pure, unit-tested on its own) and handling them;
+  the events are named in `src/bridge/events.ts`. No change in behaviour.
 - `pnpm test:anki` (opt-in, not part of `pnpm verify`): runs AnkiConnect scenarios against a
   throwaway Anki that it starts itself, and against the test fake, to catch the fake drifting
   from the real thing.

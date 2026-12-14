@@ -1,0 +1,299 @@
+/**
+ * Detecting events for one stub: pure, so tested with plain objects.
+ */
+import { describe, expect, it } from "vitest";
+
+import type { AnkiDay } from "@/anki/stubs";
+import type { ReviewState } from "@/bunpro/items";
+import {
+    type DetectInput,
+    detect,
+    PREEMPT_MS,
+    SETTLE_MS,
+} from "@/bridge/detect";
+import type { Step } from "@/bridge/events";
+
+const NOW = new Date(2026, 11, 13, 10, 0).getTime();
+/** Day 100 is today; the next one starts at 4 AM. */
+const TODAY: AnkiDay = {
+    nextDayAt: new Date(2026, 11, 14, 4).getTime(),
+    number: 100,
+};
+/** Anki wants a stub due on day 101 when day 101 starts. */
+const WANTED = TODAY.nextDayAt;
+const HOUR = 60 * 60 * 1000;
+
+const review = (state: Partial<ReviewState> = {}): ReviewState => ({
+    id: 10,
+    item: { type: "GrammarPoint", id: 1 },
+    streak: 5,
+    nextReview: new Date(NOW + 5 * HOUR).toISOString(),
+    timesStudied: 4,
+    accuracy: 75, // one miss in four
+    recurringMastered: false,
+    updatedAt: null,
+    ...state,
+});
+
+function input(
+    over: Partial<DetectInput> = {},
+    rev: Partial<ReviewState> = {},
+): DetectInput {
+    return {
+        stub: {
+            name: "Stub",
+            reviewId: 10,
+            counts: { studied: 4, misses: 1 },
+            queue: 2,
+            due: 101,
+        },
+        review: review(rev),
+        dueInAnki: false,
+        now: NOW,
+        full: true,
+        today: TODAY,
+        ...over,
+    };
+}
+
+/** The plan's steps; fails if it isn't a list of steps. */
+function stepsOf(i: DetectInput): Step[] {
+    const plan = detect(i);
+    if (plan.kind !== "steps") throw new Error(`plan is ${plan.kind}`);
+    return plan.steps;
+}
+const kinds = (i: DetectInput) => stepsOf(i).map((s) => s.kind);
+const iso = (ms: number) => new Date(ms).toISOString();
+
+describe("without a review", () => {
+    it("is a problem about the removed review", () => {
+        expect(detect(input({ review: null }))).toEqual({
+            kind: "problem",
+            key: "10:removed",
+            text: "Stub (not in your Bunpro reviews any more; unbridge it from its page if you removed it)",
+        });
+    });
+});
+
+describe("due status", () => {
+    const past = iso(NOW - HOUR);
+    const future = iso(NOW + 5 * HOUR);
+    it.each([
+        ["due in Anki and on Bunpro", true, past, ["inStep"]],
+        ["due in Anki, not on Bunpro", true, future, ["ankiDue"]],
+        ["due on Bunpro, not in Anki", false, past, ["bunproDue"]],
+        ["due in neither", false, future, ["inStep"]],
+        ["due on Bunpro exactly now", true, iso(NOW), ["inStep"]],
+        ["due in Anki, no date on Bunpro", true, null, ["ankiDue"]],
+        ["not due in Anki, no date on Bunpro", false, null, ["inStep"]],
+    ])("%s", (_, dueInAnki, nextReview, expected) => {
+        expect(kinds(input({ dueInAnki }, { nextReview }))).toEqual(expected);
+    });
+
+    it("lowers by the review, and parks to when Anki wants it", () => {
+        const r = review({ nextReview: iso(NOW - HOUR) });
+        expect(
+            stepsOf(
+                input({ dueInAnki: true }, { nextReview: iso(NOW + HOUR) }),
+            ),
+        ).toEqual([
+            {
+                kind: "ankiDue",
+                review: review({ nextReview: iso(NOW + HOUR) }),
+            },
+        ]);
+        expect(stepsOf(input({}, { nextReview: r.nextReview }))).toEqual([
+            { kind: "bunproDue", review: r, wanted: WANTED },
+        ]);
+    });
+
+    it("reports a stage 0 item due in Anki", () => {
+        expect(stepsOf(input({ dueInAnki: true }, { streak: 0 }))).toEqual([
+            {
+                kind: "problem",
+                key: "10:stage0",
+                text: "Stub (already at stage 0)",
+            },
+        ]);
+    });
+
+    it("lowers a stage 1 item", () => {
+        expect(kinds(input({ dueInAnki: true }, { streak: 1 }))).toEqual([
+            "ankiDue",
+        ]);
+    });
+
+    it.each([
+        ["no day", null],
+        ["a day without a number", { nextDayAt: WANTED, number: null }],
+    ])("reports an unreadable due date (%s)", (_, today) => {
+        const steps = stepsOf(
+            input({ today }, { nextReview: iso(NOW - HOUR) }),
+        );
+        expect(steps).toEqual([
+            {
+                kind: "problem",
+                key: "10:nodate",
+                text: "Stub (couldn't read its due date in Anki)",
+            },
+        ]);
+    });
+});
+
+describe("when Anki wants the stub", () => {
+    const due = iso(NOW - HOUR);
+    it("is the due time for an intraday step, without Anki's day", () => {
+        const stub = {
+            ...input().stub,
+            queue: 1,
+            due: (NOW + 2 * HOUR) / 1000,
+        };
+        expect(
+            stepsOf(input({ stub, today: null }, { nextReview: due })),
+        ).toEqual([
+            {
+                kind: "bunproDue",
+                review: review({ nextReview: due }),
+                wanted: NOW + 2 * HOUR,
+            },
+        ]);
+    });
+    it("is the start of its day otherwise", () => {
+        const stub = { ...input().stub, due: 100 };
+        const steps = stepsOf(input({ stub }, { nextReview: due }));
+        expect(steps).toEqual([
+            {
+                kind: "bunproDue",
+                review: review({ nextReview: due }),
+                wanted: new Date(2026, 11, 13, 4).getTime(),
+            },
+        ]);
+    });
+});
+
+describe("a release soon, before Anki wants it", () => {
+    const soon = (ms: number) => ({ nextReview: iso(NOW + ms) });
+    it("moves it in a full check", () => {
+        expect(kinds(input({}, soon(PREEMPT_MS - 1)))).toEqual(["bunproDue"]);
+    });
+    it("leaves one 70 minutes away", () => {
+        expect(kinds(input({}, soon(PREEMPT_MS)))).toEqual(["inStep"]);
+    });
+    it("leaves one released when Anki wants it", () => {
+        const stub = { ...input().stub, queue: 1, due: (NOW + HOUR) / 1000 };
+        expect(kinds(input({ stub }, soon(HOUR)))).toEqual(["inStep"]);
+    });
+    it("moves one released a moment before Anki wants it", () => {
+        const stub = {
+            ...input().stub,
+            queue: 1,
+            due: (NOW + HOUR + 1000) / 1000,
+        };
+        expect(kinds(input({ stub }, soon(HOUR)))).toEqual(["bunproDue"]);
+    });
+    it("waits for a full check", () => {
+        expect(kinds(input({ full: false }, soon(HOUR)))).toEqual(["inStep"]);
+    });
+    it("leaves it without Anki's day", () => {
+        expect(kinds(input({ today: null }, soon(HOUR)))).toEqual(["inStep"]);
+    });
+    it("is not needed for a stub due in Anki", () => {
+        expect(kinds(input({ dueInAnki: true }, soon(HOUR)))).toEqual([
+            "ankiDue",
+        ]);
+    });
+});
+
+describe("counts", () => {
+    const counts = { studied: 4, misses: 1 };
+    it("are left alone when they match", () => {
+        expect(kinds(input())).toEqual(["inStep"]);
+    });
+    it.each([
+        ["fewer answers", { counts: { studied: 6, misses: 1 } }, {}],
+        ["a different miss count", { counts: { studied: 4, misses: 0 } }, {}],
+        ["none", { counts: null }, {}],
+    ])("are recorded with %s in the stub", (_, stub, rev) => {
+        const i = input({ stub: { ...input().stub, ...stub } }, rev);
+        expect(stepsOf(i)).toEqual([
+            { kind: "counts", counts },
+            { kind: "inStep" },
+        ]);
+    });
+    it("are recorded before the due rules", () => {
+        const i = input({
+            stub: { ...input().stub, counts: null },
+            dueInAnki: true,
+        });
+        expect(kinds(i)).toEqual(["counts", "ankiDue"]);
+    });
+});
+
+describe("answers given elsewhere", () => {
+    const elsewhere = { timesStudied: 5, accuracy: 80 }; // one miss in five
+    it("are brought in, and nothing else is looked at", () => {
+        expect(stepsOf(input({ dueInAnki: true }, elsewhere))).toEqual([
+            {
+                kind: "review",
+                review: review(elsewhere),
+                answered: 1,
+                missed: 0,
+            },
+        ]);
+    });
+    it("count the misses", () => {
+        const i = input({}, { timesStudied: 6, accuracy: 50 });
+        expect(stepsOf(i)).toEqual([
+            {
+                kind: "review",
+                review: review({ timesStudied: 6, accuracy: 50 }),
+                answered: 2,
+                missed: 2,
+            },
+        ]);
+    });
+    const asOf = (updatedAt: number | null) =>
+        detect(input({ dueInAnki: true }, { ...elsewhere, updatedAt })).kind;
+    it("wait while the review has just changed", () => {
+        expect(asOf(NOW - SETTLE_MS + 1)).toBe("skip");
+    });
+    it("go through once the review has settled", () => {
+        expect(asOf(NOW - SETTLE_MS)).toBe("steps");
+    });
+    it("go through if Bunpro gave no time", () => {
+        expect(asOf(null)).toBe("steps");
+    });
+});
+
+describe("a replaced review", () => {
+    const replaced = { id: 11 };
+    it("is followed, then judged afresh", () => {
+        expect(kinds(input({ dueInAnki: true }, replaced))).toEqual([
+            "reviewReplaced",
+            "counts",
+            "ankiDue",
+        ]);
+    });
+    it("names the new review", () => {
+        expect(stepsOf(input({}, replaced))[0]).toEqual({
+            kind: "reviewReplaced",
+            reviewId: 11,
+        });
+    });
+    it("takes the old counts for none, even if they were higher", () => {
+        const stub = { ...input().stub, counts: { studied: 9, misses: 0 } };
+        expect(kinds(input({ stub }, replaced))).toEqual([
+            "reviewReplaced",
+            "counts",
+            "inStep",
+        ]);
+    });
+    it("takes the old counts for none, so answers aren't taken for new", () => {
+        const stub = { ...input().stub, counts: { studied: 1, misses: 0 } };
+        expect(kinds(input({ stub }, replaced))).toEqual([
+            "reviewReplaced",
+            "counts",
+            "inStep",
+        ]);
+    });
+});

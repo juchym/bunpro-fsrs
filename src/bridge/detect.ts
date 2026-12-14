@@ -1,0 +1,118 @@
+/**
+ * Detecting events (events.ts) for one stub: pure, no requests. Syncing
+ * reads both sides, asks this what happened, and has handle.ts carry it out.
+ */
+import { type AnkiDay, countsOf, dayStarts, type Stub } from "@/anki/stubs";
+import type { ReviewState } from "@/bunpro/items";
+
+import type { Problem, Step } from "./events";
+
+/** How long a review must be unchanged on Bunpro before new counts count as answers given elsewhere. */
+export const SETTLE_MS = 2 * 60 * 1000;
+/**
+ * A full check also moves items Bunpro releases within this long, if that's
+ * before Anki wants them: the next full check (an hour on, or later in a
+ * throttled tab) would come too late. Only these few, not every stub.
+ */
+export const PREEMPT_MS = 70 * 60 * 1000;
+
+export interface DetectInput {
+    stub: Pick<Stub, "name" | "reviewId" | "counts" | "queue" | "due">;
+    /** Null if Bunpro has no review of the item. */
+    review: ReviewState | null;
+    dueInAnki: boolean;
+    now: number;
+    /** A full check: also looks ahead (PREEMPT_MS). */
+    full: boolean;
+    /** Anki's day; null in a quick check, or if it couldn't be read. */
+    today: AnkiDay | null;
+}
+
+/** What to do with the stub, in order. */
+export type Plan =
+    { kind: "skip" } | Problem | { kind: "steps"; steps: Step[] };
+
+/** When Anki next wants the stub; null if Anki's day is unknown. */
+const wantedAt = (
+    stub: Pick<Stub, "queue" | "due">,
+    today: AnkiDay | null,
+): number | null =>
+    // Queue 1: intraday step, `due` in epoch seconds. Reviews (2) and
+    // interday steps (3) are due on a day number.
+    stub.queue === 1 ? stub.due * 1000 : today && dayStarts(today, stub.due);
+
+export function detect(input: DetectInput): Plan {
+    const { stub, review, dueInAnki, now, full, today } = input;
+    if (!review)
+        return {
+            kind: "problem",
+            key: `${stub.reviewId}:removed`,
+            text: `${stub.name} (not in your Bunpro reviews any more; unbridge it from its page if you removed it)`,
+        };
+    const steps: Step[] = [];
+    // Same item, new review (e.g. reset, or removed and added again; the
+    // account was checked): the stub follows it. The old review's counts
+    // don't apply to the new one.
+    const replaced = review.id !== stub.reviewId;
+    if (replaced) steps.push({ kind: "reviewReplaced", reviewId: review.id });
+    const known = replaced ? null : stub.counts;
+
+    // Answers given elsewhere first.
+    const counts = countsOf(review);
+    const answered = known ? counts.studied - known.studied : 0;
+    if (known && answered > 0) {
+        // Bunpro counts an answer a moment before this browser hears of
+        // it; one given here reaches the stub within seconds. Only a
+        // review left unchanged for a while has answers from elsewhere.
+        if (review.updatedAt !== null && now - review.updatedAt < SETTLE_MS)
+            return { kind: "skip" };
+        steps.push({
+            kind: "review",
+            review,
+            answered,
+            missed: counts.misses - known.misses,
+        });
+        // The next check looks at due status.
+        return { kind: "steps", steps };
+    }
+    if (known?.studied !== counts.studied || known.misses !== counts.misses)
+        steps.push({ kind: "counts", counts });
+
+    const wanted = wantedAt(stub, today);
+    const next =
+        review.nextReview === null ? null : Date.parse(review.nextReview);
+    const dueOnBunpro = next !== null && next <= now;
+    // Released soon, but before Anki wants it.
+    const releasedEarlySoon =
+        full &&
+        !dueInAnki &&
+        next !== null &&
+        next - now < PREEMPT_MS &&
+        wanted !== null &&
+        next < wanted;
+
+    if (dueInAnki && !dueOnBunpro) {
+        steps.push(
+            review.streak <= 0
+                ? {
+                      kind: "problem",
+                      key: `${review.id}:stage0`,
+                      text: `${stub.name} (already at stage 0)`,
+                  }
+                : { kind: "ankiDue", review },
+        );
+    } else if (!dueInAnki && (dueOnBunpro || releasedEarlySoon)) {
+        steps.push(
+            wanted === null
+                ? {
+                      kind: "problem",
+                      key: `${review.id}:nodate`,
+                      text: `${stub.name} (couldn't read its due date in Anki)`,
+                  }
+                : { kind: "bunproDue", review, wanted },
+        );
+    } else {
+        steps.push({ kind: "inStep" });
+    }
+    return { kind: "steps", steps };
+}
