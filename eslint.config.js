@@ -1,9 +1,13 @@
-// typescript-eslint runs on TypeScript 6.0, not the project's 7.0, which has no
-// JS API: see packageExtensions and overrides in pnpm-workspace.yaml.
-import preact from "eslint-config-preact";
+// typescript-eslint and @eslint-react (which has the hooks rules too) run on
+// TypeScript 6.0, not the project's 7.0, which has no JS API: see
+// packageExtensions and overrides in pnpm-workspace.yaml.
+import js from "@eslint/js";
+import react from "@eslint-react/eslint-plugin";
+import { defineConfig } from "eslint/config";
+import globals from "globals";
 import tseslint from "typescript-eslint";
 
-export default tseslint.config(
+export default defineConfig(
     {
         ignores: [
             "dist/",
@@ -14,19 +18,73 @@ export default tseslint.config(
             ".stryker-tmp/",
         ],
     },
-    ...preact,
+    js.configs.recommended,
+    {
+        languageOptions: { globals: globals.browser },
+        // The rules eslint-config-preact added to the recommended ones.
+        rules: {
+            "no-caller": "error",
+            "no-duplicate-imports": "error",
+            "no-else-return": "error",
+            "no-iterator": "error",
+            "no-lonely-if": "error",
+            "no-multi-str": "error",
+            "no-new-wrappers": "error",
+            "no-proto": "error",
+            "no-undef-init": "error",
+            "no-unneeded-ternary": "error",
+            "no-useless-call": "error",
+            "no-useless-computed-key": "error",
+            "no-useless-concat": "error",
+            "no-useless-rename": "error",
+            "no-var": "error",
+            "object-shorthand": "error",
+            "prefer-arrow-callback": "warn",
+            "prefer-const": "error",
+            "prefer-rest-params": "error",
+            "prefer-spread": "error",
+            "prefer-template": "error",
+            radix: "error",
+        },
+    },
+    {
+        files: [".dependency-cruiser.cjs"],
+        languageOptions: { sourceType: "commonjs", globals: globals.node },
+    },
     {
         files: ["**/*.{ts,tsx}"],
-        extends: [tseslint.configs.strictTypeChecked],
+        extends: [
+            tseslint.configs.strictTypeChecked,
+            react.configs["strict-type-checked"],
+        ],
         languageOptions: {
             parserOptions: {
                 projectService: true,
                 tsconfigRootDir: import.meta.dirname,
             },
         },
+        settings: {
+            // Hooks come from preact/hooks: any import from "preact…" counts.
+            "react-x": { importSource: "preact" },
+        },
         rules: {
-            // eslint-config-preact's options, on the TypeScript-aware rule.
-            "no-unused-vars": "off",
+            // Off in the preset (the first three experimental): what
+            // eslint-plugin-react's display-name and eslint-plugin-react-hooks
+            // 7 would have checked.
+            "@eslint-react/globals": "error",
+            "@eslint-react/immutability": "error",
+            "@eslint-react/refs": "error",
+            "@eslint-react/no-duplicate-key": "error",
+            "@eslint-react/no-implicit-key": "error",
+            "@eslint-react/no-missing-component-display-name": "error",
+            // The one form gives its buttons a type; elsewhere none can submit.
+            "@eslint-react/dom-no-missing-button-type": "off",
+            // These lists are rendered once and never reordered.
+            "@eslint-react/no-array-index-key": "off",
+            // Loaders show "loading" first, then fetch: on purpose.
+            "@eslint-react/set-state-in-effect": "off",
+            // Flags node:vm's createContext in tests; Preact's isn't used.
+            "@eslint-react/naming-convention-context-name": "off",
             "@typescript-eslint/no-unused-vars": [
                 "error",
                 { args: "after-used", ignoreRestSiblings: true },

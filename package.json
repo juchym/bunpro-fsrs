@@ -34,6 +34,8 @@
     "preact": "^11.3.0"
   },
   "devDependencies": {
+    "@eslint-react/eslint-plugin": "^5.30.9",
+    "@eslint/js": "^10.0.1",
     "@preact/preset-vite": "^2.10.6",
     "@stryker-mutator/core": "^10.1.1",
     "@stryker-mutator/vitest-runner": "^10.1.1",
@@ -41,8 +43,8 @@
     "@types/node": "^26.6.11",
     "@vitest/coverage-v8": "5.1.2",
     "dependency-cruiser": "^18.9.1",
-    "eslint": "^9.39.5",
-    "eslint-config-preact": "^2.0.0",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
     "happy-dom": "^21.0.4",
     "knip": "^6.55.0",
     "prettier": "^3.10.2",

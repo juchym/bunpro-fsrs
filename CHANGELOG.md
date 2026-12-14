@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Linting moves to ESLint 10 with @eslint-react, replacing eslint-config-preact
+  (stuck on ESLint 9). Its rules found a panel title or buttons value of 0 could show
+  as a stray "0"; titles are now text only. No other change in behaviour.
+
 ## 0.2.3
 
 - Setup's "Create new" with the name of an empty deck typed in another case

@@ -7,7 +7,7 @@ export function Panel({
     children,
     buttons,
 }: {
-    title?: ComponentChildren;
+    title?: string;
     children?: ComponentChildren;
     buttons?: ComponentChildren;
 }) {
@@ -15,7 +15,7 @@ export function Panel({
         <div class="panel">
             {title && <h3>{title}</h3>}
             {children}
-            {buttons && <Buttons>{buttons}</Buttons>}
+            {buttons !== undefined && <Buttons>{buttons}</Buttons>}
         </div>
     );
 }

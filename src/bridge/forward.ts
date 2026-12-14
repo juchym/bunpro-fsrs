@@ -152,9 +152,8 @@ async function forward(answer: PendingAnswer): Promise<boolean> {
     if (await pausedForAccount(link, (text) => notify("warn", text)))
         return false;
     const label = answer.correct ? "Good" : "Again";
-    let stub: Stub | null = null;
     try {
-        stub = await findStubByReviewId(link, answer.reviewId);
+        const stub = await findStubByReviewId(link, answer.reviewId);
         if (!stub) {
             // Not bridged; a new lesson may get its stub now.
             await bridgeLesson(answer.reviewId, answer.correct, answer.lesson);
