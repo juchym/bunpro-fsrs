@@ -49,17 +49,18 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
 
 ### Things to know
 
-- Anki has to be running while you review. Answers in the browser go to Anki at once;
-  ones it can't take wait in Tampermonkey (even if you close the tab) and go through
-  later, for up to a day.
-- Don't study the Bunpro deck in Anki: the stubs are only there for FSRS to schedule.
-  Its preset is yours to tune (steps, retention, FSRS parameters).
-- Items you haven't bridged keep Bunpro's own schedule.
-- Answers given elsewhere (another device or browser) reach Anki at the first sync on
-  bunpro.jp once the item has been left alone for two minutes (so an answer this
-  browser is still sending isn't counted twice), dated then: Anki dates an answer when
-  it gets it (backdating would mean importing raw review entries and having Anki
-  reschedule the whole deck). With FSRS-6 defaults at 0.85 retention:
+- **Anki must be running.** Answers it can't take wait in Tampermonkey (even after you
+  close the tab) and go through later, for up to a day.
+- **Don't study the Bunpro deck in Anki:** the stubs only let FSRS schedule. Tune its
+  preset as you like (steps, retention, parameters). Unbridged items keep Bunpro's own
+  schedule.
+- **Auto-bridged lessons ignore the deck's Default Progress Level.** The stub starts as
+  a new card (Again for the write-up, Again per quiz miss, then Good) and the item moves
+  to Anki's date. An item you bridge later starts from the stage Bunpro gave it.
+- **Answers from elsewhere** (another device or browser) reach Anki at the first sync
+  after the item has been left alone for two minutes, dated then: Anki can't take a
+  backdated answer without rescheduling the whole deck. The cost is small (FSRS-6
+  defaults, 0.85 retention):
 
     | Card (stability) | Synced late by | Next interval | Recall when it comes due |
     | ---------------- | -------------- | ------------- | ------------------------ |
@@ -68,68 +69,52 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
     | Middle (20 days) | 7 days         | +8%           | 84.0%                    |
     | Mature (60 days) | 14 days        | +5%           | 84.3%                    |
 
-    A sync on the same Anki day changes nothing, misses barely matter (stability resets
-    either way), and the next review corrects the error. Prefer the browser if most of
-    your reviews would otherwise be late: late dates are also noise for FSRS's optimizer.
+    A sync the same Anki day changes nothing, misses barely matter, and the next review
+    corrects the rest. Late dates are noise for FSRS's optimizer, though, so prefer the
+    browser if most of your answers would be late.
 
-- Bunpro doesn't record which answers were misses, so the script estimates them as
-  answers × (1 − accuracy), with accuracy truncated to a whole percent. That's exact
-  up to 100 answers to an item; past that, an answer from another device can now and
-  then be taken as the wrong grade. Answers in the browser are seen as given, and each
-  reaches Anki once (but see the rare cases below).
-- A missed answer reaches Anki as Again, then Good for its wrap-up, as in the browser
-  (Bunpro counts the two as one answer). Several answers to one item between syncs
-  reach Anki as one: their order is unknown.
-- Not supported yet: missing an item elsewhere and finishing its wrap-up in a browser
-  with the script (Anki gets only the Good), and missing a wrap-up re-ask several times
-  in a browser with the script (may reach Anki as several Agains, where Bunpro's count
-  gives one miss).
-- An item that comes due in Anki is due on Bunpro within a minute (while a bunpro.jp
-  tab is open, in the background too; browsers may check those less often). The hourly full check
-  also moves items Bunpro would bring back in the next 70 minutes before Anki wants
-  them, so they don't show early; one that shows early anyway (no tab open then) is
-  moved back at the next full check. Until a sync runs, other devices show what Bunpro has due. After a sync
-  that made items due or moved them, the script has Bunpro refresh its review button
-  and badge.
-- Bunpro has no way to set a review date, so the script sets the lowest stage whose
-  next review isn't before Anki's day starts on the due date, and makes the item due
-  when Anki wants it. Bunpro releases at 3 AM, so with Anki's default 4 AM rollover
-  that's usually a stage later: Bunpro shows the item later than Anki's date until a
-  sync makes it due (a bunpro.jp tab with the script, and Anki running). Bunpro's stage, level
-  and stats don't mean much for bridged items. It assumes Bunpro's default interval
-  modifier (1.0).
-- Rare cases that can still go wrong:
-    - answering in two bunpro.jp tabs at the same moment can lose one answer;
-    - closing the tab (or Anki failing) in the moment after Anki takes an answer but
-      before the script records it: the next sync takes Bunpro's count as an answer
-      from elsewhere and sends it again;
-    - a relearning step longer than Anki's learn-ahead limit (20 minutes by default;
-      the preset the script creates uses 10): while it waits, the item isn't due in
-      Anki, so a sync can move it on Bunpro in the middle of its wrap-up;
-    - answers still waiting when Bunpro gives the item a new review (a reset, or removed
-      and added again) are dropped.
-- The script never moves an item to Master on Bunpro (FSRS doesn't retire cards):
-  intervals past 176 days park at stage 11 and are moved again when Bunpro brings them
-  back. So Master+ doesn't affect bridged items, except one bridged while already at
-  Master, which stays there until Anki wants it.
+- **Misses from elsewhere are estimated** as answers × (1 − accuracy), as Bunpro
+  doesn't record them: exact up to 100 answers to an item, now and then wrong past
+  that. A miss reaches Anki as Again, then Good for its wrap-up, as in the browser.
+  Several answers between syncs reach Anki as one.
+- **Timing.** An item due in Anki is due on Bunpro within a minute while a bunpro.jp tab
+  is open (background tabs may check less often); until then, other devices show
+  Bunpro's own schedule. The hourly full check also moves items Bunpro would bring back
+  within 70 minutes, before Anki wants them; any it misses are moved at the next one.
+- **Bunpro sets stages, not dates.** The script picks the lowest stage (with your
+  interval modifier) whose release isn't before Anki's due day, so Bunpro usually shows
+  the item later than Anki until a sync makes it due. Bunpro's stages and stats mean
+  little for bridged items. They never reach Master (FSRS doesn't retire cards):
+  intervals past 176 days park at stage 11 and move again when Bunpro brings them back,
+  so Master+ doesn't apply, except to an item already at Master when bridged.
+- **Not supported yet:** missing an item elsewhere and finishing its wrap-up in the
+  browser (Anki gets only the Good); missing a wrap-up re-ask several times in the
+  browser (may reach Anki as several Agains).
+- **Rare cases that can go wrong:** answering in two tabs at once can lose an answer;
+  the tab closing or Anki failing right after Anki takes an answer sends it again; a
+  relearning step longer than Anki's learn-ahead limit (20 min by default, 10 in the
+  created preset) lets a sync move the item mid-wrap-up; answers still waiting when
+  Bunpro gives the item a new review (a reset, or removed and added again) are dropped.
 
 ## Development
 
 ```sh
 pnpm install
-pnpm dev        # serves the script; install the dev URL it prints in Tampermonkey
-pnpm build      # dist/bunpro-fsrs.user.js
+pnpm dev           # serves the script; install the dev URL it prints in Tampermonkey
+pnpm build         # dist/bunpro-fsrs.user.js
+pnpm verify        # every check below except mutate, then the build
 pnpm typecheck
-pnpm lint       # ESLint: eslint-config-preact + typescript-eslint
-pnpm test       # Vitest: syncing and forwarding against fake Bunpro and Anki
-pnpm knip       # unused files, exports and dependencies
-pnpm depcruise  # the layers: bunpro/ < anki/ < bridge/ < ui/, no cycles
-pnpm coverage   # which lines no test runs (coverage/index.html)
-pnpm mutate     # Stryker: which code changes no test notices (reports/mutation/)
-pnpm format
+pnpm lint          # ESLint: typescript-eslint + @eslint-react
+pnpm test          # Vitest: syncing and forwarding against fake Bunpro and Anki
+pnpm knip          # unused files, exports and dependencies
+pnpm depcruise     # the layers: bunpro/ < anki/ < bridge/ < ui/, no cycles
+pnpm coverage      # fails unless every line and branch runs (coverage/index.html)
+pnpm mutate        # Stryker: which code changes no test notices (reports/mutation/)
+pnpm format:check  # Prettier, without changing files
+pnpm format:write  # Prettier, fixing files
 ```
 
-ESLint (typescript-eslint) and dependency-cruiser need TypeScript's JS API (< 6.1),
+ESLint (typescript-eslint, @eslint-react) and dependency-cruiser need TypeScript's JS API (< 6.1),
 which the project's native TypeScript 7 doesn't have. `pnpm-workspace.yaml` gives them
 TypeScript 6.0 of their own; `tsc` and `pnpm typecheck` stay on TypeScript 7.
 

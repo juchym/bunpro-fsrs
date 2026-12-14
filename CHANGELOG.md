@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- README: shorter "Things to know", updated for 0.2.4 (the interval modifier is used;
+  Bunpro's 3 AM applies only with daily timing), and notes that auto-bridged lessons
+  ignore a deck's Default Progress Level.
+- Releases run the same check as every push (`pnpm verify`, now including Prettier and
+  100% coverage) before publishing, instead of a copy of its steps. `pnpm format` is
+  split into `format:check` and `format:write`; Prettier skips `pnpm-lock.yaml`.
+
 ## 0.2.4
 
 - A new stub is due on the Anki day its Bunpro review falls in, as Anki schedules.
