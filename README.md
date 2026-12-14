@@ -106,6 +106,7 @@ pnpm verify        # every check below except mutate, then the build
 pnpm typecheck
 pnpm lint          # ESLint: typescript-eslint + @eslint-react
 pnpm test          # Vitest: syncing and forwarding against fake Bunpro and Anki
+pnpm test:anki     # opt-in, Linux: AnkiConnect scenarios on a throwaway real Anki and the fake
 pnpm knip          # unused files, exports and dependencies
 pnpm depcruise     # the layers: bunpro/ < anki/ < bridge/ < ui/, no cycles
 pnpm coverage      # fails unless every line and branch runs (coverage/index.html)

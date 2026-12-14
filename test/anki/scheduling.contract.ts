@@ -1,0 +1,212 @@
+import { expect } from "vitest";
+
+import {
+    newCard,
+    next,
+    realOnly,
+    reviewCard,
+    scenario,
+    scheduling,
+    today,
+} from "./backend";
+
+interface CardInfo {
+    queue: number;
+    type: number;
+    interval: number;
+    reps: number;
+    lapses: number;
+    factor: number;
+}
+
+const DAY = 86400e3;
+
+scenario(
+    "setDueDate makes a review card due that many days from today",
+    async (anki) => {
+        const { card } = await newCard(anki);
+        expect(
+            await anki.call("setDueDate", { cards: [card], days: "3" }),
+        ).toBe(true);
+        const [info] = await anki.call<CardInfo[]>("cardsInfo", {
+            cards: [card],
+        });
+        expect(info).toMatchObject({ queue: 2, type: 2 });
+        const s = await scheduling(anki, card);
+        expect(s).toMatchObject({ type: "review", due: { kind: "day" } });
+        expect(s.due?.day).toBe((await today(anki)) + 3);
+    },
+);
+
+scenario(
+    "prop:due=0 finds a card whose due day is today's number",
+    async (anki) => {
+        // How src/anki/stubs.ts finds today's day number.
+        await reviewCard(anki, 0);
+        const [card] = await anki.call<number[]>("findCards", {
+            query: "is:review -is:learn prop:due=0",
+        });
+        expect(card).toEqual(expect.any(Number));
+        const s = await scheduling(anki, card ?? 0);
+        expect(s.due).toMatchObject({ kind: "day", day: await today(anki) });
+    },
+);
+
+scenario(
+    "prop:due=N finds the review card due N days from today",
+    async (anki) => {
+        const { card } = await reviewCard(anki, 2);
+        const found = await anki.call<number[]>("findCards", {
+            query: "is:review -is:learn prop:due=2",
+        });
+        expect(found).toContain(card);
+        const other = await anki.call<number[]>("findCards", {
+            query: "is:review -is:learn prop:due=1",
+        });
+        expect(other).not.toContain(card);
+    },
+);
+
+scenario(
+    "setSpecificValueOfCard needs warning_check, then the interval reads back",
+    async (anki) => {
+        const { card } = await reviewCard(anki, 3);
+        const keys = ["ivl", "factor", "reps", "lapses"];
+        const params = { card, keys, newValues: [30, 2500, 7, 2] };
+        expect(await anki.call("setSpecificValueOfCard", params)).toBe(false);
+        const replies = await anki.call<boolean[]>("setSpecificValueOfCard", {
+            ...params,
+            warning_check: true,
+        });
+        expect(replies.length).toBeGreaterThan(0);
+        expect(replies.every((reply) => reply)).toBe(true);
+        const [info] = await anki.call<CardInfo[]>("cardsInfo", {
+            cards: [card],
+        });
+        expect(info?.interval).toBe(30);
+        expect((await scheduling(anki, card)).intervalDays).toBe(30);
+    },
+);
+
+scenario(
+    "setSpecificValueOfCard gives one true for all its keys",
+    async (anki) => {
+        const { card } = await reviewCard(anki, 3);
+        expect(
+            await anki.call("setSpecificValueOfCard", {
+                card,
+                keys: ["ivl", "factor", "reps", "lapses"],
+                newValues: [30, 2500, 7, 2],
+                warning_check: true,
+            }),
+        ).toEqual([true]);
+    },
+);
+
+scenario(
+    "setSpecificValueOfCard's reps, lapses and factor read back",
+    async (anki) => {
+        const { card } = await reviewCard(anki, 3);
+        await anki.call("setSpecificValueOfCard", {
+            card,
+            keys: ["ivl", "factor", "reps", "lapses"],
+            newValues: [30, 2400, 7, 2],
+            warning_check: true,
+        });
+        const [info] = await anki.call<CardInfo[]>("cardsInfo", {
+            cards: [card],
+        });
+        expect(info).toMatchObject({ factor: 2400, reps: 7, lapses: 2 });
+        expect(await scheduling(anki, card)).toMatchObject({
+            repetitions: 7,
+            lapses: 2,
+            sm2EasePermille: 2400,
+        });
+    },
+);
+
+scenario(
+    "answerCards Good reschedules a due review card later",
+    async (anki) => {
+        const { card } = await reviewCard(anki, 0);
+        expect(
+            await anki.call("answerCards", {
+                answers: [{ cardId: card, ease: 3 }],
+            }),
+        ).toEqual([true]);
+        const s = await scheduling(anki, card);
+        expect(s).toMatchObject({ type: "review", due: { kind: "day" } });
+        expect(s.due?.day).toBeGreaterThan(await today(anki));
+        // Syncing's query for due cards.
+        const due = await anki.call<number[]>("findCards", {
+            query: "-is:suspended -is:buried is:due",
+        });
+        expect(due).not.toContain(card);
+    },
+);
+
+scenario(
+    "answerCards Again puts a review card into relearning, due soon",
+    async (anki) => {
+        const { card } = await reviewCard(anki, 0);
+        expect(
+            await anki.call("answerCards", {
+                answers: [{ cardId: card, ease: 1 }],
+            }),
+        ).toEqual([true]);
+        const s = await scheduling(anki, card);
+        expect(s).toMatchObject({
+            type: "relearning",
+            due: { kind: "timestamp" },
+        });
+        const wait = Date.parse(s.due?.at ?? "") - Date.now();
+        expect(wait).toBeGreaterThan(0);
+        expect(wait).toBeLessThan(DAY);
+    },
+);
+
+scenario("cardsInfo gives a relearning card type 3", async (anki) => {
+    const { card } = await reviewCard(anki, 0);
+    await anki.call("answerCards", {
+        answers: [{ cardId: card, ease: 1 }],
+    });
+    const [info] = await anki.call<CardInfo[]>("cardsInfo", {
+        cards: [card],
+    });
+    expect(info).toMatchObject({ queue: 1, type: 3 });
+});
+
+scenario("setDueDate of an unknown card gives true", async (anki) => {
+    expect(await anki.call("setDueDate", { cards: [next()], days: "1" })).toBe(
+        true,
+    );
+});
+
+scenario("answerCards of an unknown card gives false", async (anki) => {
+    expect(
+        await anki.call("answerCards", {
+            answers: [{ cardId: next(), ease: 3 }],
+        }),
+    ).toEqual([false]);
+});
+
+realOnly(
+    "is:due lists a card due today until it is answered, and not a suspended one",
+    "the fake's due state is a flag it sets itself, and it has no suspend",
+    async (anki) => {
+        const { card } = await reviewCard(anki, 0);
+        const query = "-is:suspended -is:buried is:due";
+        expect(await anki.call<number[]>("findCards", { query })).toContain(
+            card,
+        );
+        expect(await anki.call("suspend", { cards: [card] })).toBe(true);
+        expect(await anki.call<number[]>("findCards", { query })).not.toContain(
+            card,
+        );
+        expect(
+            await anki.call("answerCards", {
+                answers: [{ cardId: card, ease: 3 }],
+            }),
+        ).toEqual([false]);
+    },
+);

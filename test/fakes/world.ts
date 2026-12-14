@@ -53,6 +53,10 @@ interface Stub {
     counts: string | undefined;
     /** Interval Anki gives on Good, in days. */
     goodIvl: number;
+    /** Anki's repetitions, lapses and ease factor (permille) of the card. */
+    reps: number;
+    lapses: number;
+    factor: number;
     /** Its Name and ReviewableType fields. */
     name: string;
     type: string;
@@ -103,9 +107,12 @@ export interface World {
     refuse: Set<number>;
     /** Answers Anki takes before refusing the rest (all by default). */
     answersLeft: number;
-    /** No review card tells Anki's day number. */
+    /** No review card tells Anki's day number: `prop:due=` finds none. */
     dayUnknown: boolean;
-    /** How many days from today the card that tells it is due (`prop:due=`). */
+    /**
+     * Anki also holds a review card of its own, not a stub, due this many days
+     * from today (`prop:due=`); the day-number lookup may find today by it.
+     */
     dayCardOffset: number;
     /** Runs once, on the next hydrate request (to act "meanwhile"). */
     onHydrate: (() => void) | null;
@@ -352,6 +359,9 @@ export function setup(items: ItemSpec[]): void {
                 x.rawCounts ??
                 (x.counts === null ? "" : countsJson(x.counts ?? own)),
             goodIvl: x.goodIvl ?? 10,
+            reps: 10,
+            lapses: 1,
+            factor: 2500,
             name: `gp${x.gp}`,
             type: "GrammarPoint",
             deck: x.deck ?? 1,
@@ -664,7 +674,12 @@ function bunproDeck(
 
 // ---- AnkiConnect ----------------------------------------------------------
 
-/** A card that only tells the day-number lookup what today is. */
+/** The key of `names` that is `name`: Anki compares names ignoring case. */
+function sameName(names: string[], name: string): string | undefined {
+    return names.find((n) => n.toLowerCase() === name.toLowerCase());
+}
+
+/** Anki's own review card, which only tells the day-number lookup what today is. */
 const DAY_CARD = 999_999;
 
 function stubOf(cardId: number): Stub {
@@ -708,9 +723,21 @@ function v6(action: string, p: AnkiParams): unknown {
             const q = p.query;
             const dayProbe = /prop:due=(-?\d+)/.exec(q);
             if (dayProbe)
-                return !w.dayUnknown && Number(dayProbe[1]) === w.dayCardOffset
-                    ? [DAY_CARD]
-                    : [];
+                // Review cards due that many days from today (DAY0).
+                return w.dayUnknown
+                    ? []
+                    : [
+                          ...[...w.stubs]
+                              .filter(
+                                  ([, s]) =>
+                                      s.queue === 2 &&
+                                      s.due === DAY0 + Number(dayProbe[1]),
+                              )
+                              .map(([c]) => c),
+                          ...(Number(dayProbe[1]) === w.dayCardOffset
+                              ? [DAY_CARD]
+                              : []),
+                      ];
             const did = /^did:(\d+)$/.exec(q);
             if (did)
                 return [...w.stubs]
@@ -738,24 +765,30 @@ function v6(action: string, p: AnkiParams): unknown {
         }
         case "cardsInfo":
             return p.cards.map((c) => {
-                const s = stubOf(c);
+                const s = w.stubs.get(c);
+                // Unknown cards come back as empty objects.
+                if (!s) return {};
                 return {
                     cardId: c,
                     note: s.note,
                     queue: s.queue,
                     due: s.due,
-                    interval: s.goodIvl,
-                    // New until given a due date.
-                    type: s.queue === 0 ? 0 : 2,
+                    interval: s.queue === 0 ? 0 : s.goodIvl,
+                    factor: s.factor,
+                    reps: s.reps,
+                    lapses: s.lapses,
+                    // New until given a due date; 3 is relearning.
+                    type: { 0: 0, 1: 3 }[s.queue] ?? 2,
                     fields: fields(s),
                 };
             });
         case "answerCards": {
             const { cardId, ease } = only(p.answers);
-            const s = stubOf(cardId);
-            if (w.refuse.has(cardId) || s.queue < 0 || w.answersLeft <= 0)
+            const s = w.stubs.get(cardId);
+            if (!s || w.refuse.has(cardId) || s.queue < 0 || w.answersLeft <= 0)
                 return [false];
             w.answersLeft--;
+            s.reps++;
             w.anki.push(`answer ${cardId} ${ease}`);
             if (ease === 3) {
                 s.queue = 2;
@@ -763,6 +796,7 @@ function v6(action: string, p: AnkiParams): unknown {
                 s.isDue = false;
             } else {
                 s.queue = 1;
+                s.lapses++;
                 s.due = Math.floor(Date.now() / 1000) + 600;
                 s.isDue = true;
             }
@@ -770,13 +804,10 @@ function v6(action: string, p: AnkiParams): unknown {
         }
         case "updateNoteFields": {
             const s = [...w.stubs.values()].find((x) => x.note === p.note.id);
-            if (!s) throw new Error("no note");
+            if (!s) throw new Error(`Note was not found: ${p.note.id}`);
             const f = p.note.fields;
-            if (f.BunproCounts !== undefined) {
-                if (s.counts === undefined)
-                    throw new Error(
-                        'Field "BunproCounts" not found in current note',
-                    );
+            // A field the note type lacks is ignored, as in Anki.
+            if (f.BunproCounts !== undefined && s.counts !== undefined) {
                 s.counts = f.BunproCounts;
                 const j = JSON.parse(s.counts) as StoredCounts;
                 w.anki.push(
@@ -790,6 +821,7 @@ function v6(action: string, p: AnkiParams): unknown {
             return {
                 permission: w.permission,
                 requireApikey: w.requireApikey,
+                version: 6,
             };
         case "deckNamesAndIds":
             return w.decks;
@@ -799,7 +831,7 @@ function v6(action: string, p: AnkiParams): unknown {
             );
         case "modelFieldNames": {
             const type = w.noteTypes[p.modelName];
-            if (!type) throw new Error("model was not found");
+            if (!type) throw new Error(`model was not found: ${p.modelName}`);
             return type.fields;
         }
         case "findNotes": {
@@ -831,7 +863,7 @@ function v6(action: string, p: AnkiParams): unknown {
                     };
                 }
                 const other = w.otherNotes.find((n) => n.note === note);
-                if (!other) throw new Error(`no note ${note}`);
+                if (!other) return {};
                 return {
                     noteId: note,
                     modelName: other.model,
@@ -859,6 +891,9 @@ function v6(action: string, p: AnkiParams): unknown {
                 isDue: false,
                 counts: f.BunproCounts,
                 goodIvl: 10,
+                reps: 0,
+                lapses: 0,
+                factor: 0,
                 name: f.Name ?? "",
                 type: "GrammarPoint",
                 deck: 1,
@@ -870,11 +905,15 @@ function v6(action: string, p: AnkiParams): unknown {
         case "modelNames":
             return Object.keys(w.noteTypes);
         case "getDeckConfig": {
-            const id = w.deckPresets[p.deck];
-            if (id === undefined) throw new Error("filtered deck");
+            // False for a filtered deck and for one that doesn't exist.
+            const name = sameName(Object.keys(w.decks), p.deck);
+            const id = name === undefined ? undefined : w.deckPresets[name];
+            if (id === undefined) return false;
             return structuredClone(found(w.presets.get(id), `preset ${id}`));
         }
         case "createDeck": {
+            const existing = sameName(Object.keys(w.decks), p.deck);
+            if (existing !== undefined) return w.decks[existing];
             const id = Math.max(...Object.values(w.decks)) + 1;
             w.decks[p.deck] = id;
             w.deckPresets[p.deck] = 1;
@@ -901,10 +940,16 @@ function v6(action: string, p: AnkiParams): unknown {
         }
         case "setDeckConfigId":
             if (!w.presets.has(p.configId)) return false;
-            for (const d of p.decks) w.deckPresets[d] = p.configId;
+            for (const d of p.decks) {
+                const name = sameName(Object.keys(w.decks), d);
+                if (name === undefined) return false;
+                w.deckPresets[name] = p.configId;
+            }
             w.anki.push(`set preset ${p.decks.join()} ${p.configId}`);
             return true;
         case "removeDeckConfigId":
+            // The default preset can't be removed either.
+            if (p.configId === 1 || !w.presets.has(p.configId)) return false;
             w.presets.delete(p.configId);
             for (const [d, id] of Object.entries(w.deckPresets))
                 if (id === p.configId) w.deckPresets[d] = 1;
@@ -919,7 +964,7 @@ function v6(action: string, p: AnkiParams): unknown {
                 throw new Error(
                     "Must provide at least one card for cardTemplates",
                 );
-            if (p.modelName in w.noteTypes)
+            if (sameName(Object.keys(w.noteTypes), p.modelName) !== undefined)
                 throw new Error("Model name already exists");
             const id =
                 Math.max(...Object.values(w.noteTypes).map((t) => t.id)) + 1;
@@ -934,9 +979,12 @@ function v6(action: string, p: AnkiParams): unknown {
             return null;
         case "setDueDate":
             for (const card of p.cards) {
-                const s = stubOf(card);
+                // Unknown cards are skipped, still answering true.
+                const s = w.stubs.get(card);
+                if (!s) continue;
                 s.queue = 2;
                 s.due = DAY0 + Number(p.days);
+                if (s.factor === 0) s.factor = 2500;
             }
             w.anki.push(`due ${p.cards.join()} in ${p.days}`);
             return true;
@@ -944,8 +992,13 @@ function v6(action: string, p: AnkiParams): unknown {
             if (!p.warning_check) return false; // ivl, reps and lapses are protected
             const s = stubOf(p.card);
             s.goodIvl = found(p.newValues[p.keys.indexOf("ivl")], "ivl");
+            const value = (key: string) => p.newValues[p.keys.indexOf(key)];
+            s.factor = value("factor") ?? s.factor;
+            s.reps = value("reps") ?? s.reps;
+            s.lapses = value("lapses") ?? s.lapses;
             w.anki.push(`values ${p.card} ${p.newValues.join()}`);
-            return p.keys.map(() => true);
+            // One true for the whole call, whatever the keys.
+            return [true];
         }
         case "multi":
             return p.actions.map((a) => {
@@ -958,6 +1011,42 @@ function v6(action: string, p: AnkiParams): unknown {
         default:
             throw new Error(`unexpected AnkiConnect action ${action}`);
     }
+}
+
+/** cards.get's `scheduling` for a stub. */
+function scheduling(s: Stub) {
+    const counts = {
+        repetitions: s.reps,
+        lapses: s.lapses,
+        sm2EasePermille: s.factor,
+    };
+    // Not yet scheduled: a place in the new queue.
+    if (s.queue === 0)
+        return {
+            type: "new",
+            due: { kind: "position", position: 1 },
+            intervalDays: 0,
+            ...counts,
+            fsrsMemory: null,
+        };
+    if (s.queue === 1)
+        return {
+            type: "relearning",
+            intervalDays: 1,
+            due: {
+                kind: "timestamp",
+                at: new Date(s.due * 1000).toISOString(),
+            },
+            ...counts,
+        };
+    return {
+        // Queue 3: an interday learning step, due on a day.
+        type: s.queue === 3 ? "learning" : "review",
+        intervalDays: s.goodIvl,
+        due: { kind: "day", day: s.due },
+        ...counts,
+        fsrsMemory: null,
+    };
 }
 
 function rpc(method: string, p: AnkiParams): unknown {
@@ -978,29 +1067,7 @@ function rpc(method: string, p: AnkiParams): unknown {
                     due: { kind: "day", day: DAY0 + world().dayCardOffset },
                 },
             };
-        const s = stubOf(Number(p.id));
-        return {
-            scheduling:
-                s.queue === 1
-                    ? {
-                          type: "relearning",
-                          intervalDays: 1,
-                          due: {
-                              kind: "timestamp",
-                              at: new Date(s.due * 1000).toISOString(),
-                          },
-                      }
-                    : {
-                          // Queue 3: an interday learning step, due on a day.
-                          type: s.queue === 3 ? "learning" : "review",
-                          intervalDays: s.goodIvl,
-                          due: { kind: "day", day: s.due },
-                          repetitions: 10,
-                          lapses: 1,
-                          sm2EasePermille: 2500,
-                          fsrsMemory: null,
-                      },
-        };
+        return { scheduling: scheduling(stubOf(Number(p.id))) };
     }
     throw new Error(`unexpected AnkiConnect method ${method}`);
 }

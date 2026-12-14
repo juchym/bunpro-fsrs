@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `pnpm test:anki` (opt-in, not part of `pnpm verify`): runs AnkiConnect scenarios against a
+  throwaway Anki that it starts itself, and against the test fake, to catch the fake drifting
+  from the real thing.
 - README: shorter "Things to know", updated for 0.2.4 (the interval modifier is used;
   Bunpro's 3 AM applies only with daily timing), and notes that auto-bridged lessons
   ignore a deck's Default Progress Level.

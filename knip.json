@@ -4,7 +4,7 @@
     ".": {
       "entry": ["src/main.ts"],
       "vitest": {
-        "config": ["test/vitest.config.ts"]
+        "config": ["test/vitest.config.ts", "test/vitest.anki.config.ts"]
       },
       "paths": {
         "$": ["test/fakes/gm.ts"]
