@@ -17,6 +17,10 @@
   replies and failures, setup's checks, creation and undo, linking a deck, the FSRS
   port, and planning, creating, reading and deleting stubs. Presets are sorted by
   their UTF-8 bytes, the same code point order without a fallback that never applied.
+- Tests cover every line and branch of `src/`, now including the item and deck
+  panels, Settings (Create new, Link existing, unlinking, syncing), notices and
+  start-up, rendered in happy-dom with Testing Library. Two branches that could never
+  run are gone from the panels. No change in behaviour.
 
 ## 0.2.2
 

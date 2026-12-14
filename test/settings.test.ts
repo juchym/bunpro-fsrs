@@ -1,0 +1,437 @@
+// @vitest-environment happy-dom
+/** Settings: setting up (Create new, Link existing), the linked deck, syncing, unlinking. */
+import {
+    cleanup,
+    fireEvent,
+    render,
+    screen,
+    waitFor,
+} from "@testing-library/preact";
+import { h } from "preact";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { resetWorld, review, setup, world } from "./fakes/world";
+
+const NOW = new Date(2026, 11, 13, 10, 0).getTime();
+const LINK = {
+    deckId: 1,
+    deckName: "Bunpro",
+    noteTypeId: 2,
+    noteTypeName: "Bunpro stub",
+    linkedAt: "2026-12-11T00:00:00.000Z",
+    bunproUserId: 1,
+    bunproUsername: "user1",
+};
+
+let storage: typeof import("@/storage");
+let closed = 0;
+
+beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    resetWorld();
+    vi.resetModules();
+    closed = 0;
+    storage = await import("@/storage");
+});
+afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.doUnmock("@/anki/link");
+    document.cookie = "frontend_api_token=test";
+});
+
+async function open(link: Partial<typeof LINK> | null = LINK) {
+    if (link) storage.saveLink({ ...LINK, ...link }, { quiet: true });
+    const { Settings } = await import("@/ui/Settings");
+    render(h(Settings, { onClose: () => closed++ }));
+}
+
+const button = (name: string | RegExp) => screen.findByRole("button", { name });
+const click = async (name: string | RegExp) => {
+    fireEvent.click(await button(name));
+};
+const text = () => document.body.textContent;
+const field = (label: string) =>
+    screen.getByLabelText<HTMLInputElement & HTMLSelectElement>(label);
+const type = (label: string, value: string) =>
+    fireEvent.input(field(label), { target: { value } });
+/** Create: the form's submit button (happy-dom doesn't submit on its click). */
+const create = async () => {
+    const form = (await button("Create")).closest("form");
+    if (!form) throw new Error("no form");
+    fireEvent.submit(form);
+};
+/** Waits until the whole text has `part` (for text split across elements). */
+const see = (part: string) =>
+    waitFor(() => {
+        expect(text()).toContain(part);
+    });
+const signOut = () => {
+    document.cookie =
+        "frontend_api_token=; expires=Thu, 01 Jan 1970 00:00:00 GMT";
+};
+
+describe("Create new", () => {
+    it("fills in defaults, refuses a taken name, then creates and links", async () => {
+        await open(null);
+        expect(text()).toContain("Checking Anki…");
+        await button("Create");
+        expect(field("Deck name").value).toBe("Bunpro");
+        expect(field("Note type name").value).toBe("Bunpro stub");
+        expect(field("Desired retention").value).toBe("0.9");
+        await create();
+        expect(
+            await screen.findByText(
+                'Note type "Bunpro stub" already exists. Choose another name.',
+            ),
+        ).toBeTruthy();
+        type("Note type name", "Stub 2");
+        type("Desired retention", "0.85");
+        await create();
+        await see("Linked to deck did:1 and note type mid:4");
+        expect(text()).toContain(", for user1.");
+        expect(storage.loadLink()).toMatchObject({ noteTypeName: "Stub 2" });
+        expect(world().presets.get(2)?.desiredRetention).toBe(0.85);
+    });
+
+    it("takes the retention of the preset chosen to clone", async () => {
+        const w = world();
+        w.presets.set(2, {
+            id: 2,
+            name: "Fast",
+            new: { delays: [1], perDay: 20 },
+            rev: { perDay: 200 },
+            lapse: { delays: [10] },
+            desiredRetention: 0.8500000238,
+        });
+        w.decks["Other"] = 5;
+        w.deckPresets["Other"] = 2;
+        await open(null);
+        await button("Create");
+        fireEvent.change(field("Clone preset"), { target: { value: "2" } });
+        await waitFor(() => {
+            expect(field("Desired retention").value).toBe("0.85");
+        });
+        fireEvent.change(field("Clone preset"), { target: { value: "99" } });
+        expect(field("Desired retention").value).toBe("0.85");
+    });
+
+    it("clones the first preset when Default isn't used", async () => {
+        const w = world();
+        w.presets.set(2, {
+            ...structuredClone(w.presets.get(1)),
+            id: 2,
+            name: "Mine",
+        } as never);
+        w.deckPresets = { Default: 2, Bunpro: 2 };
+        await open(null);
+        await button("Create");
+        expect(field("Clone preset").value).toBe("2");
+    });
+
+    it("warns about Master+, and goes on without the warning if Bunpro can't say", async () => {
+        world().masterPlus.grammar = true;
+        await open(null);
+        expect(
+            await screen.findByText(/Master\+ is on for grammar/),
+        ).toBeTruthy();
+        cleanup();
+        world().failPaths.set("/user/advanced_settings", 500);
+        await open(null);
+        await button("Create");
+        expect(text()).not.toContain("Master+");
+    });
+
+    it("needs Bunpro and Anki, and can try again", async () => {
+        signOut();
+        await open(null);
+        expect(
+            await screen.findByText("Sign in to Bunpro first."),
+        ).toBeTruthy();
+        document.cookie = "frontend_api_token=test";
+        world().permission = "denied";
+        await click("Try again");
+        expect(
+            await screen.findByText(/AnkiConnect denied this script access/),
+        ).toBeTruthy();
+        await click("Cancel");
+        expect(closed).toBe(1);
+    });
+
+    it("shows a check that failed as a problem", async () => {
+        await open(null);
+        await button("Create");
+        type("Deck name", "Default");
+        type("Note type name", "Stub 2");
+        world().before.findCards = () => {
+            throw new Error("busy");
+        };
+        await create();
+        expect(
+            await screen.findByText("AnkiError: AnkiConnect findCards: busy"),
+        ).toBeTruthy();
+    });
+
+    it("shows what was done before a failure, and starts over", async () => {
+        await open(null);
+        await button("Create");
+        type("Note type name", "Stub 2");
+        world().before.createModel = () => {
+            throw new Error("name taken");
+        };
+        await create();
+        expect(
+            await screen.findByText(
+                "AnkiError: AnkiConnect createModel: name taken",
+            ),
+        ).toBeTruthy();
+        expect(text()).toContain('Created preset "Bunpro".');
+        expect(text()).toContain("Undid the changes made so far.");
+        await click("Start over");
+        await button("Create");
+        cleanup();
+        world().before.createModel = () => {
+            throw new Error("name taken");
+        };
+        await open(null);
+        await button("Create");
+        type("Note type name", "Stub 3");
+        await create();
+        await click("Close");
+        expect(closed).toBe(1);
+    });
+});
+
+describe("Link existing", () => {
+    async function linkTab() {
+        await open(null);
+        fireEvent.click(
+            await screen.findByRole("tab", { name: "Link existing" }),
+        );
+    }
+
+    it("checks the deck of stubs and links it", async () => {
+        setup([
+            { gp: 1, next: null },
+            { gp: 2, next: null },
+            { gp: 3, next: null },
+        ]);
+        review(2).id = 99; // a new review
+        world().reviews.delete(3); // removed from reviews
+        await linkTab();
+        await click("Check");
+        expect(await screen.findByText(/3 stubs, note type/)).toBeTruthy();
+        expect(text()).toContain(
+            "Bunpro: 1/3 reviews found, 1 with a new review (the next sync updates them), 1 missing",
+        );
+        expect(text()).toContain("Stubs without a review");
+        expect(text()).toContain("1 stub has no review in this account");
+        await click("Link");
+        await see("Linked to deck did:1 and note type mid:2");
+    });
+
+    it("refuses a deck it can't link, and goes back", async () => {
+        Reflect.deleteProperty(world().noteTypes, "Bunpro stub");
+        await linkTab();
+        await click("Check");
+        expect(await screen.findByText(/has no stub notes/)).toBeTruthy();
+        expect(((await button("Link")) as HTMLButtonElement).disabled).toBe(
+            true,
+        );
+        await click("Back");
+        await button("Check");
+        fireEvent.click(await screen.findByRole("tab", { name: "Create new" }));
+        await button("Create");
+    });
+
+    it("picks the first deck when none is called Bunpro, and can pick none", async () => {
+        world().decks = { Default: 9 };
+        await linkTab();
+        await button("Check");
+        expect(field("Deck").value).toBe("9");
+        fireEvent.change(field("Deck"), { target: { value: "7" } });
+        await click("Check");
+        expect(text()).toContain("Pick the deck with your stubs");
+        cleanup();
+        world().decks = {};
+        await linkTab();
+        expect(((await button("Check")) as HTMLButtonElement).disabled).toBe(
+            true,
+        );
+    });
+
+    it("shows a check that failed", async () => {
+        await linkTab();
+        world().before.findNotes = () => {
+            throw new Error("busy");
+        };
+        await click("Check");
+        expect(
+            await screen.findByText("AnkiError: AnkiConnect findNotes: busy"),
+        ).toBeTruthy();
+    });
+
+    it("shows a link that failed", async () => {
+        vi.doMock("@/anki/link", async (actual) => ({
+            ...(await actual<typeof import("@/anki/link")>()),
+            link: () => Promise.reject(new Error("can't link")),
+        }));
+        setup([{ gp: 1, next: null }]);
+        await linkTab();
+        await click("Check");
+        await click("Link");
+        expect(await screen.findByText("Error: can't link")).toBeTruthy();
+    });
+
+    it("needs Bunpro and Anki", async () => {
+        signOut();
+        await linkTab();
+        expect(
+            await screen.findByText("Sign in to Bunpro first."),
+        ).toBeTruthy();
+        document.cookie = "frontend_api_token=test";
+        world().permission = "denied";
+        await click("Try again");
+        expect(
+            await screen.findByText(/AnkiConnect denied this script access/),
+        ).toBeTruthy();
+        await click("Cancel");
+        expect(closed).toBe(1);
+    });
+});
+
+describe("linked", () => {
+    it("shows the link, without an account for old links", async () => {
+        await open({ bunproUsername: undefined } as never);
+        expect(text()).toContain("Linked to deck did:1 and note type mid:2.");
+        await click("Close");
+        expect(closed).toBe(1);
+    });
+
+    it("sets up again, or goes back", async () => {
+        await open();
+        await click("Set up again");
+        await click("Cancel");
+        await button("Set up again");
+    });
+
+    it("bridges new lessons of the types ticked", async () => {
+        await open();
+        const grammar = screen.getByLabelText<HTMLInputElement>("Grammar");
+        expect(grammar.checked).toBe(false);
+        fireEvent.click(grammar);
+        expect(storage.loadAutoBridge()).toMatchObject({ GrammarPoint: true });
+        fireEvent.click(screen.getByLabelText("Vocab"));
+        expect(storage.loadAutoBridge()).toEqual({
+            GrammarPoint: true,
+            Vocab: true,
+        });
+    });
+
+    it.each([
+        [30e3, "30 s ago"],
+        [5 * 60e3, "5 min ago"],
+        [3 * 3600e3, "3 h ago"],
+        [2 * 86400e3, "2 d ago"],
+    ])("says when it last synced: %i ms → %s", async (ago, said) => {
+        storage.lastSyncRunAt.save(NOW - ago);
+        await open();
+        expect(text()).toContain(`Last synced: ${said}.`);
+    });
+
+    it("syncs now and shows what it found, and keeps the time current", async () => {
+        vi.useFakeTimers({ toFake: ["Date", "setInterval"], now: NOW });
+        // gp1 is gone from Bunpro (a warning); gp2 is due in Anki (made due).
+        setup([
+            { gp: 1, next: null },
+            { gp: 2, next: NOW + 86400e3, isDue: true },
+        ]);
+        world().reviews.delete(1);
+        await open();
+        expect(text()).toContain("Last synced: not yet.");
+        await click("Sync now");
+        const gone = await screen.findByText(
+            /not in your Bunpro reviews any more/,
+        );
+        expect(gone.className).toBe("error");
+        const madeDue = [
+            ...document.querySelectorAll(".sync-check p.hint"),
+        ].map((p) => p.textContent);
+        expect(madeDue.some((t) => /gp2|due/.test(t))).toBe(true);
+        expect(text()).toContain("Last synced: 0 s ago.");
+        vi.setSystemTime(NOW + 120e3);
+        vi.advanceTimersByTime(1000);
+        await screen.findByText(/Last synced: 2 min ago/);
+    });
+
+    it("shows a sync another tab is running", async () => {
+        // Replies wait for the clock, so the sync stays running.
+        vi.useFakeTimers({ toFake: ["Date", "setTimeout"], now: NOW });
+        setup([{ gp: 1, next: null }]);
+        storage.saveLink(LINK, { quiet: true });
+        const { syncDue, syncRunning } = await import("@/bridge/syncDue");
+        const running = syncDue({ manual: true, quiet: true });
+        while (!syncRunning()) await vi.advanceTimersByTimeAsync(1);
+        await open();
+        const syncing = screen.getByRole("button", { name: "Syncing…" });
+        expect((syncing as HTMLButtonElement).disabled).toBe(true);
+        await vi.runAllTimersAsync();
+        await running;
+    });
+});
+
+describe("unlinking", () => {
+    it("unlinks, keeping the stubs", async () => {
+        setup([
+            { gp: 1, next: null },
+            { gp: 2, next: null },
+        ]);
+        await open();
+        await click("Unlink…");
+        expect(text()).toContain("Unlink deck did:1?");
+        await button("Unlink and delete 2 stubs");
+        await click("Cancel");
+        await click("Unlink…");
+        await click("Unlink, keep stubs");
+        await screen.findByText("Checking Anki…");
+        expect(storage.loadLink()).toBeNull();
+        expect(world().stubs.size).toBe(2);
+    });
+
+    it("unlinks and deletes the stubs", async () => {
+        setup([{ gp: 1, next: null }]);
+        await open();
+        await click("Unlink…");
+        await click("Unlink and delete 1 stub");
+        await screen.findByText("Checking Anki…");
+        expect(world().stubs.size).toBe(0);
+    });
+
+    it("shows failures to count or delete", async () => {
+        setup([{ gp: 1, next: null }]);
+        world().before.findNotes = () => {
+            throw new Error("busy");
+        };
+        await open();
+        await click("Unlink…");
+        expect(
+            await screen.findByText("AnkiError: AnkiConnect findNotes: busy"),
+        ).toBeTruthy();
+        const del = await button("Unlink and delete … stubs");
+        expect((del as HTMLButtonElement).disabled).toBe(true);
+        cleanup();
+
+        world().before.deleteNotes = () => {
+            throw new Error("busy");
+        };
+        await open();
+        await click("Unlink…");
+        await click("Unlink and delete 1 stub");
+        expect(
+            await screen.findByText("AnkiError: AnkiConnect deleteNotes: busy"),
+        ).toBeTruthy();
+        expect(storage.loadLink()).not.toBeNull();
+        await button("Unlink and delete 1 stub");
+    });
+});

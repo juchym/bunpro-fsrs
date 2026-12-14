@@ -15,7 +15,15 @@ export function GM_setValue(key: string, value: unknown): void {
     world().gm.set(key, structuredClone(value));
 }
 
-export function GM_registerMenuCommand(): void {}
+/** The modern API object: present unless a test takes it away (a stale dev loader). */
+export let GM: object | undefined = {};
+export function removeGM(): void {
+    GM = undefined;
+}
+
+export function GM_registerMenuCommand(name: string, run: () => void): void {
+    world().menu.set(name, run);
+}
 
 interface Request {
     method: string;
@@ -36,6 +44,10 @@ export function GM_xmlhttpRequest(req: Request): void {
         const body: unknown =
             req.data === undefined ? undefined : JSON.parse(req.data);
         if (req.url.startsWith(ANKI)) {
+            if (raw && "timeout" in raw) {
+                req.ontimeout();
+                return;
+            }
             if (world().ankiDown && !raw) {
                 req.onerror();
                 return;

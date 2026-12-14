@@ -155,29 +155,23 @@ export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
         case "bridged": {
             const show = (view: typeof state.view) =>
                 setState({ ...state, view });
-            switch (state.view) {
-                case "button":
-                    return (
-                        <button onClick={() => show("stats")}>In Anki ✓</button>
-                    );
-                case "stats":
-                    return (
-                        <Stats
-                            state={state}
-                            onClose={() => show("button")}
-                            onUnbridge={() => show("unbridge")}
-                        />
-                    );
-                case "unbridge":
-                    return (
-                        <ConfirmUnbridge
-                            state={state}
-                            onCancel={() => show("button")}
-                            onUnbridge={() => unbridge(state.stub)}
-                        />
-                    );
-            }
-            break;
+            if (state.view === "button")
+                return <button onClick={() => show("stats")}>In Anki ✓</button>;
+            if (state.view === "stats")
+                return (
+                    <Stats
+                        state={state}
+                        onClose={() => show("button")}
+                        onUnbridge={() => show("unbridge")}
+                    />
+                );
+            return (
+                <ConfirmUnbridge
+                    state={state}
+                    onCancel={() => show("button")}
+                    onUnbridge={() => unbridge(state.stub)}
+                />
+            );
         }
         case "creating":
             return <button disabled>Creating stub…</button>;

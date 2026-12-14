@@ -22,6 +22,32 @@ describe("requests", () => {
         );
     });
 
+    it("asks Anki to be started when it doesn't answer in time", async () => {
+        world().ankiReplies.push({ timeout: true });
+        await expect(c.anki("deckNamesAndIds")).rejects.toThrow(
+            "Can't reach AnkiConnect.",
+        );
+    });
+
+    it("logs each request's time in development only", async () => {
+        const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+        await c.anki("deckNamesAndIds");
+        await c.ankiRpc("collection.get");
+        expect(
+            debug.mock.calls.map(([line]) =>
+                String(line).replace(/\d+ ms/, "N ms"),
+            ),
+        ).toEqual([
+            "[bunpro-fsrs] N ms POST / deckNamesAndIds",
+            "[bunpro-fsrs] N ms POST /api/v1 collection.get",
+        ]);
+        vi.stubEnv("DEV", false);
+        await c.anki("deckNamesAndIds");
+        expect(debug).toHaveBeenCalledTimes(2);
+        vi.unstubAllEnvs();
+        debug.mockRestore();
+    });
+
     it("passes on a failure that isn't the network's", async () => {
         const refused = new Error("not allowed to connect");
         world().ankiReplies.push({ throws: refused });

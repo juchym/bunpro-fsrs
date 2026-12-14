@@ -80,6 +80,8 @@ export const STUB_TYPE_FIELDS = [
 
 export interface World {
     gm: Map<string, unknown>;
+    /** Tampermonkey menu commands, by name. */
+    menu: Map<string, () => void>;
     reviews: Map<number, Review>;
     stubs: Map<number, Stub>;
     /** Bunpro writes, e.g. "set 10 4". */
@@ -158,8 +160,12 @@ interface Preset {
     sm2Retention?: number;
 }
 
-/** A raw AnkiConnect reply; `throws`: Tampermonkey won't even send the request. */
-type AnkiReply = { status?: number; body?: unknown } | { throws: Error };
+/**
+ * A raw AnkiConnect reply; `throws`: Tampermonkey won't even send the
+ * request; `timeout`: no reply in time.
+ */
+type AnkiReply =
+    { status?: number; body?: unknown } | { throws: Error } | { timeout: true };
 
 export interface BunproItem {
     type: string;
@@ -215,6 +221,7 @@ declare global {
 export function resetWorld(): World {
     globalThis.__world = {
         gm: new Map(),
+        menu: new Map(),
         reviews: new Map(),
         stubs: new Map(),
         bunpro: [],
@@ -976,6 +983,10 @@ function rpc(method: string, p: AnkiParams): unknown {
                           type: s.queue === 3 ? "learning" : "review",
                           intervalDays: s.goodIvl,
                           due: { kind: "day", day: s.due },
+                          repetitions: 10,
+                          lapses: 1,
+                          sm2EasePermille: 2500,
+                          fsrsMemory: null,
                       },
         };
     }

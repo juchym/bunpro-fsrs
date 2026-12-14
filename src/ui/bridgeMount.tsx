@@ -35,15 +35,16 @@ function update() {
                 view: (key: string) => <DeckBridge key={key} code={deck} />,
             }
           : null;
-    const key = shown?.key ?? null;
-    if (key === shownKey) return;
-    shownKey = key;
     if (shown === null) {
-        if (container) render(null, container);
+        shownKey = null;
+        if (!container) return; // most pages: nothing shown
+        render(null, container);
         host?.remove();
         host = container = null;
         return;
     }
+    if (shown.key === shownKey) return;
+    shownKey = shown.key;
     if (!container) {
         container = document.createElement("div");
         container.className = "bridge";

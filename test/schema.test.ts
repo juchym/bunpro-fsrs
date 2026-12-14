@@ -86,6 +86,16 @@ describe("schema", () => {
         expect(ok(a, { next: null, times: "2" })).toBe(false);
     });
 
+    it("lets an error that isn't a schema mismatch through a union", () => {
+        const broken = {
+            get id(): never {
+                throw new TypeError("getter failed");
+            },
+        };
+        const s = z.union([z.object({ id: z.number() }), z.string()]);
+        expect(() => s.safeParse(broken)).toThrow("getter failed");
+    });
+
     it("array and union", () => {
         const units = z.array(
             z.object({ id: z.union([z.number(), z.string()]) }),

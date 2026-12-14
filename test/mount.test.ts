@@ -1,0 +1,261 @@
+// @vitest-environment happy-dom
+// @vitest-environment-options {"url": "https://bunpro.jp/dashboard"}
+/**
+ * Living in Bunpro's page: the script's start-up, the Settings dialog, the
+ * panels on item and deck pages, notices, and shadow roots.
+ */
+import { cleanup, within } from "@testing-library/preact";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { resetWorld, setup, world } from "./fakes/world";
+
+const NOW = new Date(2026, 11, 13, 10, 0).getTime();
+const LINK = {
+    deckId: 1,
+    deckName: "Bunpro",
+    noteTypeId: 2,
+    noteTypeName: "Bunpro stub",
+    linkedAt: "2026-12-11T00:00:00.000Z",
+    bunproUserId: 1,
+    bunproUsername: "user1",
+};
+
+beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    resetWorld();
+    vi.resetModules();
+    history.replaceState(null, "", "/dashboard");
+});
+afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    for (const host of document.querySelectorAll("[id^=bunpro-fsrs]"))
+        host.remove();
+    document.documentElement.style.removeProperty("--c-secondary-bg");
+});
+
+/** What a shadow host shows, queried like the page. */
+function inside(id: string) {
+    const root = document.getElementById(id)?.shadowRoot;
+    if (!root) throw new Error(`no #${id}`);
+    return within(root as unknown as HTMLElement);
+}
+
+/** Takes <body> away until `restore` (the script can start before it exists). */
+function withoutBody() {
+    const body = document.body;
+    body.remove();
+    return () => document.documentElement.append(body);
+}
+
+describe("shadow roots", () => {
+    it("hold the stylesheet and match Bunpro's light or dark theme", async () => {
+        const { mountShadow } = await import("@/ui/page");
+        const light = mountShadow("bunpro-fsrs-a", document.createElement("p"));
+        expect(light.style.colorScheme).toBe("light");
+        // Vitest doesn't load CSS: the stylesheet is there, empty.
+        expect(light.shadowRoot?.querySelector("style")).not.toBeNull();
+        document.documentElement.style.setProperty(
+            "--c-secondary-bg",
+            "24 24 27",
+        );
+        const dark = mountShadow("bunpro-fsrs-b", document.createElement("p"));
+        expect(dark.style.colorScheme).toBe("dark");
+    });
+
+    it("watch the path with one timer for every listener", async () => {
+        vi.useFakeTimers({ toFake: ["Date", "setInterval"], now: NOW });
+        const { onPathChange } = await import("@/ui/page");
+        const heard: string[] = [];
+        onPathChange(() => heard.push("a"));
+        onPathChange(() => heard.push("b"));
+        vi.advanceTimersByTime(500);
+        expect(heard).toEqual([]);
+        history.pushState(null, "", "/reviews");
+        vi.advanceTimersByTime(500);
+        expect(heard).toEqual(["a", "b"]);
+        vi.advanceTimersByTime(1000);
+        expect(heard).toHaveLength(2);
+    });
+});
+
+describe("notices", () => {
+    it("show in the corner and go after 4 s, or 10 s for a warning", async () => {
+        vi.useFakeTimers({ toFake: ["Date", "setTimeout"], now: NOW });
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+        const { notify } =
+            await vi.importActual<typeof import("@/ui/notice")>("@/ui/notice");
+        notify("ok", "Synced");
+        notify("warn", "Anki is closed");
+        expect(info).toHaveBeenCalledWith("[bunpro-fsrs] Synced");
+        const shown = () =>
+            [
+                ...(document
+                    .getElementById("bunpro-fsrs-notices")
+                    ?.shadowRoot?.querySelectorAll(".notice") ?? []),
+            ].map((n) => `${n.className}: ${n.textContent}`);
+        expect(shown()).toEqual([
+            "notice ok: Synced",
+            "notice warn: Anki is closed",
+        ]);
+        vi.advanceTimersByTime(4000);
+        expect(shown()).toEqual(["notice warn: Anki is closed"]);
+        vi.advanceTimersByTime(6000);
+        expect(shown()).toEqual([]);
+
+        // Bunpro replaced the page: a new corner.
+        document.getElementById("bunpro-fsrs-notices")?.remove();
+        notify("ok", "Again");
+        expect(shown()).toEqual(["notice ok: Again"]);
+    });
+
+    it("only log before the page has a body", async () => {
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+        const { notify } =
+            await vi.importActual<typeof import("@/ui/notice")>("@/ui/notice");
+        const restore = withoutBody();
+        notify("ok", "Early");
+        restore();
+        expect(info).toHaveBeenCalledWith("[bunpro-fsrs] Early");
+        expect(document.getElementById("bunpro-fsrs-notices")).toBeNull();
+    });
+});
+
+describe("the Settings dialog", () => {
+    it("opens once, and again after closing", async () => {
+        const { openSettings } = await import("@/ui/dialog");
+        openSettings();
+        openSettings();
+        expect(document.querySelectorAll("#bunpro-fsrs-settings")).toHaveLength(
+            1,
+        );
+        const dialog = document
+            .getElementById("bunpro-fsrs-settings")
+            ?.shadowRoot?.querySelector("dialog");
+        expect(dialog?.open).toBe(true);
+        expect(
+            await inside("bunpro-fsrs-settings").findByText("Bunpro FSRS"),
+        ).toBeTruthy();
+        (
+            await inside("bunpro-fsrs-settings").findByRole("button", {
+                name: "Cancel",
+            })
+        ).click();
+        expect(document.getElementById("bunpro-fsrs-settings")).toBeNull();
+        openSettings();
+        expect(document.getElementById("bunpro-fsrs-settings")).not.toBeNull();
+    });
+});
+
+describe("panels on item and deck pages", () => {
+    it("follow the path: item, same item, deck, elsewhere", async () => {
+        vi.useFakeTimers({ toFake: ["Date", "setInterval"], now: NOW });
+        setup([{ gp: 1, next: null }]);
+        world().items.push({
+            type: "GrammarPoint",
+            id: 1,
+            title: "gp1",
+            slug: "s1",
+        });
+        world().bunproDecks["N5"] = { title: "JLPT N5", units: [] };
+        (await import("@/storage")).saveLink(LINK, { quiet: true });
+        history.pushState(null, "", "/grammar_points/s1");
+        const { watchItemPages } = await import("@/ui/bridgeMount");
+        watchItemPages();
+        const panel = () => inside("bunpro-fsrs-bridge");
+        expect(
+            await panel().findByRole("button", { name: "In Anki ✓" }),
+        ).toBeTruthy();
+        const host = document.getElementById("bunpro-fsrs-bridge");
+
+        history.pushState(null, "", "/grammar_points/s1/discussion");
+        vi.advanceTimersByTime(500);
+        expect(document.getElementById("bunpro-fsrs-bridge")).toBe(host);
+
+        history.pushState(null, "", "/decks/N5/jlpt-n5");
+        vi.advanceTimersByTime(500);
+        expect(
+            await panel().findByRole("button", { name: "Bridge deck to Anki" }),
+        ).toBeTruthy();
+        expect(document.getElementById("bunpro-fsrs-bridge")).toBe(host);
+
+        history.pushState(null, "", "/decks/my_decks");
+        vi.advanceTimersByTime(500);
+        expect(document.getElementById("bunpro-fsrs-bridge")).toBeNull();
+
+        history.pushState(null, "", "/dashboard");
+        vi.advanceTimersByTime(500);
+        expect(document.getElementById("bunpro-fsrs-bridge")).toBeNull();
+    });
+
+    it("wait for the page's body", async () => {
+        history.pushState(null, "", "/vocabs/ginkou");
+        const restore = withoutBody();
+        const { watchItemPages } = await import("@/ui/bridgeMount");
+        watchItemPages();
+        expect(document.getElementById("bunpro-fsrs-bridge")).toBeNull();
+        restore();
+        document.dispatchEvent(new Event("DOMContentLoaded"));
+        expect(
+            await inside("bunpro-fsrs-bridge").findByRole("button", {
+                name: "Set up Bunpro FSRS",
+            }),
+        ).toBeTruthy();
+    });
+});
+
+describe("start-up", () => {
+    it("adds the menu commands and starts syncing after the page's own requests", async () => {
+        vi.useFakeTimers({
+            toFake: ["Date", "setTimeout", "setInterval"],
+            now: NOW,
+        });
+        await import("@/main");
+        expect([...world().menu.keys()]).toEqual([
+            "Settings",
+            "Sync with Anki now",
+        ]);
+        world().menu.get("Settings")?.();
+        expect(document.getElementById("bunpro-fsrs-settings")).not.toBeNull();
+        world().menu.get("Sync with Anki now")?.();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(world().notices).toContainEqual({
+            kind: "warn",
+            text: "Not linked to Anki yet: open Settings to set up.",
+        });
+        world().notices.length = 0;
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(world().notices).toEqual([]); // automatic: quiet when unlinked
+    });
+
+    it("waits for the page when it starts early", async () => {
+        vi.useFakeTimers({
+            toFake: ["Date", "setTimeout", "setInterval"],
+            now: NOW,
+        });
+        Object.defineProperty(document, "readyState", {
+            value: "loading",
+            configurable: true,
+        });
+        const sync = await import("@/bridge/syncDue");
+        const watch = vi.spyOn(sync, "watchSyncDue");
+        await import("@/main");
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(watch).not.toHaveBeenCalled();
+        Reflect.deleteProperty(document, "readyState");
+        document.dispatchEvent(new Event("DOMContentLoaded"));
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(watch).toHaveBeenCalledTimes(1);
+    });
+
+    it("says to reinstall the dev loader when GM is missing", async () => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        (await import("./fakes/gm")).removeGM();
+        await import("@/main");
+        expect(error).toHaveBeenCalledWith(
+            expect.stringContaining("GM functions missing"),
+        );
+        expect(world().menu.size).toBe(0);
+    });
+});

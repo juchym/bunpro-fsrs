@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { chunks, messageOf, plural } from "@/util";
+import { chunks, messageOf, pageBody, plural } from "@/util";
 
 describe("util", () => {
     it("gives an error's message, or what else was thrown as text", () => {
@@ -10,6 +10,10 @@ describe("util", () => {
 
     it("splits a list into slices", () => {
         expect(chunks([1, 2, 3], 2)).toEqual([[1, 2], [3]]);
+    });
+
+    it("gives the page's <body>, if there is one yet", () => {
+        expect(pageBody()).toBeNull();
     });
 
     it("says 1 item, 2 items", () => {
