@@ -178,19 +178,69 @@ describe("forwarding", () => {
             "gp80: its bridge state was written by a newer version of this script, so Good wasn't sent. Update the script. Will retry.",
         );
         expect(stub(80).counts).toBe('{"v":2,"times_studied":5}');
-        // Like a refused answer, it's dropped after a day.
+        // It isn't dropped, however long it waits.
         vi.setSystemTime(NOW + 2 * D);
         await t.settled();
-        expect(await t.loadAnswers()).toEqual([]);
-        expect(notices()).toContain("Dropped 1 answer");
+        expect(await t.loadAnswers()).toHaveLength(1);
+        expect(notices()).not.toContain("Dropped");
     });
 
-    it("drops answers older than a day, with a warning", async () => {
+    it("sends an answer two days old, with no warning", async () => {
         setup([due(66)]);
         await t.saveAnswer({ reviewId: 660, grade: 3, at: NOW - 2 * D });
         await t.settled();
-        expect(answers()).toEqual([]);
-        expect(notices()).toContain("Dropped 1 answer");
+        expect(answers()).toEqual(["answer 6600 3"]);
+        expect(notices()).not.toContain("Dropped");
+    });
+
+    it("doesn't let a stub written by a newer script hold up other reviews", async () => {
+        setup([
+            { ...due(81), rawCounts: '{"v":2,"times_studied":5}' },
+            due(82),
+        ]);
+        await t.saveAnswer({ reviewId: 810, grade: 3, at: NOW });
+        await t.saveAnswer({ reviewId: 820, grade: 3, at: NOW + 1 });
+        await t.settled();
+        expect(answers()).toEqual(["answer 8200 3"]);
+        expect(await t.loadAnswers()).toEqual([
+            expect.objectContaining({ reviewId: 810 }),
+        ]);
+    });
+
+    it("doesn't let a refused answer hold up other reviews", async () => {
+        setup([due(83), due(84)]);
+        world().refuse.add(8300);
+        await t.saveAnswer({ reviewId: 830, grade: 3, at: NOW });
+        await t.saveAnswer({ reviewId: 840, grade: 3, at: NOW + 1 });
+        await t.settled();
+        expect(answers()).toEqual(["answer 8400 3"]);
+        expect(await t.loadAnswers()).toEqual([
+            expect.objectContaining({ reviewId: 830 }),
+        ]);
+    });
+
+    it("keeps a held review's later answers behind its first, and sends them in order once it clears", async () => {
+        setup([due(85), due(86)]);
+        world().refuse.add(8500);
+        await t.saveAnswer({ reviewId: 850, grade: 1, at: NOW });
+        await t.saveAnswer({ reviewId: 860, grade: 3, at: NOW + 1 });
+        await t.saveAnswer({ reviewId: 850, grade: 3, at: NOW + 2 });
+        await t.settled();
+        expect(answers()).toEqual(["answer 8600 3"]);
+        expect(await t.loadAnswers()).toHaveLength(2);
+        expect(notices().match(/gp85: Anki refused/g)).toHaveLength(1);
+        world().notices.length = 0;
+        world().refuse.delete(8500);
+        await t.settled();
+        expect(answers()).toEqual([
+            "answer 8600 3",
+            "answer 8500 1",
+            "answer 8500 3",
+        ]);
+        expect(await t.loadAnswers()).toEqual([]);
+        expect(
+            world().notices.filter((n) => n.text.startsWith("gp85:")),
+        ).toHaveLength(1);
     });
 
     it("skips a buried stub's answer with a warning, and sends the next", async () => {
@@ -210,6 +260,26 @@ describe("forwarding", () => {
         await t.settled();
         expect(answers()).toEqual([]);
         expect(await t.loadAnswers()).toHaveLength(1);
+    });
+
+    it("waits with every review's answer while signed in to another account", async () => {
+        setup([due(87), due(88)]);
+        world().userId = 2;
+        await t.saveAnswer({ reviewId: 870, grade: 3, at: NOW });
+        await t.saveAnswer({ reviewId: 880, grade: 3, at: NOW + 1 });
+        await t.settled();
+        expect(answers()).toEqual([]);
+        expect(await t.loadAnswers()).toHaveLength(2);
+    });
+
+    it("stops at one notice when Anki is down for several answers", async () => {
+        setup([due(89), due(94)]);
+        world().ankiDown = true;
+        await t.saveAnswer({ reviewId: 890, grade: 3, at: NOW });
+        await t.saveAnswer({ reviewId: 940, grade: 3, at: NOW + 1 });
+        await t.settled();
+        expect(await t.loadAnswers()).toHaveLength(2);
+        expect(notices().match(/Answer not sent/g)).toHaveLength(1);
     });
 
     it("drops an answer for an item that isn't bridged", async () => {

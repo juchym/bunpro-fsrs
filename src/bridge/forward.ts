@@ -49,10 +49,7 @@ import {
     type StoredAnswer,
 } from "@/storage";
 import { notify } from "@/ui/notice";
-import { messageOf, plural } from "@/util";
-
-/** Older pending answers are dropped: Anki would date them now, not when given. */
-const PENDING_MAX_AGE_MS = 24 * 3600 * 1000;
+import { messageOf } from "@/util";
 
 let chain: Promise<void> = Promise.resolve();
 
@@ -150,52 +147,60 @@ interface Run {
 }
 
 /**
- * Forwards waiting answers, oldest first, until one has to wait. Call it
- * under the lock (afterAnswers).
+ * Forwards waiting answers. Each review's answers are a queue of their own,
+ * sent in order: one that has to wait holds up only its review's later
+ * answers. A problem for every answer (Anki unreachable, another Bunpro
+ * account) ends the flush. Call it under the lock (afterAnswers).
  */
 export async function flushPending(): Promise<void> {
     // A tab still running an older script version may have written the old list.
     await adoptLegacyAnswers();
-    const now = Date.now();
-    const stale = (await loadAnswers()).filter(
-        (a) => now - a.at > PENDING_MAX_AGE_MS,
-    );
-    if (stale.length > 0) {
-        notify(
-            "warn",
-            `Dropped ${plural(stale.length, "answer")} that couldn't reach Anki within a day.`,
-        );
-        for (const answer of stale) await deleteAnswer(answer);
-    }
     // One run per review: answers of several reviews may be interleaved in the
     // queue (found at the same moment), but each review is told and followed once.
     const runs = new Map<number, Run>();
+    // Reviews whose queue has to wait.
+    const held = new Set<number>();
     for (;;) {
-        const [next, ...after] = await loadAnswers();
+        const waiting = await loadAnswers();
+        const next = waiting.find((a) => !held.has(a.reviewId));
         if (!next) return;
         // The Bunpro item follows Anki, and the user is told, only after the
         // last waiting answer of the review: not after each of several.
-        const last = after.every((a) => a.reviewId !== next.reviewId);
+        const last = waiting.every(
+            (a) => a === next || a.reviewId !== next.reviewId,
+        );
         const run = runs.get(next.reviewId) ?? { grades: [] };
         runs.set(next.reviewId, run);
-        if (!(await forward(next, run, last))) return;
+        const outcome = await forward(next, run, last);
+        if (outcome === "stop") return;
+        if (outcome === "hold") {
+            held.add(next.reviewId);
+            continue;
+        }
         await deleteAnswer(next);
         if (last) runs.delete(next.reviewId);
     }
 }
 
-/** Sends one waiting answer to its stub; false if it should wait and be retried. */
+/**
+ * What became of a waiting answer: `done` (sent, or nothing to send it to),
+ * `hold` (the stub can't take it now: it and its review's later answers wait,
+ * the other reviews go on) or `stop` (a problem for every answer: the flush ends).
+ */
+type Outcome = "done" | "hold" | "stop";
+
+/** Sends one waiting answer to its stub. */
 async function forward(
     stored: StoredAnswer,
     run: Run,
     last: boolean,
-): Promise<boolean> {
+): Promise<Outcome> {
     const link = loadLink();
-    if (!link) return true;
+    if (!link) return "done";
     // Another account's answers don't belong to these stubs; this account's
-    // wait until it's signed in again (up to the usual day).
+    // wait until it's signed in again.
     if (await pausedForAccount(link, (text) => notify("warn", text)))
-        return false;
+        return "stop";
     const label = stored.grade === 3 ? "Good" : "Again";
     try {
         let stub = await findStubByReviewId(link, stored.reviewId);
@@ -213,21 +218,21 @@ async function forward(
             }
         }
         // Not bridged: nothing to send the answer to.
-        if (!stub) return true;
+        if (!stub) return "done";
         if (stub.newer) {
             // Kept, like a refused answer, in case the script is updated in time.
             notify(
                 "warn",
                 `${stub.name}: its bridge state was written by a newer version of this script, so ${label} wasn't sent. Update the script. Will retry.`,
             );
-            return false;
+            return "hold";
         }
         // An earlier send of this answer may have reached Anki after all.
         if (!(await recoverSending(stub, answerKey(stored)))) {
             // The stub's counts record an answer captured then or later: this
             // one went through already (a tab closed, or another tab sent it
             // before the waiting list caught up).
-            if ((stub.counts?.forwardedAt ?? 0) >= stored.at) return true;
+            if ((stub.counts?.forwardedAt ?? 0) >= stored.at) return "done";
             const answer: Answer = {
                 kind: "answer",
                 ...stored,
@@ -248,18 +253,18 @@ async function forward(
                         "warn",
                         `${stub.name}: the stub is ${applied.blocked} in Anki, so ${label} wasn't sent. Unsuspend or unbury it to keep it in step.`,
                     );
-                    return true;
+                    return "done";
                 }
                 notify(
                     "warn",
                     `${stub.name}: Anki refused ${label} (card open in Anki's reviewer?). Will retry.`,
                 );
-                return false;
+                return "hold";
             }
         }
         run.grades.push(stored.grade);
         if (last) await tell(stub, stored, run);
-        return true;
+        return "done";
     } catch (error) {
         notify(
             "warn",
@@ -267,7 +272,7 @@ async function forward(
                 ? `Answer not sent to Anki yet: ${error.message} It will be retried.`
                 : `Answer not sent to Anki yet: ${String(error)}`,
         );
-        return false;
+        return "stop";
     }
 }
 

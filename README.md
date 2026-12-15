@@ -52,7 +52,7 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
 ### Things to know
 
 - **Anki must be running.** Answers it can't take wait in bunpro.jp's IndexedDB
-  (even after you close the tab) and go through later, for up to a day. Clearing the
+  (even after you close the tab) and wait until Anki takes them. Clearing the
   site's data drops them; syncing then finds them as answers given elsewhere.
 - **Don't study the Bunpro deck in Anki:** the stubs only let FSRS schedule. Tune its
   preset as you like (steps, retention, parameters). Unbridged items keep Bunpro's own

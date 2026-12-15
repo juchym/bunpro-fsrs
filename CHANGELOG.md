@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Waiting answers are no longer dropped after a day. Before, they were dropped and then
+  found again by syncing as answers given elsewhere, with a less exact grade and a false
+  warning. Now they wait until Anki takes them. An answer that can't be sent for one item
+  (its stub was written by a newer script, or its card is open in Anki's reviewer) no
+  longer holds up the answers of other items.
 - Answers given on another device or browser within the last 24 hours (or the last
   session, if there was nothing in them) are now sent to Anki one by one, as given: a
   miss as Again, then Good, a correct answer as Good, using Bunpro's history. Before,

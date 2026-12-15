@@ -195,7 +195,7 @@ async function sync(
         (await loadAnswers()).some((p) => p.reviewId === stub.reviewId);
 
     // Asked once, and only if some stub has answers from elsewhere. Without
-    // it, the totals tell what they were (as for answers older than a day).
+    // it, the totals tell what they were.
     let history: Promise<HistoryEntry[]> | null = null;
     const historyOnce = () =>
         (history ??= fetchHistory().catch((error: unknown) => {
