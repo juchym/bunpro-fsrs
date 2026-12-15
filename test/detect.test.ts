@@ -50,6 +50,7 @@ function input(
         },
         review: review(rev),
         dueInAnki: false,
+        hasHistory: true,
         now: NOW,
         full: true,
         today: TODAY,
@@ -284,6 +285,64 @@ describe("answers given elsewhere", () => {
     });
     it("go through if Bunpro gave no time", () => {
         expect(asOf(null)).toBe("steps");
+    });
+});
+
+describe("a stub that is new in Anki", () => {
+    const fresh = { ...input().stub, queue: 0, due: 3 };
+    const reset = { streak: 0, timesStudied: 0, accuracy: 100 };
+    it("has its review reset, whatever the due dates say", () => {
+        const r = review();
+        expect(stepsOf(input({ stub: fresh }))).toEqual([
+            { kind: "ankiNew", review: r },
+        ]);
+        expect(
+            kinds(
+                input({ stub: fresh, dueInAnki: true }, { nextReview: null }),
+            ),
+        ).toEqual(["ankiNew"]);
+    });
+
+    it.each([
+        ["stage 0 but studied", { streak: 0, timesStudied: 3 }],
+        ["above stage 0 but never studied", { streak: 2, timesStudied: 0 }],
+    ])("has its review reset if it is %s", (_, rev) => {
+        expect(kinds(input({ stub: fresh }, rev))).toEqual(["ankiNew"]);
+    });
+
+    it("is a problem, not a reset, if it was never scheduled", () => {
+        expect(stepsOf(input({ stub: fresh, hasHistory: false }))).toEqual([
+            {
+                kind: "problem",
+                key: "10:unscheduled",
+                text: "Stub (its stub was never scheduled in Anki; unbridge it and bridge it again)",
+            },
+        ]);
+    });
+
+    it("is left alone if its review is reset already, and not parked", () => {
+        const past = { ...reset, nextReview: iso(NOW - HOUR) };
+        expect(
+            kinds(
+                input(
+                    { stub: { ...fresh, counts: { studied: 0, misses: 0 } } },
+                    past,
+                ),
+            ),
+        ).toEqual(["inStep"]);
+    });
+
+    it("records the counts of a review reset already", () => {
+        expect(kinds(input({ stub: fresh }, reset))).toEqual([
+            "counts",
+            "inStep",
+        ]);
+    });
+
+    it("takes answers found elsewhere first", () => {
+        expect(
+            kinds(input({ stub: fresh }, { timesStudied: 5, accuracy: 80 })),
+        ).toEqual(["answer"]);
     });
 });
 

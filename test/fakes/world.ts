@@ -34,8 +34,8 @@ interface Review {
     /** next_review in ms, or null. */
     next: number | null;
     studied: number;
-    /** Accuracy in whole percent (Bunpro truncates). */
-    acc: number;
+    /** Accuracy in whole percent (Bunpro truncates); null after a reset. */
+    acc: number | null;
     /** updated_at in ms; absent → not sent (the settle guard doesn't apply). */
     updated?: number | undefined;
 }
@@ -44,7 +44,7 @@ interface Stub {
     note: number;
     reviewId: number;
     gp: number;
-    /** Anki queue: 1 intraday (re)learning, 2 review, -1 suspended, … */
+    /** Anki queue: 0 new, 1 intraday (re)learning, 2 review, -1 suspended, … */
     queue: number;
     /** Day number, or epoch seconds for queue 1. */
     due: number;
@@ -101,7 +101,7 @@ export interface World {
     rounding: "daily" | "hourly";
     /** AnkiConnect not running. */
     ankiDown: boolean;
-    /** Review IDs whose set_streak fails (HTTP 500). */
+    /** Review IDs whose set_streak or reset fails (HTTP 500). */
     failSet: Set<number>;
     /** Card IDs whose answers Anki refuses. */
     refuse: Set<number>;
@@ -335,6 +335,8 @@ export interface ItemSpec {
     goodIvl?: number;
     deck?: number;
     model?: string;
+    /** A new card (queue 0) never scheduled, so with no review-log row. */
+    unscheduled?: boolean;
 }
 
 /** Items: review ID gp·10, card gp·100, note gp·100+1. */
@@ -375,6 +377,9 @@ export function setup(items: ItemSpec[]): void {
             deck: x.deck ?? 1,
             model: x.model ?? "Bunpro stub",
         });
+        // A card reset in Anki has history; setDueDate logged a row at creation.
+        if ((x.queue ?? 2) === 0 && !x.unscheduled)
+            w.reviewLog.push({ cardId: x.gp * 100, id: 1, ease: 0 });
     }
 }
 
@@ -448,6 +453,7 @@ interface BunproBody {
     action_type: string;
     review_ids: number[];
     new_streak: number;
+    deck_id: number | null;
 }
 interface AnkiParams {
     query: string;
@@ -611,6 +617,45 @@ export function bunpro(
         }
         return [200, {}];
     }
+    if (
+        path === "/reviews/update_via_action_type" &&
+        body.action_type === "reset"
+    ) {
+        const id = only(body.review_ids);
+        const [, gp] = only(body.reviewables);
+        if (body.deck_id !== null) return [422, null];
+        const r = w.reviews.get(gp);
+        if (!r || r.id !== id) return [404, null];
+        if (w.failSet.has(id)) return [500, null];
+        // The same review (same ID), at stage 0 and due at once.
+        Object.assign(r, {
+            streak: 0,
+            next: Date.now(),
+            studied: 0,
+            acc: null,
+        });
+        if (r.updated) r.updated = Date.now();
+        w.bunpro.push(`reset ${id}`);
+        const at = new Date(Date.now()).toISOString();
+        return [
+            200,
+            {
+                data: [
+                    {
+                        id: String(r.id),
+                        attributes: {
+                            streak: 0,
+                            next_review: at,
+                            started_studying_at: at,
+                            times_studied: 0,
+                            accuracy: null,
+                            complete: true,
+                        },
+                    },
+                ],
+            },
+        ];
+    }
     return [404, null];
 }
 
@@ -766,9 +811,17 @@ function v6(action: string, p: AnkiParams): unknown {
                 return [...w.stubs]
                     .filter(([, s]) => s.reviewId === Number(rid[1]))
                     .map(([c]) => c);
+            if (q.includes("(is:due OR is:new)"))
+                return all
+                    .filter(([, s]) => s.isDue || s.queue === 0)
+                    .map(([c]) => c);
             if (q.includes("is:due"))
                 return all.filter(([, s]) => s.isDue).map(([c]) => c);
-            if (q.includes("-is:new")) return all.map(([c]) => c);
+            if (q.includes("is:new"))
+                return all.filter(([, s]) => s.queue === 0).map(([c]) => c);
+            // Every active card of the note type (the full check).
+            if (/^mid:\d+ -is:suspended -is:buried$/.test(q))
+                return all.map(([c]) => c);
             throw new Error(`unexpected findCards ${q}`);
         }
         case "cardsInfo":
@@ -1010,10 +1063,27 @@ function v6(action: string, p: AnkiParams): unknown {
                 if (!s) continue;
                 s.queue = 2;
                 s.due = DAY0 + Number(p.days);
+                // Anki logs a manual reschedule with ease 0.
+                w.reviewLog.push({
+                    cardId: card,
+                    id: Math.max(Date.now(), (w.reviewLog.at(-1)?.id ?? 0) + 1),
+                    ease: 0,
+                });
                 if (s.factor === 0) s.factor = 2500;
             }
             w.anki.push(`due ${p.cards.join()} in ${p.days}`);
             return true;
+        case "forgetCards":
+            for (const card of p.cards) {
+                // As in Anki: back to the new queue, with a place, not a date.
+                const s = w.stubs.get(card);
+                if (!s) continue;
+                s.queue = 0;
+                s.due = 1;
+                s.isDue = false;
+            }
+            w.anki.push(`forget ${p.cards.join()}`);
+            return null;
         case "setSpecificValueOfCard": {
             if (!p.warning_check) return false; // ivl, reps and lapses are protected
             const s = stubOf(p.card);

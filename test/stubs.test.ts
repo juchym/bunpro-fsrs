@@ -504,6 +504,19 @@ describe("Anki's review log", () => {
         expect(await st.countReviewsSince(200, NOW)).toBe(1);
     });
 
+    it("tells which cards have any review-log row, ease 0 included", async () => {
+        setup([
+            { gp: 1, next: null },
+            { gp: 2, next: null },
+            { gp: 3, next: null },
+        ]);
+        log(100, NOW, 0);
+        log(300, NOW);
+        expect(await st.cardsWithReviews([100, 200, 300, 999])).toEqual(
+            new Set([100, 300]),
+        );
+    });
+
     it("counts none for a card Anki doesn't have", async () => {
         expect(await st.countReviewsSince(999, 0)).toBe(0);
     });

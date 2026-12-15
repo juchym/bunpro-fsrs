@@ -24,6 +24,8 @@ export interface DetectInput {
     /** Null if Bunpro has no review of the item. */
     review: ReviewState | null;
     dueInAnki: boolean;
+    /** Whether the stub's card has any review-log row (see cardsWithReviews). */
+    hasHistory: boolean;
     now: number;
     /** A full check: also looks ahead (PREEMPT_MS). */
     full: boolean;
@@ -45,7 +47,7 @@ const wantedAt = (
     stub.queue === 1 ? stub.due * 1000 : today && dayStarts(today, stub.due);
 
 export function detect(input: DetectInput): Plan {
-    const { stub, review, dueInAnki, now, full, today } = input;
+    const { stub, review, dueInAnki, hasHistory, now, full, today } = input;
     // Never overwrite what a newer version of this script wrote.
     if (stub.newer)
         return {
@@ -60,8 +62,9 @@ export function detect(input: DetectInput): Plan {
             text: `${stub.name} (not in your Bunpro reviews any more; unbridge it from its page if you removed it)`,
         };
     const steps: Step[] = [];
-    // Same item, new review (e.g. reset, or removed and added again; the
-    // account was checked): the stub follows it. The old review's counts
+    // Same item, new review id: the stub follows it. A safeguard for a case
+    // not seen in practice (reset and remove/re-add keep the id, checked
+    // 2026-12-15; the account was checked). The old review's counts
     // don't apply to the new one.
     const replaced = review.id !== stub.reviewId;
     if (replaced) steps.push({ kind: "reviewReplaced", reviewId: review.id });
@@ -91,8 +94,30 @@ export function detect(input: DetectInput): Plan {
         // The next check looks at due status.
         return { kind: "steps", steps };
     }
-    if (known?.studied !== counts.studied || known.misses !== counts.misses)
-        steps.push({ kind: "counts", counts });
+    const countsDiffer =
+        known?.studied !== counts.studied || known.misses !== counts.misses;
+
+    // New in Anki (queue 0; Anki's `is:new` searches card type 0): the card
+    // was reset, so the item isn't learned. A card given a due date by hand
+    // is a review card, not new. Anki has no date for it (`due` is its place
+    // in the new queue), so none of the due rules below apply.
+    if (stub.queue === 0) {
+        // Reset on Bunpro already (it's due there since): nothing to do.
+        if (review.streak === 0 && review.timesStudied === 0) {
+            if (countsDiffer) steps.push({ kind: "counts", counts });
+            steps.push({ kind: "inStep" });
+        } else if (!hasHistory) {
+            // Added, but the tab closed before it was scheduled: nobody reset
+            // it, and the item may well be learned. Never touch Bunpro for it.
+            steps.push({
+                kind: "problem",
+                key: `${review.id}:unscheduled`,
+                text: `${stub.name} (its stub was never scheduled in Anki; unbridge it and bridge it again)`,
+            });
+        } else steps.push({ kind: "ankiNew", review });
+        return { kind: "steps", steps };
+    }
+    if (countsDiffer) steps.push({ kind: "counts", counts });
 
     const wanted = wantedAt(stub, today);
     const next =

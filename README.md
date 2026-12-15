@@ -56,6 +56,9 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
 - **Don't study the Bunpro deck in Anki:** the stubs only let FSRS schedule. Tune its
   preset as you like (steps, retention, parameters). Unbridged items keep Bunpro's own
   schedule.
+- **To start a bridged item over, reset its card in Anki** (Browse → Cards → Reset). The
+  script resets the item on Bunpro (stage 0, due now). A reset on Bunpro alone is undone:
+  Anki's schedule wins at the next full check.
 - **Auto-bridged lessons ignore the deck's Default Progress Level.** The stub starts as
   a new card (Again for the write-up, Again per quiz miss, then Good) and the item moves
   to Anki's date. An item you bridge later starts from the stage Bunpro gave it.
@@ -95,8 +98,8 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
 - **Rare cases that can go wrong:** the tab closing or Anki failing right after Anki
   takes an answer sends it again; a relearning step longer than Anki's learn-ahead limit
   (20 min by default, 10 in the created preset) lets a sync move the item mid-wrap-up;
-  answers still waiting when Bunpro gives the item a new review (a reset, or removed
-  and added again) are dropped.
+  answers still waiting when Bunpro gives the item a new review id (not seen in
+  practice) are dropped.
 
 ## Upgrading from before 1.0
 

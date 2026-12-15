@@ -45,7 +45,7 @@ export interface LinkCheck {
     warnings: string[];
     /** Account check: stubs whose ReviewId is one of the user's reviews. */
     found: number;
-    /** Stubs whose item has a new review (reset, or re-added): syncing follows it. */
+    /** Stubs whose item has a new review (a safeguard: reset and remove/re-add keep the id, checked 2026-12-15): syncing follows it. */
     renewed: number;
     /** Stubs with no review for their item in this account. */
     missing: { noteId: number; name: string }[];

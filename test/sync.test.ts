@@ -1,4 +1,4 @@
-/** syncDue: Bunpro follows Anki one way, by three rules. */
+/** syncDue: Bunpro follows Anki one way, by four rules. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -838,5 +838,102 @@ describe("runs", () => {
         setup([{ gp: 51, due: DAY0 + 3, next: dayStart(DAY0 + 3) + H }]);
         const out = await t.full();
         expect(texts(out)).toContain("Nothing to change");
+    });
+});
+
+describe("rule 4: new in Anki → reset on Bunpro", () => {
+    const forgotten = { queue: 0, due: 1, streak: 6, next: NOW + 9 * D };
+
+    it.each(["quick", "full"] as const)(
+        "a %s check resets a forgotten stub once, counts and all",
+        async (kind) => {
+            setup([{ gp: 70, ...forgotten, counts: "10/2 1700000000000" }]);
+            const out = await t[kind]();
+            expect(texts(out)).toBe(
+                "gp70: new in Anki, so it was reset on Bunpro (stage 0, due now).",
+            );
+            expect(review(70)).toMatchObject({ streak: 0, studied: 0 });
+            expect(nextOf(70)).toBeLessThanOrEqual(Date.now());
+            expect(JSON.parse(stub(70).counts ?? "")).toEqual({
+                v: 1,
+                times_studied: 0,
+                misses: 0,
+                forwarded_at: new Date(1700000000000).toISOString(),
+            });
+            // At least: a refresh timer left by an earlier test in this file
+            // (real timers, 5.5 s) may add one while this one runs.
+            expect(world().refreshes).toBeGreaterThan(0);
+            // Reset and in step: nothing more to do.
+            world().bunpro.length = 0;
+            expect(texts(await t[kind]())).toBe(
+                kind === "full"
+                    ? "Nothing to change: Bunpro matches Anki for the bridged item."
+                    : "",
+            );
+            expect(world().bunpro).toEqual([]);
+            expect(stub(70).queue).toBe(0);
+        },
+    );
+
+    it("resets a stub whose state field is empty", async () => {
+        setup([{ gp: 76, ...forgotten, counts: null }]);
+        await t.quick();
+        expect(review(76).streak).toBe(0);
+        expect(JSON.parse(stub(76).counts ?? "")).toEqual({
+            v: 1,
+            times_studied: 0,
+            misses: 0,
+        });
+    });
+
+    it("sums several into one notice", async () => {
+        setup([
+            { gp: 71, ...forgotten },
+            { gp: 72, ...forgotten },
+        ]);
+        const out = await t.quick();
+        expect(out).toHaveLength(1);
+        expect(texts(out)).toBe(
+            "2 items new in Anki, so reset on Bunpro (stage 0, due now): gp71, gp72.",
+        );
+    });
+
+    it("leaves an item that is reset on Bunpro already, noting its counts", async () => {
+        setup([
+            {
+                gp: 73,
+                queue: 0,
+                due: 1,
+                streak: 0,
+                studied: 0,
+                next: NOW - H,
+                counts: "3/1",
+            },
+        ]);
+        const out = await t.quick();
+        expect(world().bunpro).toEqual([]);
+        expect(texts(out)).toBe("");
+        expect(JSON.parse(stub(73).counts ?? "")).toMatchObject({
+            times_studied: 0,
+            misses: 0,
+        });
+    });
+
+    it("doesn't touch Bunpro for a stub that was never scheduled", async () => {
+        setup([{ gp: 75, ...forgotten, unscheduled: true }]);
+        const out = await t.quick();
+        expect(world().bunpro).toEqual([]);
+        expect(review(75).streak).toBe(6);
+        expect(texts(out)).toBe(
+            "Not synced: gp75 (its stub was never scheduled in Anki; unbridge it and bridge it again)",
+        );
+    });
+
+    it("leaves a stub whose answers are waiting", async () => {
+        setup([{ gp: 74, ...forgotten }]);
+        t.saveAnswer({ reviewId: 740, grades: [3], at: NOW });
+        world().refuse.add(7400); // so it stays waiting
+        await t.quick();
+        expect(world().bunpro).toEqual([]);
     });
 });

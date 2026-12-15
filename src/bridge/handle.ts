@@ -5,10 +5,11 @@
 import { anki } from "@/anki/connect";
 import { countsOf, type Stub, writeCounts } from "@/anki/stubs";
 import type { ItemRef } from "@/bunpro/items";
-import { setStreak } from "@/bunpro/streak";
+import { resetReview, setStreak } from "@/bunpro/streak";
 
 import type {
     AnkiDue,
+    AnkiNew,
     BunproDue,
     FoundAnswer,
     Problem,
@@ -91,6 +92,20 @@ export async function handleFoundAnswer(
 /** Lowers the item one stage, which makes it due on Bunpro at once. */
 export const handleAnkiDue = (event: AnkiDue): Promise<void> =>
     setStreak(event.review.id, event.review.streak - 1);
+
+/** Resets the item on Bunpro (stage 0, due now) and the stub's counts to match; keeps `forwardedAt`. */
+export async function handleAnkiNew(
+    stub: Stub,
+    item: ItemRef,
+    event: AnkiNew,
+): Promise<void> {
+    await resetReview(event.review.id, item);
+    await writeCounts(stub.noteId, {
+        studied: 0,
+        misses: 0,
+        forwardedAt: stub.counts?.forwardedAt,
+    });
+}
 
 /** Re-parks the item to Anki's due date; the entry for the moved list. */
 export async function handleBunproDue(

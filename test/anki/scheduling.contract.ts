@@ -226,12 +226,17 @@ scenario(
         const reviews = await anki.call<
             Record<string, { id: number; ease: number }[]>
         >("getReviewsOfCards", { cards: [card] });
-        // Anki may also log how the card got its due date: the rows since
-        // `before` are the answers.
-        const rows = (reviews[card] ?? []).filter((row) => row.id >= before);
+        // Anki also logs how the card got its due date (ease 0, maybe in the
+        // same millisecond): the rows since `before` that are answers.
+        const rows = (reviews[card] ?? []).filter(
+            (row) => row.id >= before && row.ease > 0,
+        );
         expect(rows.map((row) => row.ease)).toEqual([1, 3]);
-        // A second answer in the same millisecond gets the next ID.
-        for (const { id } of rows) expect(id).toBeLessThanOrEqual(after + 1);
+        // A row in the same millisecond as an earlier one gets the next ID,
+        // so an ID may run ahead of the clock by at most the card's rows.
+        const slack = (reviews[card] ?? []).length;
+        for (const { id } of rows)
+            expect(id).toBeLessThanOrEqual(after + slack);
         expect(rows[1]?.id).toBeGreaterThan(rows[0]?.id ?? Infinity);
     },
 );
@@ -242,3 +247,44 @@ scenario("getReviewsOfCards of an unknown card gives no rows", async (anki) => {
         [card]: [],
     });
 });
+
+scenario(
+    "forgetCards makes a card new: found by is:new, not is:due; setDueDate undoes it",
+    async (anki) => {
+        const { card } = await reviewCard(anki, 0);
+        const find = (query: string) =>
+            anki.call<number[]>("findCards", { query });
+        const info = async () =>
+            (await anki.call<CardInfo[]>("cardsInfo", { cards: [card] }))[0];
+
+        await anki.call("forgetCards", { cards: [card] });
+        expect(await find("is:new")).toContain(card);
+        expect(await find("is:due")).not.toContain(card);
+        expect(await find("(is:due OR is:new)")).toContain(card);
+        expect(await info()).toMatchObject({ queue: 0, type: 0 });
+
+        // A date given by hand makes it a review card again, not new.
+        await anki.call("setDueDate", { cards: [card], days: "3" });
+        expect(await find("is:new")).not.toContain(card);
+        expect(await info()).toMatchObject({ queue: 2, type: 2 });
+    },
+);
+
+scenario(
+    "a card has no review-log rows until setDueDate, and keeps them after forgetCards",
+    async (anki) => {
+        const { card } = await newCard(anki);
+        const rows = async () =>
+            (
+                await anki.call<Record<string, { ease: number }[]>>(
+                    "getReviewsOfCards",
+                    { cards: [card] },
+                )
+            )[String(card)] ?? [];
+        expect(await rows()).toEqual([]);
+        await anki.call("setDueDate", { cards: [card], days: "3" });
+        expect((await rows()).map((r) => r.ease)).toEqual([0]);
+        await anki.call("forgetCards", { cards: [card] });
+        expect((await rows()).length).toBeGreaterThanOrEqual(1);
+    },
+);

@@ -266,7 +266,7 @@ export async function writeCounts(
 export interface Stub extends ReturnType<typeof stubFields> {
     noteId: number;
     cardId: number;
-    /** Anki's queue: 1 an intraday step, 2 review, 3 interday step, < 0 suspended or buried. */
+    /** Anki's queue: 0 new, 1 an intraday step, 2 review, 3 interday step, < 0 suspended or buried. */
     queue: number;
     /** A day number, or epoch seconds for an intraday step (queue 1). */
     due: number;
@@ -564,6 +564,24 @@ export async function countReviewsSince(
     return Object.values(reviews)
         .flat()
         .filter((review) => review.id >= at && review.ease > 0).length;
+}
+
+/**
+ * Which of the cards have any review-log row at all, ease 0 included (Anki logs
+ * a manual reschedule, setDueDate, that way). A card added but never scheduled
+ * has none: it tells a stub orphaned at creation from one reset in Anki.
+ */
+export async function cardsWithReviews(
+    cardIds: number[],
+): Promise<Set<number>> {
+    const reviews = await anki<Record<string, unknown[]>>("getReviewsOfCards", {
+        cards: cardIds,
+    });
+    return new Set(
+        Object.entries(reviews)
+            .filter(([, rows]) => rows.length > 0)
+            .map(([cardId]) => Number(cardId)),
+    );
 }
 
 /** A card's state after an answer. */

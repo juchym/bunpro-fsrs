@@ -1,5 +1,5 @@
 /**
- * Syncing Bunpro to Anki, one way, by three rules:
+ * Syncing Bunpro to Anki, one way, by four rules:
  *
  * 1. Due in Anki → reviewable on Bunpro now: lower the item one stage
  *    (lowering makes it due at once; tested 2026-12-04/11).
@@ -7,6 +7,7 @@
  * 3. Every Bunpro answer reaches Anki: answers the stub never got (given on
  *    another device or browser) show as higher Bunpro counts; they're answered
  *    in Anki first, late (Anki dates them now).
+ * 4. New in Anki (its card was reset) → reset on Bunpro too (stage 0, due now).
  *
  * These are the events in events.ts. For each stub, this reads both sides,
  * detect.ts (pure) decides which events it has, handle.ts carries them out,
@@ -19,16 +20,16 @@
  * coming before Anki's day starts (repark.ts), so rule 1 makes items due when
  * Anki's day begins.
  *
- * A quick check (every minute) looks at stubs due in Anki:
- * rules 3 and 1. A full check (on load and hourly, shared by all tabs) looks
- * at every stub: all three rules, and moves items Bunpro would release
+ * A quick check (every minute) looks at stubs due or new in Anki:
+ * rules 3, 4 and 1. A full check (on load and hourly, shared by all tabs) looks
+ * at every stub: all four rules, and moves items Bunpro would release
  * within the next 70 minutes before Anki wants them. Both run under the forwarding lock after
  * waiting answers are sent, and skip stubs whose answers are still waiting.
  * Suspended and buried stubs are left alone.
  */
 import { anki } from "@/anki/connect";
 import { STATE_FIELD, UPGRADE_HINT } from "@/anki/stub";
-import { ankiDay, readStubs, type Stub } from "@/anki/stubs";
+import { ankiDay, cardsWithReviews, readStubs, type Stub } from "@/anki/stubs";
 import { accountMismatch, pausedForAccount } from "@/bunpro/account";
 import { fetchReviewsFor, type ItemRef, itemKey } from "@/bunpro/items";
 import {
@@ -48,6 +49,7 @@ import type { Problem } from "./events";
 import { afterAnswers } from "./forward";
 import {
     handleAnkiDue,
+    handleAnkiNew,
     handleBunproDue,
     handleCounts,
     handleReplaced,
@@ -140,9 +142,10 @@ async function sync(
     const due = new Set(
         await anki<number[]>("findCards", { query: `${active} is:due` }),
     );
-    const cards = full
-        ? await anki<number[]>("findCards", { query: `${active} -is:new` })
-        : [...due];
+    // New stubs too: one reset in Anki resets its item on Bunpro (event 4).
+    const cards = await anki<number[]>("findCards", {
+        query: full ? active : `${active} (is:due OR is:new)`,
+    });
     // Recorded once Anki answered: a run cut short by a page load doesn't count.
     lastSyncRunAt.save(now);
     if (cards.length === 0) {
@@ -173,6 +176,12 @@ async function sync(
         fetchReviewsFor(stubs.map((stub) => stub.item)),
         full ? ankiDay().catch(() => null) : null,
     ]);
+    // Only a card with history can have been reset by the user.
+    const newCards = stubs.filter((s) => s.queue === 0).map((s) => s.cardId);
+    const scheduled =
+        newCards.length > 0
+            ? await cardsWithReviews(newCards)
+            : new Set<number>();
     const byItem = new Map(reviews.map((r) => [itemKey(r.item), r]));
     /**
      * An answer captured here is on its way to the stub: leave the stub to it
@@ -184,6 +193,7 @@ async function sync(
 
     const made: string[] = [];
     const moved: string[] = [];
+    const reset: string[] = [];
     const problems: Problem[] = [];
     let inStep = 0;
     const tell = (notice: Notice) => report(notice.level, notice.text);
@@ -198,6 +208,7 @@ async function sync(
                 stub,
                 review: byItem.get(itemKey(item)) ?? null,
                 dueInAnki: due.has(stub.cardId),
+                hasHistory: scheduled.has(stub.cardId),
                 now,
                 full,
                 today,
@@ -225,6 +236,10 @@ async function sync(
                         await handleAnkiDue(step);
                         made.push(stub.name);
                         break;
+                    case "ankiNew":
+                        await handleAnkiNew(stub, item, step);
+                        reset.push(stub.name);
+                        break;
                     case "bunproDue":
                         moved.push(await handleBunproDue(stub, item, step));
                         break;
@@ -250,7 +265,8 @@ async function sync(
 
     // Bunpro's review button and badge show the new due counts at once. Only
     // rules 1 and 2 change them: an item answered elsewhere wasn't due anyway.
-    if (made.length > 0 || moved.length > 0) refreshDueCounts();
+    if (made.length > 0 || moved.length > 0 || reset.length > 0)
+        refreshDueCounts();
     if (made.length > 0) {
         const them = made.length === 1 ? "it" : "them";
         const hint = location.pathname.startsWith("/reviews")
@@ -268,6 +284,13 @@ async function sync(
             "ok",
             `Moved ${plural(moved.length, "item")} on Bunpro to Anki's due date (${moved.join("; ")}).`,
         );
+    if (reset.length > 0)
+        report(
+            "ok",
+            reset.length === 1
+                ? `${reset[0]}: new in Anki, so it was reset on Bunpro (stage 0, due now).`
+                : `${plural(reset.length, "item")} new in Anki, so reset on Bunpro (stage 0, due now): ${reset.join(", ")}.`,
+        );
     // Automatic runs report each problem once; a manual run lists them all.
     const warned = new Set(reportedProblems.load());
     const shown = manual
@@ -277,7 +300,13 @@ async function sync(
         report("warn", `Not synced: ${shown.map((p) => p.text).join("; ")}`);
     // Only the current problems: a fixed one is reported again if it recurs.
     reportedProblems.save(problems.map((p) => p.key));
-    if (manual && made.length === 0 && moved.length === 0 && shown.length === 0)
+    if (
+        manual &&
+        made.length === 0 &&
+        moved.length === 0 &&
+        reset.length === 0 &&
+        shown.length === 0
+    )
         report(
             "ok",
             `Nothing to change: Bunpro matches Anki for ${inStep === 1 ? "the bridged item" : `all ${inStep} bridged items`}.`,

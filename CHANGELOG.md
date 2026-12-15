@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A bridged item can be started over from Anki: reset its stub card there (Browse → Cards →
+  Reset) and the script resets the item on Bunpro (stage 0, due now). Before, a new stub
+  was ignored and the item kept its old stage and schedule.
 - An answer is no longer sent to Anki twice when Anki's reply is lost, the tab closes
   mid-send, or recording the counts fails. Each send leaves a marker in Tampermonkey's
   storage until it's settled; a leftover marker is checked against Anki's review log
