@@ -261,6 +261,17 @@ async function forward(
     }
 }
 
+/** The grades of answers sent, as "Good; Again, Good": a miss is Again, then Good for its wrap-up. */
+function told(grades: readonly (1 | 3)[]): string {
+    const answers: string[] = [];
+    for (let i = 0; i < grades.length; i++) {
+        const miss = grades[i] === 1;
+        answers.push(miss ? "Again, Good" : "Good");
+        if (miss) i++;
+    }
+    return answers.join("; ");
+}
+
 /**
  * Follows the last answer of a run on Bunpro, and tells the user what the run
  * did, by where it came from: given here, found by syncing, or a lesson.
@@ -284,16 +295,22 @@ async function tell(stub: Stub, last: StoredAnswer, run: Run): Promise<void> {
             `${stub.name}: new lesson bridged, ${followed}`,
         );
     } else if (last.found) {
-        const { answered } = last.found;
-        const collapsed = answered > 1;
-        // Syncing's own answers: a miss is Again, then Good for its wrap-up.
+        const { answered, fromHistory } = last.found;
+        // Answers Bunpro's history doesn't reach are known by the totals only.
+        const older = answered - fromHistory;
+        const collapsed = older > 1;
+        // Without history a miss is Again, then Good for its wrap-up.
         const given =
             run.grades.length > 1
                 ? "a miss: Again, then Good for its wrap-up"
                 : label;
+        const how =
+            fromHistory === 0
+                ? `${collapsed ? " as one" : ""} (${given})${collapsed ? ": their order is unknown" : ""}`
+                : ` (${told(run.grades)})${collapsed ? `; the oldest ${older} of them as one, their order is unknown` : ""}`;
         notify(
             collapsed || followFailed ? "warn" : "ok",
-            `${stub.name}: ${answered === 1 ? "an answer" : `${answered} answers`} from another device sent to Anki${collapsed ? ` as one (${given}): their order is unknown` : ` (${given})`}. ${followed}`,
+            `${stub.name}: ${answered === 1 ? "an answer" : `${answered} answers`} from another device sent to Anki${how}. ${followed}`,
         );
     } else {
         notify(followFailed ? "warn" : "ok", `${stub.name}: ${followed}`);

@@ -150,10 +150,25 @@ export interface World {
     /** Raw records added to every hydrate reply; `hydrateReply` replaces it. */
     hydrateExtra: unknown[];
     hydrateReply: unknown;
+    /** Answers given elsewhere, as Bunpro's history lists them (see answeredElsewhere). */
+    history: HistoryRecord[];
+    /** How many times either history route was asked. */
+    historyFetches: number;
+    /** The history routes' reply as given, instead of the history. */
+    historyReply: unknown;
     /** Bunpro's items, by type and slug (/reviewables/...). */
     items: BunproItem[];
     /** Bunpro's decks, by deck code. */
     bunproDecks: Record<string, BunproDeck>;
+}
+
+interface HistoryRecord {
+    reviewId: number;
+    /** The hour Bunpro files it under, ms. */
+    hour: number;
+    correct: boolean;
+    /** Order of giving it. */
+    seq: number;
 }
 
 /** fsrs-rs FSRS6_DEFAULT_PARAMETERS: a preset's FSRS-6 parameters. */
@@ -288,6 +303,9 @@ export function resetWorld(): World {
         failPaths: new Map(),
         hydrateExtra: [],
         hydrateReply: undefined,
+        history: [],
+        historyFetches: 0,
+        historyReply: undefined,
         items: [],
         bunproDecks: {},
     };
@@ -295,6 +313,58 @@ export function resetWorld(): World {
 }
 
 export const world = () => globalThis.__world;
+
+/**
+ * An answer given elsewhere to the review of `gp`, `hoursAgo` hours before
+ * now (a miss is one entry with its wrap-up, as Bunpro lists it).
+ */
+export function answeredElsewhere(
+    gp: number,
+    hoursAgo: number,
+    correct: boolean,
+): void {
+    const w = world();
+    w.history.push({
+        reviewId: gp * 10,
+        hour: Math.floor(Date.now() / H) * H - hoursAgo * H,
+        correct,
+        seq: w.history.length,
+    });
+}
+
+/** Bunpro's order: hour descending; in an hour the misses, then the correct ones, newest first. */
+const historyOrder = (a: HistoryRecord, b: HistoryRecord) =>
+    b.hour - a.hour || Number(a.correct) - Number(b.correct) || b.seq - a.seq;
+
+/** `/summary/last_24_hours` and `/summary/last_session`. */
+function bunproHistory(route: string): [number, unknown] {
+    const w = world();
+    w.historyFetches++;
+    if (w.historyReply !== undefined) return [200, w.historyReply];
+    const newest = Math.max(...w.history.map((r) => r.hour));
+    const shown = w.history.filter((r) =>
+        route === "last_24_hours"
+            ? Date.now() - r.hour < 24 * H
+            : r.hour === newest,
+    );
+    const stamp = (hour: number) =>
+        `${new Date(hour).toISOString().slice(0, 13).replace("T", " ")}:00:00 +0000`;
+    return [
+        200,
+        {
+            history_objects: shown.sort(historyOrder).map((r) => ({
+                id: r.reviewId,
+                type: "review",
+                status: r.correct,
+                time: stamp(r.hour),
+                study_question: {},
+                reviewable: {},
+            })),
+            review_sessions: [],
+            next_review: null,
+        },
+    ];
+}
 
 /** Runs `act` just before the `n`th hydrate request from now (1: the next). */
 export function atHydrate(n: number, act: () => void): void {
@@ -512,10 +582,14 @@ export function bunpro(
         "/user/advanced_settings": "GET",
         "/reviews/hydrate_reviewables": "POST",
         "/reviews/update_via_action_type": "PATCH",
+        "/summary/last_24_hours": "GET",
+        "/summary/last_session": "GET",
     }[path];
     if (expected && method !== expected) return [405, null];
     const failure = w.failPaths.get(path.split("?")[0] ?? path);
     if (failure !== undefined) return [failure, null];
+    const summary = /^\/summary\/(last_24_hours|last_session)$/.exec(path);
+    if (summary) return bunproHistory(summary[1] ?? "");
     const item =
         /^\/reviewables\/(grammar_point|vocab)\/([^?]+)\?locale=en$/.exec(path);
     if (item) {

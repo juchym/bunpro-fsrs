@@ -7,7 +7,8 @@
  * 3. Every Bunpro answer reaches Anki: answers the stub never got (given on
  *    another device or browser) show as higher Bunpro counts; they're queued
  *    like answers given here and sent to Anki first, late (Anki dates them
- *    now).
+ *    now). Bunpro's history of the last 24 hours gives each answer as it was
+ *    given; older ones are inferred from the counts.
  * 4. New in Anki (its card was reset) → reset on Bunpro too (stage 0, due now).
  *
  * These are the events in events.ts. For each stub, this reads both sides,
@@ -32,6 +33,7 @@ import { anki } from "@/anki/connect";
 import { STATE_FIELD, UPGRADE_HINT } from "@/anki/stub";
 import { ankiDay, cardsWithReviews, readStubs, type Stub } from "@/anki/stubs";
 import { accountMismatch, pausedForAccount } from "@/bunpro/account";
+import { fetchHistory, type HistoryEntry } from "@/bunpro/history";
 import { fetchReviewsFor, type ItemRef, itemKey } from "@/bunpro/items";
 import {
     type AnkiLink,
@@ -192,6 +194,15 @@ async function sync(
     const waiting = (stub: Stub) =>
         loadAnswers().some((p) => p.reviewId === stub.reviewId);
 
+    // Asked once, and only if some stub has answers from elsewhere. Without
+    // it, the totals tell what they were (as for answers older than a day).
+    let history: Promise<HistoryEntry[]> | null = null;
+    const historyOnce = () =>
+        (history ??= fetchHistory().catch((error: unknown) => {
+            console.warn("[bunpro-fsrs] couldn't read Bunpro's history", error);
+            return [];
+        }));
+
     const made: string[] = [];
     const moved: string[] = [];
     const reset: string[] = [];
@@ -228,7 +239,7 @@ async function sync(
                         await handleCounts(stub, step);
                         break;
                     case "found":
-                        handleFoundAnswers(step);
+                        handleFoundAnswers(step, await historyOnce());
                         break;
                     case "ankiDue":
                         await handleAnkiDue(step);

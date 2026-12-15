@@ -257,19 +257,19 @@ describe("answers given elsewhere", () => {
             {
                 kind: "found",
                 reviewId: 10,
-                missed: false,
+                misses: 0,
                 answered: 1,
                 review: review(elsewhere),
             },
         ]);
     });
-    it("count the misses", () => {
+    it("count how far the misses rose", () => {
         const i = input({}, { timesStudied: 6, accuracy: 50 });
         expect(stepsOf(i)).toEqual([
             {
                 kind: "found",
                 reviewId: 10,
-                missed: true,
+                misses: 2,
                 answered: 2,
                 review: review({ timesStudied: 6, accuracy: 50 }),
             },

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Answers given on another device or browser within the last 24 hours (or the last
+  session, if there was nothing in them) are now sent to Anki one by one, as given: a
+  miss as Again, then Good, a correct answer as Good, using Bunpro's history. Before,
+  all of them reached Anki as one answer. Answers older than that, and any case where
+  the history can't be read, are still sent as one, worked out from the totals. The
+  notice lists what was sent.
 - Answers found by syncing (given on another device) and a new lesson's answers now wait
   in the same queue as answers given here, one grade at a time: if Anki is closed or
   refuses one, it's retried on the next sync or page load, and a closed tab loses nothing.

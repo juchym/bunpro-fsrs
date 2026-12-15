@@ -139,7 +139,7 @@ describe("waiting answers", () => {
         ]);
     });
 
-    it("keep what syncing found: Bunpro's state and how many answers", () => {
+    it("keep what syncing found: Bunpro's state, its hour and how many answers", () => {
         const review = {
             id: 10,
             item: { type: "Vocab" as const, id: 1 },
@@ -155,10 +155,18 @@ describe("waiting answers", () => {
             grade: 3,
             at: 1,
             review,
-            found: { answered: 2 },
+            answeredHour: 5,
+            found: { answered: 2, fromHistory: 1 },
         });
         expect(st.loadAnswers()).toEqual([
-            { reviewId: 10, grade: 3, at: 1, review, found: { answered: 2 } },
+            {
+                reviewId: 10,
+                grade: 3,
+                at: 1,
+                review,
+                answeredHour: 5,
+                found: { answered: 2, fromHistory: 1 },
+            },
         ]);
     });
 

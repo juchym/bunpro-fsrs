@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+    answeredElsewhere,
     atHydrate,
     D,
     DAY0,
@@ -380,6 +381,269 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         const found = world().notices.find((n) => n.text.includes("2 answers"));
         expect(found?.kind).toBe("warn");
         expect(found?.text).toContain("as one (Good): their order is unknown");
+    });
+
+    describe("with Bunpro's history", () => {
+        /** 10/1 on the stub; Bunpro now has `studied` answers and `misses` misses. */
+        const elsewhere = (gp: number, studied: number, misses: number) =>
+            setup([
+                {
+                    gp,
+                    studied,
+                    acc: Math.floor(100 * (1 - misses / studied)),
+                    counts: "10/1",
+                    due: DAY0 + 3,
+                    next: NOW + 3 * D,
+                },
+            ]);
+
+        it("queues every answer as given, oldest first, and tells them", async () => {
+            elsewhere(20, 13, 2);
+            answeredElsewhere(20, 3, true);
+            answeredElsewhere(20, 2, false);
+            answeredElsewhere(20, 1, true);
+            await t.full();
+            expect(answers()).toEqual([
+                "answer 2000 3",
+                "answer 2000 1",
+                "answer 2000 3",
+                "answer 2000 3",
+            ]);
+            // Bunpro's exact counts with each, the order kept by the times.
+            expect(world().anki.filter((a) => a.startsWith("counts"))).toEqual(
+                [0, 1, 2, 3].map((i) => `counts 2001 13/2 ${NOW + i}`),
+            );
+            expect(notices()).toEqual([
+                expect.stringContaining(
+                    "gp20: 3 answers from another device sent to Anki (Good; Again, Good; Good). Good → review",
+                ),
+            ]);
+            expect(world().notices.map((n) => n.kind)).toEqual(["ok"]);
+            expect(world().bunpro).toEqual(["set 200 7"]);
+            expect(world().historyFetches).toBe(1);
+        });
+
+        it("keeps Bunpro's hour apart from the time that orders the answers", async () => {
+            elsewhere(20, 13, 2);
+            answeredElsewhere(20, 5, false);
+            answeredElsewhere(20, 2, true);
+            world().refuse.add(2000);
+            await t.full();
+            const hour = Math.floor(NOW / H) * H;
+            // The older answer, inferred, has no hour; only the last tells the count.
+            const waiting = [0, 1, 2, 3].map((i) =>
+                world().gm.get(`answer:200:${NOW + i}`),
+            );
+            expect(waiting).toMatchObject([
+                { grade: 3 },
+                { grade: 1, answeredHour: hour - 5 * H },
+                { grade: 3, answeredHour: hour - 5 * H },
+                {
+                    grade: 3,
+                    answeredHour: hour - 2 * H,
+                    found: { answered: 3, fromHistory: 2 },
+                },
+            ]);
+            for (const i of [0, 1, 2])
+                expect(waiting[i]).not.toHaveProperty("found");
+            expect(waiting[0]).not.toHaveProperty("answeredHour");
+        });
+
+        it("takes only the newest answers the stub lacks, of its own review", async () => {
+            elsewhere(20, 11, 1);
+            answeredElsewhere(20, 3, false);
+            answeredElsewhere(20, 2, true);
+            answeredElsewhere(21, 1, false);
+            await t.full();
+            expect(answers()).toEqual(["answer 2000 3"]);
+            expect(notices()).toEqual([
+                expect.stringContaining(
+                    "gp20: an answer from another device sent to Anki (Good).",
+                ),
+            ]);
+        });
+
+        it("infers the older answers the history doesn't reach, placed first, with a warning", async () => {
+            elsewhere(20, 13, 2);
+            answeredElsewhere(20, 1, true);
+            await t.full();
+            expect(answers()).toEqual([
+                "answer 2000 1",
+                "answer 2000 3",
+                "answer 2000 3",
+            ]);
+            const found = world().notices.find((n) =>
+                n.text.includes("3 answers"),
+            );
+            expect(found?.kind).toBe("warn");
+            expect(found?.text).toContain(
+                "(Again, Good; Good); the oldest 2 of them as one, their order is unknown",
+            );
+        });
+
+        it("infers an older Good when the history has the misses the totals counted", async () => {
+            elsewhere(20, 13, 2);
+            answeredElsewhere(20, 1, false);
+            await t.full();
+            expect(answers()).toEqual([
+                "answer 2000 3",
+                "answer 2000 1",
+                "answer 2000 3",
+            ]);
+        });
+
+        it("trusts the history over totals that count fewer misses", async () => {
+            elsewhere(20, 13, 1);
+            answeredElsewhere(20, 1, false);
+            await t.full();
+            expect(answers()).toEqual([
+                "answer 2000 3",
+                "answer 2000 1",
+                "answer 2000 3",
+            ]);
+        });
+
+        it("trusts the history over totals that count a miss it doesn't have", async () => {
+            elsewhere(20, 11, 2);
+            answeredElsewhere(20, 1, true);
+            await t.full();
+            expect(answers()).toEqual(["answer 2000 3"]);
+        });
+
+        it("doesn't warn for one older answer inferred", async () => {
+            elsewhere(20, 12, 1);
+            answeredElsewhere(20, 1, true);
+            await t.full();
+            expect(answers()).toEqual(["answer 2000 3", "answer 2000 3"]);
+            expect(world().notices.map((n) => n.kind)).toEqual(["ok"]);
+        });
+
+        it("reads the last session when the last 24 hours have nothing", async () => {
+            elsewhere(20, 11, 2);
+            answeredElsewhere(20, 30, true);
+            await t.full();
+            // The totals alone would have said a miss.
+            expect(answers()).toEqual(["answer 2000 3"]);
+            expect(world().historyFetches).toBe(2);
+        });
+
+        it("goes by the totals for what the last session doesn't reach", async () => {
+            elsewhere(20, 12, 2);
+            answeredElsewhere(20, 30, true);
+            await t.full();
+            expect(answers()).toEqual([
+                "answer 2000 1",
+                "answer 2000 3",
+                "answer 2000 3",
+            ]);
+        });
+
+        it("asks once for all the stubs found, and not when there is nothing to find", async () => {
+            setup([
+                {
+                    gp: 20,
+                    studied: 11,
+                    acc: 90,
+                    counts: "10/1",
+                    due: DAY0 + 3,
+                    next: NOW + 3 * D,
+                },
+                {
+                    gp: 21,
+                    studied: 11,
+                    acc: 90,
+                    counts: "10/1",
+                    due: DAY0 + 3,
+                    next: NOW + 3 * D,
+                },
+                {
+                    gp: 22,
+                    studied: 10,
+                    acc: 90,
+                    due: DAY0 + 3,
+                    next: NOW + 3 * D,
+                },
+            ]);
+            answeredElsewhere(20, 1, true);
+            answeredElsewhere(21, 1, true);
+            await t.full();
+            expect(answers()).toEqual(["answer 2000 3", "answer 2100 3"]);
+            expect(world().historyFetches).toBe(1);
+        });
+
+        it("doesn't ask when no stub has answers elsewhere", async () => {
+            setup([{ gp: 22, due: DAY0 + 3, next: NOW + 3 * D }]);
+            await t.full();
+            expect(world().historyFetches).toBe(0);
+        });
+
+        describe.each([
+            [
+                "fails",
+                () => world().failPaths.set("/summary/last_24_hours", 500),
+            ],
+            ["isn't history", () => (world().historyReply = { oops: 1 })],
+            [
+                "has a time it can't read",
+                () =>
+                    (world().historyReply = {
+                        history_objects: [
+                            { id: 200, status: true, time: "noon" },
+                        ],
+                    }),
+            ],
+            [
+                "has a time that isn't one",
+                () =>
+                    (world().historyReply = {
+                        history_objects: [
+                            {
+                                id: 200,
+                                status: true,
+                                time: "2026-13-45 99:00:00 +0000",
+                            },
+                        ],
+                    }),
+            ],
+        ])("when the history %s", (_, spoil) => {
+            it("goes by the totals, warns once and carries on", async () => {
+                const warn = vi
+                    .spyOn(console, "warn")
+                    .mockImplementation(() => {});
+                setup([
+                    {
+                        gp: 20,
+                        studied: 12,
+                        acc: 82,
+                        counts: "10/1",
+                        due: DAY0 + 3,
+                        next: NOW + 3 * D,
+                    },
+                    {
+                        gp: 21,
+                        studied: 11,
+                        acc: 90,
+                        counts: "10/1",
+                        due: DAY0 + 3,
+                        next: NOW + 3 * D,
+                    },
+                ]);
+                answeredElsewhere(20, 1, true);
+                spoil();
+                await t.full();
+                expect(answers()).toEqual([
+                    "answer 2000 1",
+                    "answer 2100 3",
+                    "answer 2000 3",
+                ]);
+                expect(notices()).toContainEqual(
+                    expect.stringContaining(
+                        "gp20: 2 answers from another device sent to Anki as one",
+                    ),
+                );
+                expect(warn).toHaveBeenCalledTimes(1);
+            });
+        });
     });
 
     it("waits until the review has been unchanged on Bunpro for two minutes", async () => {

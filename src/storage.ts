@@ -93,8 +93,19 @@ const StoredAnswerSchema = z.object({
      * capturing tab saw them, so any tab sending it can bridge the lesson.
      */
     lesson: z.optional(LessonSchema),
-    /** For the last answer of a group found by syncing: how many Bunpro answers it stands for. */
-    found: z.optional(z.object({ answered: z.number() })),
+    /**
+     * For an answer found by syncing from Bunpro's history: the hour Bunpro
+     * files it under (ms). Never used as `at`, which sorts the queue and
+     * says what was sent already.
+     */
+    answeredHour: z.optional(z.number()),
+    /**
+     * For the last answer of a group found by syncing: how many Bunpro
+     * answers it stands for, and how many of those came from its history.
+     */
+    found: z.optional(
+        z.object({ answered: z.number(), fromHistory: z.number() }),
+    ),
 });
 /** An answer not yet taken by Anki (see forwardAnswer). */
 export type StoredAnswer = Omit<z.infer<typeof StoredAnswerSchema>, "v">;

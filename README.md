@@ -78,10 +78,14 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
     corrects the rest. Late dates are noise for FSRS's optimizer, though, so prefer the
     browser if most of your answers would be late.
 
-- **Misses from elsewhere are estimated** as answers × (1 − accuracy), as Bunpro
-  doesn't record them: exact up to 100 answers to an item, now and then wrong past
-  that. A miss reaches Anki as Again, then Good for its wrap-up, as in the browser.
-  Several answers between syncs reach Anki as one.
+- **Answers from elsewhere are sent as given** if they're in Bunpro's history, which
+  covers the last 24 hours (or, if there was nothing in them, the last session). Each
+  reaches Anki as its own answer: a miss as Again, then Good for its wrap-up, as in the
+  browser. Within one hour the history lists misses before correct answers, so a miss
+  and a correct answer from the same hour may reach Anki in the wrong order. Older
+  answers aren't in the history: their misses are estimated as answers × (1 −
+  accuracy), exact up to 100 answers to an item and now and then wrong past that, and
+  they reach Anki as one answer (Again, then Good if any was a miss; Good otherwise).
 - **Timing.** An item due in Anki is due on Bunpro within a minute while a bunpro.jp tab
   is open (background tabs may check less often); until then, other devices show
   Bunpro's own schedule. The hourly full check also moves items Bunpro would bring back
