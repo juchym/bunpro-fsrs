@@ -1,7 +1,8 @@
 /**
- * Bunpro's history of answers: one entry per answer, a miss and its wrap-up
- * as one (checked 2026-12-15 against Anki's review log). It only reaches back
- * 24 hours, or to the last session if that is older.
+ * Bunpro's history of answers: review answers, a miss and its wrap-up as
+ * one (checked 2026-12-15 against Anki's review log), and self-study sentence
+ * answers, which have their own ids. Only the review answers are read. It only
+ * reaches back 24 hours, or to the last session if that is older.
  */
 import * as z from "@/schema";
 
@@ -19,7 +20,12 @@ export interface HistoryEntry {
 /** Both routes answer alike; `review_sessions` (XP and the like) isn't read. */
 const HistoryResponse = z.object({
     history_objects: z.array(
-        z.object({ id: z.number(), status: z.boolean(), time: z.string() }),
+        z.object({
+            id: z.number(),
+            type: z.string(),
+            status: z.boolean(),
+            time: z.string(),
+        }),
     ),
 });
 
@@ -39,7 +45,11 @@ async function fetchHistoryOf(route: string): Promise<HistoryEntry[]> {
     );
     if (!parsed.success)
         throw new BunproError("Bunpro's history has an unexpected format.");
-    return parsed.data.history_objects.map((o) => {
+    // Other types (self-study, and whatever Bunpro adds) have ids of their own.
+    const reviews = parsed.data.history_objects.filter(
+        (o) => o.type === "review",
+    );
+    return reviews.map((o) => {
         const hour = parseTime(o.time);
         if (hour === null)
             throw new BunproError("Bunpro's history has an unexpected time.");

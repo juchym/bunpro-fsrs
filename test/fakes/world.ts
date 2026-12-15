@@ -171,6 +171,8 @@ interface HistoryRecord {
     /** The hour Bunpro files it under, ms. */
     hour: number;
     correct: boolean;
+    /** What Bunpro calls the entry; a self-study answer has its own id sequence. */
+    type: string;
     /** Order of giving it. */
     seq: number;
 }
@@ -337,6 +339,23 @@ export function answeredElsewhere(
         reviewId: gp * 10,
         hour: Math.floor(Date.now() / H) * H - hoursAgo * H,
         correct,
+        type: "review",
+        seq: w.history.length,
+    });
+}
+
+/** A self-study sentence answer in the history, under its own `id`. */
+export function selfStudyAnswer(
+    id: number,
+    hoursAgo: number,
+    correct: boolean,
+): void {
+    const w = world();
+    w.history.push({
+        reviewId: id,
+        hour: Math.floor(Date.now() / H) * H - hoursAgo * H,
+        correct,
+        type: "self_study_review",
         seq: w.history.length,
     });
 }
@@ -350,11 +369,13 @@ function bunproHistory(route: string): [number, unknown] {
     const w = world();
     w.historyFetches++;
     if (w.historyReply !== undefined) return [200, w.historyReply];
-    const newest = Math.max(...w.history.map((r) => r.hour));
+    const recent = (r: HistoryRecord) => Date.now() - r.hour < 24 * H;
+    // Only read when the last 24 hours are empty, so the session is an older one.
+    const newest = Math.max(
+        ...w.history.filter((r) => !recent(r)).map((r) => r.hour),
+    );
     const shown = w.history.filter((r) =>
-        route === "last_24_hours"
-            ? Date.now() - r.hour < 24 * H
-            : r.hour === newest,
+        route === "last_24_hours" ? recent(r) : r.hour === newest,
     );
     const stamp = (hour: number) =>
         `${new Date(hour).toISOString().slice(0, 13).replace("T", " ")}:00:00 +0000`;
@@ -363,7 +384,7 @@ function bunproHistory(route: string): [number, unknown] {
         {
             history_objects: shown.sort(historyOrder).map((r) => ({
                 id: r.reviewId,
-                type: "review",
+                type: r.type,
                 status: r.correct,
                 time: stamp(r.hour),
                 study_question: {},

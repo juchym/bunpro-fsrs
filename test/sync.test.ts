@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
     answeredElsewhere,
+    selfStudyAnswer,
     atHydrate,
     D,
     DAY0,
@@ -527,6 +528,25 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
             expect(world().historyFetches).toBe(2);
         });
 
+        it("reads only review entries, not self-study answers with the same id", async () => {
+            elsewhere(20, 12, 1);
+            answeredElsewhere(20, 1, true);
+            // One with the id of this review (200), one with no review's.
+            selfStudyAnswer(200, 1, false);
+            selfStudyAnswer(99999, 2, false);
+            await t.full();
+            expect(answers()).toEqual(["answer 2000 3", "answer 2000 3"]);
+        });
+
+        it("reads the last session when the last 24 hours have only self-study answers", async () => {
+            elsewhere(20, 11, 2);
+            selfStudyAnswer(5, 1, true);
+            answeredElsewhere(20, 30, true);
+            await t.full();
+            expect(answers()).toEqual(["answer 2000 3"]);
+            expect(world().historyFetches).toBe(2);
+        });
+
         it("goes by the totals for what the last session doesn't reach", async () => {
             elsewhere(20, 12, 2);
             answeredElsewhere(20, 30, true);
@@ -584,11 +604,29 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
             ],
             ["isn't history", () => (world().historyReply = { oops: 1 })],
             [
+                "has an entry without a type",
+                () =>
+                    (world().historyReply = {
+                        history_objects: [
+                            {
+                                id: 200,
+                                status: true,
+                                time: "2026-12-15 19:00:00 +0000",
+                            },
+                        ],
+                    }),
+            ],
+            [
                 "has a time it can't read",
                 () =>
                     (world().historyReply = {
                         history_objects: [
-                            { id: 200, status: true, time: "noon" },
+                            {
+                                id: 200,
+                                type: "review",
+                                status: true,
+                                time: "noon",
+                            },
                         ],
                     }),
             ],
@@ -599,6 +637,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                         history_objects: [
                             {
                                 id: 200,
+                                type: "review",
                                 status: true,
                                 time: "2026-13-45 99:00:00 +0000",
                             },
