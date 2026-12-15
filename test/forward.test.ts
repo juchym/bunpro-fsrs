@@ -53,7 +53,7 @@ describe("forwarding", () => {
         t.forwardAnswer({ reviewId: 600, correct: true, at: NOW });
         await t.settled();
         expect(answers()).toEqual(["answer 6000 3"]);
-        expect(world().anki).toContain(`counts 6001 6/0 ${NOW}`);
+        expect(world().anki).toContain(`counts 6001 6/0`);
         expect(nextOf(60)).toBeGreaterThan(NOW);
         expect(await t.loadAnswers()).toEqual([]);
         const next = new Date(nextOf(60)).toLocaleDateString(undefined, {
@@ -76,7 +76,7 @@ describe("forwarding", () => {
         t.forwardAnswer({ reviewId: 610, correct: false, at: NOW });
         await t.settled();
         expect(answers()).toEqual(["answer 6100 1"]);
-        expect(world().anki).toContain(`counts 6101 6/1 ${NOW}`);
+        expect(world().anki).toContain(`counts 6101 6/1`);
         expect(world().bunpro).toEqual([]);
         expect(notices()).toMatch(/^gp61: Again → relearning, next step \S/);
     });
@@ -108,10 +108,7 @@ describe("forwarding", () => {
         world().failSet.add(620);
         t.forwardAnswer({ reviewId: 620, correct: true, at: NOW });
         await t.settled();
-        expect(world().anki).toEqual([
-            "answer 6200 3",
-            `counts 6201 6/0 ${NOW}`,
-        ]);
+        expect(world().anki).toEqual(["answer 6200 3", `counts 6201 6/0`]);
         expect(await t.loadAnswers()).toEqual([]);
     });
 
@@ -139,13 +136,15 @@ describe("forwarding", () => {
         expect(notices()).toContain("Will retry");
     });
 
-    it("doesn't resend an answer the stub's counts already record", async () => {
-        setup([{ ...due(65), counts: `6/0 ${NOW + 1000}` }]);
-        await t.saveAnswer({ reviewId: 650, grade: 3, at: NOW });
+    it("sends an answer given elsewhere earlier than one sent from this browser", async () => {
+        setup([due(65)]);
+        t.forwardAnswer({ reviewId: 650, correct: true, at: NOW });
         await t.settled();
-        expect(answers()).toEqual([]);
+        // Bunpro's history only tells the hour, so it can sort before the browser's answer.
+        await t.saveAnswer({ reviewId: 650, grade: 3, at: NOW - 25 * 60000 });
+        await t.settled();
+        expect(answers()).toEqual(["answer 6500 3", "answer 6500 3"]);
         expect(await t.loadAnswers()).toEqual([]);
-        expect(notices()).toBe("");
     });
 
     it("names the grade in what it says about a refused or blocked answer", async () => {

@@ -325,10 +325,10 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         ]);
         await t.full();
         expect(answers()).toEqual(["answer 2100 1", "answer 2100 3"]);
-        // Bunpro's exact counts with each, the order kept by the times.
+        // Bunpro's exact counts with each.
         expect(world().anki.filter((a) => a.startsWith("counts"))).toEqual([
-            `counts 2101 11/2 ${NOW}`,
-            `counts 2101 11/2 ${NOW + 1}`,
+            "counts 2101 11/2",
+            "counts 2101 11/2",
         ]);
         expect(notices()).toEqual([
             expect.stringContaining(
@@ -346,18 +346,18 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
             { gp: 29, studied: 11, acc: 90, ...found },
         ]);
         await t.full();
-        // Queued at the same moment, so the two items' answers are interleaved.
+        // Timed just before the same moment, so the two items' answers meet.
         expect(answers()).toEqual([
             "answer 2800 1",
-            "answer 2900 3",
             "answer 2800 3",
+            "answer 2900 3",
         ]);
         expect(notices()).toEqual([
             expect.stringContaining(
-                "gp29: an answer from another device sent to Anki (Good)",
+                "gp28: an answer from another device sent to Anki (a miss: Again, then Good for its wrap-up)",
             ),
             expect.stringContaining(
-                "gp28: an answer from another device sent to Anki (a miss: Again, then Good for its wrap-up)",
+                "gp29: an answer from another device sent to Anki (Good)",
             ),
         ]);
         expect(world().bunpro.filter((b) => b.startsWith("set 280"))).toEqual([
@@ -409,9 +409,9 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 "answer 2000 3",
                 "answer 2000 3",
             ]);
-            // Bunpro's exact counts with each, the order kept by the times.
+            // Bunpro's exact counts with each.
             expect(world().anki.filter((a) => a.startsWith("counts"))).toEqual(
-                [0, 1, 2, 3].map((i) => `counts 2001 13/2 ${NOW + i}`),
+                [0, 1, 2, 3].map(() => "counts 2001 13/2"),
             );
             expect(notices()).toEqual([
                 expect.stringContaining(
@@ -423,31 +423,30 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
             expect(world().historyFetches).toBe(1);
         });
 
-        it("keeps Bunpro's hour apart from the time that orders the answers", async () => {
+        it("times each answer by Bunpro's hour, the inferred one just before the oldest", async () => {
             elsewhere(20, 13, 2);
             answeredElsewhere(20, 5, false);
             answeredElsewhere(20, 2, true);
             world().refuse.add(2000);
             await t.full();
             const hour = Math.floor(NOW / H) * H;
-            // The older answer, inferred, has no hour; only the last tells the count.
+            // The older answer, inferred, has no hour: it sorts just before
+            // the oldest history answer. Only the last tells the count.
             const waiting = (await t.loadAnswers()).filter(
                 (a) => a.reviewId === 200,
             );
             expect(waiting).toMatchObject([
-                { at: NOW, grade: 3 },
-                { at: NOW + 1, grade: 1, answeredHour: hour - 5 * H },
-                { at: NOW + 2, grade: 3, answeredHour: hour - 5 * H },
+                { at: hour - 5 * H - 1, grade: 3 },
+                { at: hour - 5 * H + 1, grade: 1 },
+                { at: hour - 5 * H + 2, grade: 3 },
                 {
-                    at: NOW + 3,
+                    at: hour - 2 * H + 3,
                     grade: 3,
-                    answeredHour: hour - 2 * H,
                     found: { answered: 3, fromHistory: 2 },
                 },
             ]);
             for (const i of [0, 1, 2])
                 expect(waiting[i]).not.toHaveProperty("found");
-            expect(waiting[0]).not.toHaveProperty("answeredHour");
         });
 
         it("takes only the newest answers the stub lacks, of its own review", async () => {
@@ -634,8 +633,8 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 await t.full();
                 expect(answers()).toEqual([
                     "answer 2000 1",
-                    "answer 2100 3",
                     "answer 2000 3",
+                    "answer 2100 3",
                 ]);
                 expect(notices()).toContainEqual(
                     expect.stringContaining(
@@ -904,21 +903,20 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         expect(world().anki).toEqual([]);
     });
 
-    it("adopts lower Bunpro counts (a miss not counted yet) and keeps the capture time", async () => {
-        const at = NOW - 60e3;
+    it("adopts lower Bunpro counts (a miss not counted yet)", async () => {
         setup([
             {
                 gp: 31,
                 studied: 5,
                 acc: 100,
-                counts: `6/1 ${at}`,
+                counts: "6/1",
                 due: DAY0 + 4,
                 next: NOW + 3 * D,
             },
         ]);
         await t.full();
         expect(answers()).toEqual([]);
-        expect(world().anki).toEqual([`counts 3101 5/0 ${at}`]);
+        expect(world().anki).toEqual(["counts 3101 5/0"]);
     });
 });
 
@@ -1195,7 +1193,7 @@ describe("rule 4: new in Anki → reset on Bunpro", () => {
     it.each(["quick", "full"] as const)(
         "a %s check resets a forgotten stub once, counts and all",
         async (kind) => {
-            setup([{ gp: 70, ...forgotten, counts: "10/2 1700000000000" }]);
+            setup([{ gp: 70, ...forgotten, counts: "10/2" }]);
             const out = await t[kind]();
             expect(texts(out)).toBe(
                 "gp70: new in Anki, so it was reset on Bunpro (stage 0, due now).",
@@ -1206,7 +1204,6 @@ describe("rule 4: new in Anki → reset on Bunpro", () => {
                 v: 1,
                 times_studied: 0,
                 misses: 0,
-                forwarded_at: new Date(1700000000000).toISOString(),
             });
             // At least: a refresh timer left by an earlier test in this file
             // (real timers, 5.5 s) may add one while this one runs.

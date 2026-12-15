@@ -163,7 +163,6 @@ describe("waiting answers", () => {
             grade: 3,
             at: 1,
             review,
-            answeredHour: 5,
             found: { answered: 2, fromHistory: 1 },
         });
         expect(await st.loadAnswers()).toEqual([
@@ -172,7 +171,6 @@ describe("waiting answers", () => {
                 grade: 3,
                 at: 1,
                 review,
-                answeredHour: 5,
                 found: { answered: 2, fromHistory: 1 },
             },
         ]);
@@ -269,7 +267,7 @@ describe("send markers", () => {
     const sending = {
         at: 5,
         grade: 1 as const,
-        counts: { studied: 6, misses: 1, forwardedAt: 4 },
+        counts: { studied: 6, misses: 1 },
         answerKey: "answer:10:4",
     };
 

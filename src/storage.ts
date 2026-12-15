@@ -102,7 +102,10 @@ const StoredAnswerSchema = z.object({
     v: z.literal(FORMAT),
     reviewId: z.number(),
     grade: GradeSchema,
-    /** When it was captured here, or found by syncing (ms): sorts the queue. */
+    /**
+     * When it was captured here, or given elsewhere as Bunpro's history tells
+     * it, to the hour (ms): sorts the queue and keys the answer.
+     */
     at: z.number(),
     /** Bunpro's state of the review when known: the counts written are exact. */
     review: z.optional(ReviewStateSchema),
@@ -111,12 +114,6 @@ const StoredAnswerSchema = z.object({
      * capturing tab saw them, so any tab sending it can bridge the lesson.
      */
     lesson: z.optional(LessonSchema),
-    /**
-     * For an answer found by syncing from Bunpro's history: the hour Bunpro
-     * files it under (ms). Never used as `at`, which sorts the queue and
-     * says what was sent already.
-     */
-    answeredHour: z.optional(z.number()),
     /**
      * For the last answer of a group found by syncing: how many Bunpro
      * answers it stands for, and how many of those came from its history.
@@ -205,7 +202,6 @@ export async function clearAnswers(): Promise<void> {
 const SendingCountsSchema = z.object({
     studied: z.number(),
     misses: z.number(),
-    forwardedAt: z.optional(z.number()),
 });
 
 const SendingSchema = z.object({

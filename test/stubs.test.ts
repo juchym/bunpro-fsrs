@@ -263,13 +263,14 @@ describe("the stub's state field", () => {
                 "{&quot;v&quot;:1,&quot;times_studied&quot;:9,&quot;misses&quot;:1}",
             ),
         ).toEqual(expected);
+        // A state from a script that still kept when it last sent an answer.
         const at = "2026-12-14T20:13:36.266Z";
         expect(
             await counts(
                 `{"v":1,"times_studied":9,"misses":1,"forwarded_at":"${at}"}`,
             ),
         ).toEqual({
-            counts: { studied: 9, misses: 1, forwardedAt: Date.parse(at) },
+            counts: { studied: 9, misses: 1 },
             newer: false,
         });
     });
@@ -308,12 +309,11 @@ describe("the stub's state field", () => {
 
     it("writes versioned state", async () => {
         setup([{ gp: 1, next: null }]);
-        await st.writeCounts(101, { studied: 11, misses: 2, forwardedAt: NOW });
+        await st.writeCounts(101, { studied: 11, misses: 2 });
         expect(JSON.parse(stub(1).counts ?? "")).toEqual({
             v: 1,
             times_studied: 11,
             misses: 2,
-            forwarded_at: new Date(NOW).toISOString(),
         });
         await st.writeCounts(101, { studied: 12, misses: 2 });
         expect(JSON.parse(stub(1).counts ?? "")).toEqual({

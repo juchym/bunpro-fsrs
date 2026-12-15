@@ -143,20 +143,13 @@ export type NoteFields = Record<string, { value: string } | undefined>;
 /**
  * Bunpro's answer and miss counts for a review, as the stub last recorded
  * them. Stored in the stub's state field as versioned JSON in Bunpro's naming:
- * `{"v":1,"times_studied":14,"misses":1,"forwarded_at":"2026-12-12T17:31:33.993Z"}`
+ * `{"v":1,"times_studied":14,"misses":1}`
  * (`misses` is worked out, see countsOf; Bunpro's own `review_misses` is a
  * different counter).
  */
 export interface BridgeCounts {
     studied: number;
     misses: number;
-    /**
-     * When the last answer given in this browser and sent to the stub was
-     * captured (ms since epoch). Kept in Anki, so every tab and page load sees
-     * it at once: an answer captured no later than this has gone through.
-     * Undefined is the same as absent: none recorded (JSON drops it).
-     */
-    forwardedAt?: number | undefined;
 }
 
 /**
@@ -179,9 +172,6 @@ const formatCounts = (c: BridgeCounts) =>
         v: STATE_VERSION,
         times_studied: c.studied,
         misses: c.misses,
-        ...(c.forwardedAt
-            ? { forwarded_at: new Date(c.forwardedAt).toISOString() }
-            : {}),
     });
 
 const count = z.number().check(z.int(), z.nonnegative());
@@ -189,8 +179,6 @@ const StoredCounts = z.object({
     v: z.literal(STATE_VERSION),
     times_studied: count,
     misses: count,
-    /** ISO 8601 in UTC, to the millisecond: readable in Anki and exact both ways. */
-    forwarded_at: z.optional(z.iso.datetime()),
 });
 
 const StoredVersion = z.object({ v: z.number().check(z.int()) });
@@ -222,13 +210,13 @@ function parseStubState(text: string): StubState {
     if (version.data.v > STATE_VERSION) return { kind: "newer" };
     const parsed = StoredCounts.safeParse(raw);
     if (!parsed.success) return { kind: "unreadable" };
-    const counts: BridgeCounts = {
-        studied: parsed.data.times_studied,
-        misses: parsed.data.misses,
+    return {
+        kind: "counts",
+        counts: {
+            studied: parsed.data.times_studied,
+            misses: parsed.data.misses,
+        },
     };
-    if (parsed.data.forwarded_at)
-        counts.forwardedAt = Date.parse(parsed.data.forwarded_at);
-    return { kind: "counts", counts };
 }
 
 /** Which Bunpro review and item a stub note stands for. */

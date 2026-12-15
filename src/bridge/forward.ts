@@ -229,10 +229,6 @@ async function forward(
         }
         // An earlier send of this answer may have reached Anki after all.
         if (!(await recoverSending(stub, answerKey(stored)))) {
-            // The stub's counts record an answer captured then or later: this
-            // one went through already (a tab closed, or another tab sent it
-            // before the waiting list caught up).
-            if ((stub.counts?.forwardedAt ?? 0) >= stored.at) return "done";
             const answer: Answer = {
                 kind: "answer",
                 ...stored,
@@ -245,10 +241,7 @@ async function forward(
                 if (applied.blocked) {
                     // So syncing doesn't find the answer again as one given elsewhere.
                     if (stored.review)
-                        await writeCounts(stub.noteId, {
-                            ...countsOf(stored.review),
-                            forwardedAt: stub.counts?.forwardedAt,
-                        });
+                        await writeCounts(stub.noteId, countsOf(stored.review));
                     notify(
                         "warn",
                         `${stub.name}: the stub is ${applied.blocked} in Anki, so ${label} wasn't sent. Unsuspend or unbury it to keep it in step.`,
@@ -354,13 +347,11 @@ async function applyToStub(
     onTaken: () => Promise<void>,
 ): Promise<Applied> {
     const { grade, review } = answer;
-    const forwardedAt = answer.at;
     const counts = review
-        ? { ...countsOf(review), forwardedAt }
+        ? countsOf(review)
         : stub.counts && {
               studied: stub.counts.studied + 1,
               misses: stub.counts.misses + (grade === 1 ? 1 : 0),
-              forwardedAt,
           };
     // Before Anki hears anything, so a send cut short can be picked up again.
     await saveSending(stub.cardId, {

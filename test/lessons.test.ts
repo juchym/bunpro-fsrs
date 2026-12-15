@@ -136,9 +136,9 @@ describe("bridging a new lesson", () => {
         // Bunpro's counts, exact each time (the write-up and the miss aren't
         // Bunpro answers); the stub is followed once, after the last answer.
         expect(world().anki.filter((a) => a.startsWith("counts"))).toEqual([
-            `counts 9501 1/0 ${NOW - 2}`,
-            `counts 9501 1/0 ${NOW - 1}`,
-            `counts 9501 1/0 ${NOW}`,
+            "counts 9501 1/0",
+            "counts 9501 1/0",
+            "counts 9501 1/0",
         ]);
         expect(world().notices.map((n) => n.kind)).toEqual(["ok"]);
         expect(await t.loadAnswers()).toEqual([]);

@@ -46,24 +46,22 @@ export async function handleReplaced(
     };
 }
 
-/** Keeps the stub's `forwardedAt`. */
+/** Records Bunpro's counts on the stub. */
 export const handleCounts = (stub: Stub, event: RecordCounts): Promise<void> =>
-    writeCounts(stub.noteId, {
-        ...event.counts,
-        forwardedAt: stub.counts?.forwardedAt,
-    });
+    writeCounts(stub.noteId, event.counts);
 
 /**
  * Answers Bunpro has that the stub never got (see detect.ts): queued like any
- * answer, to be sent in order (forward.ts flushPending). A miss is Again at
- * `t`, then Good at `t + 1` for its wrap-up, and so on from `t` (never
- * Bunpro's hour: `at` sorts the queue and says what was sent already). Each
- * carries Bunpro's state, so the counts written are Bunpro's exact ones; the
- * last one tells how many answers they stand for.
+ * answer, to be sent in order (forward.ts flushPending). `at` is Bunpro's hour
+ * for an answer from its history, plus its place in the queue in ms (a miss's
+ * Again and Good, and several answers of one hour, stay apart and in order).
+ * Each carries Bunpro's state, so the counts written are Bunpro's exact ones;
+ * the last one tells how many answers they stand for.
  *
  * The newest of them are in Bunpro's history, each as given. Older ones
  * aren't, and are told by the totals alone, as one answer (missed if more
- * misses were counted than the history has), placed first as the oldest.
+ * misses were counted than the history has), placed first as the oldest: a
+ * few ms before the oldest history answer (or before now, if none was taken).
  * Within one hour the history lists misses before correct answers, so a miss
  * and a correct answer of the same hour may be queued in the wrong order.
  */
@@ -78,8 +76,8 @@ export async function handleFoundAnswers(
     // in this browser since the last sync, that answer is already in Anki
     // and raised the counts, so the gap stays the same, but the newest
     // history entry is the browser's: its grade is sent again, and the other
-    // device's never. Hours are rounded, so `forwardedAt` can't tell them
-    // apart. It needs one item answered in two places between syncs.
+    // device's never. Hours are rounded, so nothing tells them apart. It
+    // needs one item answered in two places between syncs.
     const taken = history
         .filter((entry) => entry.reviewId === reviewId)
         .slice(0, answered);
@@ -92,16 +90,20 @@ export async function handleFoundAnswers(
         if (!correct) queued.push({ grade: 1, hour });
         queued.push({ grade: 3, hour });
     }
-    const t = Date.now();
-    // All stored before the sync goes on: it must see them as waiting.
+    // Inferred answers are older than every history entry: they take the ms
+    // just before the oldest taken hour (or before now), in their order.
+    const inferred = queued.filter(({ hour }) => hour === undefined).length;
+    const oldest = taken.at(-1)?.hour ?? Date.now();
+    // All stored before the sync goes on: it must see them as waiting. A
+    // second sync can't find more answers for the item while these wait
+    // (syncDue skips items with waiting answers), so the keys stay unique.
     await Promise.all(
         queued.map(({ grade, hour }, i) =>
             saveAnswer({
                 reviewId,
                 grade,
-                at: t + i,
+                at: hour === undefined ? oldest - inferred + i : hour + i,
                 review,
-                ...(hour === undefined ? {} : { answeredHour: hour }),
                 ...(i === queued.length - 1
                     ? { found: { answered, fromHistory: taken.length } }
                     : {}),
@@ -114,18 +116,14 @@ export async function handleFoundAnswers(
 export const handleAnkiDue = (event: AnkiDue): Promise<void> =>
     setStreak(event.review.id, event.review.streak - 1);
 
-/** Resets the item on Bunpro (stage 0, due now) and the stub's counts to match; keeps `forwardedAt`. */
+/** Resets the item on Bunpro (stage 0, due now) and the stub's counts to match. */
 export async function handleAnkiNew(
     stub: Stub,
     item: ItemRef,
     event: AnkiNew,
 ): Promise<void> {
     await resetReview(event.review.id, item);
-    await writeCounts(stub.noteId, {
-        studied: 0,
-        misses: 0,
-        forwardedAt: stub.counts?.forwardedAt,
-    });
+    await writeCounts(stub.noteId, { studied: 0, misses: 0 });
 }
 
 /** Re-parks the item to Anki's due date; the entry for the moved list. */

@@ -59,7 +59,7 @@ const leave = (
     t.saveSending(cardId, {
         at: NOW,
         grade: 3,
-        counts: { studied: 6, misses: 0, forwardedAt: NOW },
+        counts: { studied: 6, misses: 0 },
         ...sending,
     });
 
@@ -89,7 +89,7 @@ describe("a send that is cut short", () => {
         expect(await seen).toEqual({
             at: NOW,
             grade: 3,
-            counts: { studied: 6, misses: 0, forwardedAt: NOW },
+            counts: { studied: 6, misses: 0 },
             answerKey: `answer:110:${NOW}`,
         });
         expect(await marker(1100)).toBeNull();
@@ -101,7 +101,7 @@ describe("a send that is cut short", () => {
         t.forwardAnswer({ reviewId: 120, correct: true, at: NOW });
         await t.settled(); // the retry
         expect(answers()).toEqual(["answer 1200 3"]);
-        expect(world().anki).toContain(`counts 1201 6/0 ${NOW}`);
+        expect(world().anki).toContain(`counts 1201 6/0`);
         expect(await t.loadAnswers()).toEqual([]);
         expect(await marker(1200)).toBeNull();
         // The first try's warning; the retry finds the answer taken, and
@@ -158,7 +158,7 @@ describe("a send that is cut short", () => {
         logged(1600, NOW + 5);
         await t.settled();
         expect(answers()).toEqual([]);
-        expect(world().anki).toContain(`counts 1601 6/0 ${NOW}`);
+        expect(world().anki).toContain(`counts 1601 6/0`);
         expect(await t.loadAnswers()).toEqual([]);
         expect(await marker(1600)).toBeNull();
         expect(notices()).toMatch(/^gp16: Good → review, 10 d/);
@@ -200,15 +200,15 @@ describe("a send that is cut short", () => {
         await t.saveAnswer({ reviewId: 170, grade: 3, at: NOW + 1000 });
         await leave(1700, {
             at: NOW - 5000,
-            counts: { studied: 6, misses: 0, forwardedAt: NOW - 5000 },
+            counts: { studied: 6, misses: 0 },
             answerKey: `answer:170:${NOW - 5000}`,
         });
         logged(1700, NOW - 4000);
         await t.settled();
         // The old send's counts are the base for this one.
         expect(answers()).toEqual(["answer 1700 3"]);
-        expect(world().anki).toContain(`counts 1701 6/0 ${NOW - 5000}`);
-        expect(world().anki).toContain(`counts 1701 7/0 ${NOW + 1000}`);
+        expect(world().anki).toContain(`counts 1701 6/0`);
+        expect(world().anki).toContain(`counts 1701 7/0`);
     });
 
     it("sends the stored answer when the settled marker has no key", async () => {
@@ -263,7 +263,7 @@ describe("a send that is cut short", () => {
         await t.settled();
         expect(await t.loadAnswers()).toEqual([]);
         expect(answers()).toEqual([]);
-        expect(world().anki).toContain(`counts 2101 6/0 ${NOW}`);
+        expect(world().anki).toContain(`counts 2101 6/0`);
     });
 
     it("leaves a newer script's stub alone, marker and all", async () => {
@@ -309,7 +309,7 @@ describe("a send whose counts weren't written", () => {
         review(30).studied = 6;
         await t.full();
         expect(answers()).toEqual(["answer 3000 3"]);
-        expect(world().anki).toContain(`counts 3001 6/0 ${NOW}`);
+        expect(world().anki).toContain(`counts 3001 6/0`);
         expect(await marker(3000)).toBeNull();
     });
 
@@ -320,7 +320,7 @@ describe("a send whose counts weren't written", () => {
         review(31).studied = 6;
         await t.full();
         expect(answers()).toEqual([]);
-        expect(world().anki).toContain(`counts 3101 6/0 ${NOW}`);
+        expect(world().anki).toContain(`counts 3101 6/0`);
         expect(await marker(3100)).toBeNull();
     });
 
@@ -328,13 +328,13 @@ describe("a send whose counts weren't written", () => {
         setup([due(32)]);
         await leave(3200, {
             at: NOW - 3 * D,
-            counts: { studied: 6, misses: 0, forwardedAt: NOW - 3 * D },
+            counts: { studied: 6, misses: 0 },
         });
         logged(3200, NOW - 3 * D + 1);
         review(32).studied = 6;
         await t.full();
         expect(answers()).toEqual([]);
-        expect(world().anki).toContain(`counts 3201 6/0 ${NOW - 3 * D}`);
+        expect(world().anki).toContain(`counts 3201 6/0`);
     });
 
     it("reports a sync that can't read the review log, and settles it later", async () => {
@@ -379,8 +379,8 @@ describe("a miss found elsewhere", () => {
         // The marker's counts first (the Again was taken), then the Good's.
         expect(answers()).toEqual(["answer 4000 1", "answer 4000 3"]);
         expect(world().anki.filter((a) => a.startsWith("counts"))).toEqual([
-            `counts 4001 11/2 ${NOW}`,
-            `counts 4001 11/2 ${NOW + 1}`,
+            `counts 4001 11/2`,
+            `counts 4001 11/2`,
         ]);
         expect(await marker(4000)).toBeNull();
     });
@@ -443,13 +443,13 @@ describe("a new lesson", () => {
             {
                 at: NOW,
                 grade: 1,
-                counts: { studied: 1, misses: 0, forwardedAt: NOW - 1 },
+                counts: { studied: 1, misses: 0 },
                 answerKey: `answer:510:${NOW - 1}`,
             },
             {
                 at: NOW,
                 grade: 3,
-                counts: { studied: 1, misses: 0, forwardedAt: NOW },
+                counts: { studied: 1, misses: 0 },
                 answerKey: `answer:510:${NOW}`,
             },
         ]);
