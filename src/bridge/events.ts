@@ -2,13 +2,15 @@
  * The events the bridge reacts to, each one a reason to change a stub or its
  * Bunpro review:
  *
- * 1. Answer: an answer Bunpro recorded for a review, an `Answer`. Heard in
- *    this browser through the fetch hook (forward.ts), and stored until Anki
- *    takes it; answers given elsewhere (another device or browser) are found
- *    by polling, and not stored: syncing finds them again each time. A lesson
- *    answer is an answer for an item with no stub yet, heard here with its
- *    lesson context (autoBridge.ts bridges it); lessons done elsewhere aren't
- *    detected yet.
+ * 1. Answer: one grading of a review, an `Answer`, stored until Anki takes
+ *    it (forward.ts sends them one at a time, in order). Heard in this
+ *    browser through the fetch hook, with the exact time; or found by
+ *    polling (`FoundAnswers`, answers given on another device or browser):
+ *    Bunpro only gives totals, so the time, the order and how many collapsed
+ *    are unknown, and the handler queues them as answers. A lesson answer is
+ *    queued with the grades the lesson stands for (autoBridge.ts); the first
+ *    one finds no stub and bridges the item (lessons done elsewhere aren't
+ *    detected yet).
  * 2. Projected due status mismatch: Anki and Bunpro disagree on whether the
  *    item is due, now or (in a full check) within 70 min. No status is
  *    remembered between checks, so a change shows only as the mismatch it
@@ -28,7 +30,7 @@
  */
 import type { BridgeCounts } from "@/anki/stubs";
 import type { ReviewState } from "@/bunpro/items";
-import type { Lesson } from "@/storage";
+import type { StoredAnswer } from "@/storage";
 
 /** Bunpro gave the item a new review; the stub should follow it. */
 export interface ReviewReplaced {
@@ -36,25 +38,23 @@ export interface ReviewReplaced {
     reviewId: number;
 }
 
-/** Event 1: answers Bunpro recorded for a review. */
-export interface Answer {
+/** Event 1: one answer Bunpro recorded for a review, as it waits in storage. */
+export interface Answer extends StoredAnswer {
     kind: "answer";
-    reviewId: number;
-    /** Anki grades in order: Again = 1, Good = 3. One when heard here; [1, 3] or [3] when found by syncing. */
-    grades: (1 | 3)[];
-    /** When it was captured in this browser (ms); only for answers heard here. */
-    at?: number;
-    /** How many Bunpro answers these grades stand for, when found by syncing (several collapse into one). */
-    answered?: number;
-    /** Bunpro's state of the review, when read: its counts are exact. */
-    review?: ReviewState;
-    /** For a lesson answer heard here: the item and its quiz misses. */
-    lesson?: Lesson;
 }
 
-/** What detect.ts finds: answers given elsewhere, with Bunpro's state and how many answers they stand for. */
-export type FoundAnswer = Answer &
-    Required<Pick<Answer, "answered" | "review">>;
+/**
+ * What detect.ts finds: answers given elsewhere, with Bunpro's state and how
+ * many answers they stand for. handle.ts turns them into queued `Answer`s.
+ */
+export interface FoundAnswers {
+    kind: "found";
+    reviewId: number;
+    /** Whether any of them was a miss (Again, then Good for its wrap-up). */
+    missed: boolean;
+    answered: number;
+    review: ReviewState;
+}
 
 /** A projected due status mismatch: due in Anki, not on Bunpro. Bunpro should lower the item a stage. */
 export interface AnkiDue {
@@ -76,7 +76,8 @@ export interface AnkiNew {
     review: ReviewState;
 }
 
-type BridgeEvent = ReviewReplaced | FoundAnswer | AnkiDue | BunproDue | AnkiNew;
+type BridgeEvent =
+    ReviewReplaced | FoundAnswers | AnkiDue | BunproDue | AnkiNew;
 
 /** Something to tell the user about; `key` names it so it's reported once. */
 export interface Problem {

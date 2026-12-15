@@ -64,23 +64,63 @@ const LessonSchema = z.object({
 });
 export type Lesson = z.infer<typeof LessonSchema>;
 
-/** What waits in storage for an answer heard here; `v` is the entry's format version. */
+/** Bunpro's state of a review, as `ReviewState` (bunpro/items.ts). */
+const ReviewStateSchema = z.object({
+    id: z.number(),
+    item: z.object({ type: z.enum(REVIEWABLE_TYPES), id: z.number() }),
+    streak: z.number(),
+    nextReview: z.nullable(z.string()),
+    timesStudied: z.number(),
+    accuracy: z.number(),
+    recurringMastered: z.boolean(),
+    updatedAt: z.nullable(z.number()),
+});
+
+/** Anki's grades: Again = 1, Good = 3. */
+const GradeSchema = z.union([z.literal(1), z.literal(3)]);
+
+/** What waits in storage for an answer; `v` is the entry's format version. */
 const StoredAnswerSchema = z.object({
-    v: z.literal(1),
+    v: z.literal(2),
     reviewId: z.number(),
-    /** Anki grades in order: Again = 1, Good = 3. */
-    grades: z
-        .array(z.union([z.literal(1), z.literal(3)]))
-        .check({ test: (g) => g.length > 0, expected: "at least one grade" }),
+    grade: GradeSchema,
+    /** When it was captured here, or found by syncing (ms): sorts the queue. */
     at: z.number(),
+    /** Bunpro's state of the review when known: the counts written are exact. */
+    review: z.optional(ReviewStateSchema),
     /**
-     * For a lesson answer: the item and its quiz misses, as the capturing tab
-     * saw them, so any tab sending it can bridge the lesson.
+     * For the first answer of a lesson: the item and its quiz misses, as the
+     * capturing tab saw them, so any tab sending it can bridge the lesson.
      */
     lesson: z.optional(LessonSchema),
+    /** For the last answer of a group found by syncing: how many Bunpro answers it stands for. */
+    found: z.optional(z.object({ answered: z.number() })),
 });
-/** An answer captured here and not yet taken by Anki (see forwardAnswer). */
+/** An answer not yet taken by Anki (see forwardAnswer). */
 export type StoredAnswer = Omit<z.infer<typeof StoredAnswerSchema>, "v">;
+
+/** The format before 2: a list of grades. Every answer heard here had exactly one. */
+const AnswerV1Schema = z.object({
+    v: z.literal(1),
+    reviewId: z.number(),
+    grades: z.array(GradeSchema),
+    at: z.number(),
+    lesson: z.optional(LessonSchema),
+});
+
+/** The answer an entry holds, whichever format version; null if it isn't a readable one. */
+function readAnswer(raw: unknown): StoredAnswer | null {
+    const current = StoredAnswerSchema.safeParse(raw);
+    if (current.success) {
+        const { v: _, ...answer } = current.data;
+        return answer;
+    }
+    const old = AnswerV1Schema.safeParse(raw);
+    if (!old.success) return null;
+    const { v: _, grades, ...rest } = old.data;
+    const [grade, ...more] = grades;
+    return grade === undefined || more.length > 0 ? null : { ...rest, grade };
+}
 
 /**
  * One key per answer, so a tab saving one never rewrites the others (a shared
@@ -97,33 +137,28 @@ const answerKeys = () =>
 
 /** Stores the answer under its own key, reading nothing. */
 export function saveAnswer(answer: StoredAnswer): void {
-    const { reviewId, grades, at, lesson } = answer;
-    GM_setValue(answerKey(answer), {
-        v: 1,
-        reviewId,
-        grades,
-        at,
-        ...(lesson ? { lesson } : {}),
-    });
+    GM_setValue(answerKey(answer), { v: 2, ...answer });
 }
 
 /** Only the entry's format version, to tell a newer script's entry from a broken one. */
 const EntryVersionSchema = z.object({ v: z.number() });
 
 /**
- * Every waiting answer, oldest first. An entry that can't be read is deleted;
- * one from a newer script version (`v` above 1) is skipped and left for it.
+ * Every waiting answer, oldest first. An entry that can't be read is deleted
+ * (a version 1 entry is read if it has exactly one grade, as all answers heard
+ * here do);
+ * one from a newer script version (`v` above 2) is skipped and left for it.
  */
 export function loadAnswers(): StoredAnswer[] {
     const found: [key: string, answer: StoredAnswer][] = [];
     for (const key of answerKeys()) {
-        const parsed = StoredAnswerSchema.safeParse(GM_getValue(key, null));
-        if (!parsed.success) {
-            const entry = EntryVersionSchema.safeParse(GM_getValue(key, null));
-            if (!entry.success || entry.data.v <= 1) GM_deleteValue(key);
+        const raw = GM_getValue<unknown>(key, null);
+        const answer = readAnswer(raw);
+        if (!answer) {
+            const entry = EntryVersionSchema.safeParse(raw);
+            if (!entry.success || entry.data.v <= 2) GM_deleteValue(key);
             continue;
         }
-        const { v: _, ...answer } = parsed.data;
         found.push([key, answer]);
     }
     found.sort(([a, x], [b, y]) => x.at - y.at || (a < b ? -1 : 1));
@@ -147,53 +182,79 @@ export function clearAnswers(): void {
 }
 
 /**
- * What a send to a stub card is about to do, written before the first answer
+ * What a send to a stub card is about to do, written before the answer
  * goes to Anki and deleted once the send is settled (see sending.ts). If it's
  * still there later, the send was cut short and Anki's review log says how far
  * it got. Markers are per browser: another browser's sync can still send an
  * answer whose counts never got written here.
  */
+const SendingCountsSchema = z.object({
+    studied: z.number(),
+    misses: z.number(),
+    forwardedAt: z.optional(z.number()),
+});
+
 const SendingSchema = z.object({
-    v: z.literal(1),
-    /** When the send began (ms): Anki's review-log IDs are the times it took answers. */
+    v: z.literal(2),
+    /** When the send began (ms): Anki's review-log IDs are the times it took the answer. */
     at: z.number(),
-    /** Every grade the send gives, in order. */
-    grades: z.array(z.union([z.literal(1), z.literal(3)])),
-    /** The counts to write once every grade is taken; null if the send writes none. */
-    counts: z.nullable(
-        z.object({
-            studied: z.number(),
-            misses: z.number(),
-            forwardedAt: z.optional(z.number()),
-        }),
-    ),
+    /** The grade the send gives. */
+    grade: GradeSchema,
+    /** The counts to write once the grade is taken; null if the send writes none. */
+    counts: z.nullable(SendingCountsSchema),
     /** The waiting answer this send came from (its storage key), if any. */
     answerKey: z.optional(z.string()),
 });
 export type Sending = Omit<z.infer<typeof SendingSchema>, "v">;
 
+/** The format before 2: a list of grades. */
+const SendingV1Schema = z.object({
+    v: z.literal(1),
+    at: z.number(),
+    grades: z.array(GradeSchema),
+    counts: z.nullable(SendingCountsSchema),
+    answerKey: z.optional(z.string()),
+});
+
+/**
+ * The marker an entry holds, whichever format version. A version 1 one is read
+ * if it has one grade; with several (a lesson's, or a found miss's) it's
+ * dropped like an unreadable one: how far such a send got can't be told from
+ * the review log with one grade at a time, and it needs a tab to have closed
+ * mid-send exactly as the script updated.
+ */
+function readSending(raw: unknown): Sending | null {
+    const current = SendingSchema.safeParse(raw);
+    if (current.success) {
+        const { v: _, ...sending } = current.data;
+        return sending;
+    }
+    const old = SendingV1Schema.safeParse(raw);
+    if (!old.success) return null;
+    const { v: _, grades, ...rest } = old.data;
+    const [grade, ...more] = grades;
+    return grade === undefined || more.length > 0 ? null : { ...rest, grade };
+}
+
 const SENDING_PREFIX = "sending:";
 const sendingKey = (cardId: number) => `${SENDING_PREFIX}${cardId}`;
 
 export function saveSending(cardId: number, sending: Sending): void {
-    GM_setValue(sendingKey(cardId), { v: 1, ...sending });
+    GM_setValue(sendingKey(cardId), { v: 2, ...sending });
 }
 
 /**
  * The card's marker. One that can't be read is deleted; one from a newer
- * script version (`v` above 1) is left for it, and reads as none.
+ * script version (`v` above 2) is left for it, and reads as none.
  */
 export function loadSending(cardId: number): Sending | null {
     const key = sendingKey(cardId);
     const raw = GM_getValue<unknown>(key, null);
     if (raw === null) return null;
-    const parsed = SendingSchema.safeParse(raw);
-    if (parsed.success) {
-        const { v: _, ...sending } = parsed.data;
-        return sending;
-    }
+    const sending = readSending(raw);
+    if (sending) return sending;
     const entry = EntryVersionSchema.safeParse(raw);
-    if (!entry.success || entry.data.v <= 1) GM_deleteValue(key);
+    if (!entry.success || entry.data.v <= 2) GM_deleteValue(key);
     return null;
 }
 
@@ -229,7 +290,7 @@ export function adoptLegacyAnswers(): void {
         const parsed = LegacyAnswerSchema.safeParse(entry);
         if (!parsed.success) continue;
         const { correct, ...rest } = parsed.data;
-        saveAnswer({ ...rest, grades: [correct ? 3 : 1] });
+        saveAnswer({ ...rest, grade: correct ? 3 : 1 });
     }
     GM_deleteValue(LEGACY_ANSWERS_KEY);
 }

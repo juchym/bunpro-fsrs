@@ -255,9 +255,9 @@ describe("answers given elsewhere", () => {
     it("are brought in, and nothing else is looked at", () => {
         expect(stepsOf(input({ dueInAnki: true }, elsewhere))).toEqual([
             {
-                kind: "answer",
+                kind: "found",
                 reviewId: 10,
-                grades: [3],
+                missed: false,
                 answered: 1,
                 review: review(elsewhere),
             },
@@ -267,9 +267,9 @@ describe("answers given elsewhere", () => {
         const i = input({}, { timesStudied: 6, accuracy: 50 });
         expect(stepsOf(i)).toEqual([
             {
-                kind: "answer",
+                kind: "found",
                 reviewId: 10,
-                grades: [1, 3],
+                missed: true,
                 answered: 2,
                 review: review({ timesStudied: 6, accuracy: 50 }),
             },
@@ -342,7 +342,7 @@ describe("a stub that is new in Anki", () => {
     it("takes answers found elsewhere first", () => {
         expect(
             kinds(input({ stub: fresh }, { timesStudied: 5, accuracy: 80 })),
-        ).toEqual(["answer"]);
+        ).toEqual(["found"]);
     });
 });
 

@@ -85,9 +85,9 @@ export function detect(input: DetectInput): Plan {
         // Several collapse into one (missed if any was): their order is
         // unknown, and same-moment repeats would teach FSRS nothing anyway.
         steps.push({
-            kind: "answer",
+            kind: "found",
             reviewId: review.id,
-            grades: counts.misses > known.misses ? [1, 3] : [3],
+            missed: counts.misses > known.misses,
             answered,
             review,
         });

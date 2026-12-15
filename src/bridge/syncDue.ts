@@ -5,8 +5,9 @@
  *    (lowering makes it due at once; tested 2026-12-04/11).
  * 2. Not due in Anki → not reviewable on Bunpro: re-park it to Anki's due date.
  * 3. Every Bunpro answer reaches Anki: answers the stub never got (given on
- *    another device or browser) show as higher Bunpro counts; they're answered
- *    in Anki first, late (Anki dates them now).
+ *    another device or browser) show as higher Bunpro counts; they're queued
+ *    like answers given here and sent to Anki first, late (Anki dates them
+ *    now).
  * 4. New in Anki (its card was reset) → reset on Bunpro too (stage 0, due now).
  *
  * These are the events in events.ts. For each stub, this reads both sides,
@@ -46,14 +47,14 @@ import { refreshDueCounts } from "@/bunpro/answers";
 
 import { detect } from "./detect";
 import type { Problem } from "./events";
-import { afterAnswers } from "./forward";
+import { afterAnswers, flushPending } from "./forward";
 import {
     handleAnkiDue,
     handleAnkiNew,
     handleBunproDue,
     handleCounts,
     handleReplaced,
-    handleFoundAnswer,
+    handleFoundAnswers,
     type Notice,
 } from "./handle";
 import { recoverSending } from "./sending";
@@ -226,12 +227,9 @@ async function sync(
                     case "counts":
                         await handleCounts(stub, step);
                         break;
-                    case "answer": {
-                        const outcome = await handleFoundAnswer(stub, step);
-                        if (outcome.kind === "problem") problems.push(outcome);
-                        else tell(outcome);
+                    case "found":
+                        handleFoundAnswers(step);
                         break;
-                    }
                     case "ankiDue":
                         await handleAnkiDue(step);
                         made.push(stub.name);
@@ -259,6 +257,10 @@ async function sync(
             });
         }
     }
+
+    // The answers found above wait in the queue with any others: send them now,
+    // so they reach Anki at once.
+    await flushPending();
 
     // A full check counts once it got through (rule 2 waits an hour after it).
     if (full) lastFullSyncAt.save(now);

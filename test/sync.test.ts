@@ -104,7 +104,7 @@ describe("rule 1: due in Anki → due on Bunpro", () => {
             },
             { gp: 17, isDue: true, next: NOW + D },
         ]);
-        t.saveAnswer({ reviewId: 160, grades: [3], at: NOW });
+        t.saveAnswer({ reviewId: 160, grade: 3, at: NOW });
         world().refuse.add(1600); // so it stays waiting
         await t.quick();
         expect(review(17).streak).toBe(4);
@@ -282,6 +282,8 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
 });
 
 describe("rule 3: answers given elsewhere reach Anki", () => {
+    const notices = () => world().notices.map((n) => n.text);
+
     it("brings in a correct answer as Good and records Bunpro's counts", async () => {
         setup([
             {
@@ -293,19 +295,23 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 next: NOW + 3 * D,
             },
         ]);
-        const out = await t.full();
+        await t.full();
         expect(answers()).toEqual(["answer 2000 3"]);
         expect(JSON.parse(stub(20).counts ?? "")).toMatchObject({
             v: 1,
             times_studied: 11,
             misses: 1,
         });
-        expect(texts(out)).toContain(
-            "an answer from another device sent to Anki (Good)",
-        );
+        expect(t.loadAnswers()).toEqual([]);
+        expect(notices()).toEqual([
+            expect.stringContaining(
+                "gp20: an answer from another device sent to Anki (Good)",
+            ),
+        ]);
+        expect(world().notices.map((n) => n.kind)).toEqual(["ok"]);
     });
 
-    it("brings in a miss as Again, then Good for its wrap-up", async () => {
+    it("brings in a miss as Again, then Good for its wrap-up, told and followed once", async () => {
         setup([
             {
                 gp: 21,
@@ -318,6 +324,44 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         ]);
         await t.full();
         expect(answers()).toEqual(["answer 2100 1", "answer 2100 3"]);
+        // Bunpro's exact counts with each, the order kept by the times.
+        expect(world().anki.filter((a) => a.startsWith("counts"))).toEqual([
+            `counts 2101 11/2 ${NOW}`,
+            `counts 2101 11/2 ${NOW + 1}`,
+        ]);
+        expect(notices()).toEqual([
+            expect.stringContaining(
+                "gp21: an answer from another device sent to Anki (a miss: Again, then Good for its wrap-up). Good → review",
+            ),
+        ]);
+        // Re-parked once, after the Good.
+        expect(world().bunpro).toEqual(["set 210 7"]);
+    });
+
+    it("tells and follows each item once when several are found at the same moment", async () => {
+        const found = { due: DAY0 + 3, next: NOW + 3 * D, counts: "10/1" };
+        setup([
+            { gp: 28, studied: 11, acc: 81, ...found },
+            { gp: 29, studied: 11, acc: 90, ...found },
+        ]);
+        await t.full();
+        // Queued at the same moment, so the two items' answers are interleaved.
+        expect(answers()).toEqual([
+            "answer 2800 1",
+            "answer 2900 3",
+            "answer 2800 3",
+        ]);
+        expect(notices()).toEqual([
+            expect.stringContaining(
+                "gp29: an answer from another device sent to Anki (Good)",
+            ),
+            expect.stringContaining(
+                "gp28: an answer from another device sent to Anki (a miss: Again, then Good for its wrap-up)",
+            ),
+        ]);
+        expect(world().bunpro.filter((b) => b.startsWith("set 280"))).toEqual([
+            "set 280 7",
+        ]);
     });
 
     it("collapses several answers into one, with a warning", async () => {
@@ -331,11 +375,11 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 next: NOW + 3 * D,
             },
         ]);
-        const out = await t.full();
+        await t.full();
         expect(answers()).toEqual(["answer 2200 3"]);
-        expect(out.find((r) => r.text.includes("2 answers"))?.kind).toBe(
-            "warn",
-        );
+        const found = world().notices.find((n) => n.text.includes("2 answers"));
+        expect(found?.kind).toBe("warn");
+        expect(found?.text).toContain("as one (Good): their order is unknown");
     });
 
     it("waits until the review has been unchanged on Bunpro for two minutes", async () => {
@@ -373,7 +417,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         expect(answers()).toEqual(["answer 3500 3"]);
     });
 
-    it("reports an answer Anki refuses, and tries again next time", async () => {
+    it("keeps an answer Anki refuses waiting, and sends it next time", async () => {
         setup([
             {
                 gp: 36,
@@ -385,17 +429,22 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
             },
         ]);
         world().refuse.add(3600);
-        const out = await t.full();
-        expect(world().anki).toEqual([]);
-        expect(texts(out)).toContain(
-            "Not synced: gp36 (answered on another device, but Anki refused it; will retry)",
-        );
-        world().refuse.clear();
         await t.full();
+        expect(world().anki).toEqual([]);
+        expect(notices()).toEqual([
+            "gp36: Anki refused Good (card open in Anki's reviewer?). Will retry.",
+        ]);
+        expect(world().notices.map((n) => n.kind)).toEqual(["warn"]);
+        expect(t.loadAnswers()).toHaveLength(1);
+        // The tab closes; the answer is still waiting for the next page load.
+        t = await load();
+        world().refuse.clear();
+        await t.settled();
         expect(answers()).toEqual(["answer 3600 3"]);
+        expect(t.loadAnswers()).toEqual([]);
     });
 
-    it("warns when Anki fails after taking the Again of a miss", async () => {
+    it("keeps the rest of a miss waiting when Anki fails after taking its Again, without queueing it again", async () => {
         setup([
             {
                 gp: 38,
@@ -411,12 +460,24 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 throw new Error("Anki closed");
             };
         };
-        const out = await t.full();
+        // Time passes after the Again is taken: the Good's send starts later
+        // than the Again's row in Anki's review log.
+        world().before.updateNoteFields = () => {
+            vi.setSystemTime(NOW + 10);
+        };
+        await t.full();
         expect(answers()).toEqual(["answer 3800 1"]);
-        expect(texts(out)).toContain("(Again), the rest refused.");
+        expect(notices()).toEqual([
+            "Answer not sent to Anki yet: AnkiConnect answerCards: Anki closed It will be retried.",
+        ]);
+        expect(t.loadAnswers().map((a) => a.grade)).toEqual([3]);
+        // The next check finds the Good waiting: it sends it, and queues nothing.
+        await t.full();
+        expect(answers()).toEqual(["answer 3800 1", "answer 3800 3"]);
+        expect(t.loadAnswers()).toEqual([]);
     });
 
-    it("drops answers for a stub suspended meanwhile, as the browser does", async () => {
+    it("drops answers for a stub suspended meanwhile, as the browser does, and doesn't find them again", async () => {
         setup([
             {
                 gp: 39,
@@ -431,14 +492,20 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         world().before.cardsInfo = () => {
             stub(39).queue = -1;
         };
-        const out = await t.full();
+        await t.full();
+        // Bunpro's counts are written, so they aren't answers any more.
         expect(world().anki).toEqual(["counts 3901 6/0"]);
-        expect(texts(out)).toContain(
-            "gp39 (answered on another device, but Anki refused it: the stub is suspended)",
-        );
+        expect(notices()).toEqual([
+            "gp39: the stub is suspended in Anki, so Good wasn't sent. Unsuspend or unbury it to keep it in step.",
+        ]);
+        expect(world().notices.map((n) => n.kind)).toEqual(["warn"]);
+        expect(t.loadAnswers()).toEqual([]);
+        stub(39).queue = 2;
+        await t.full();
+        expect(answers()).toEqual([]);
     });
 
-    it("warns when Anki takes only the Again of a miss", async () => {
+    it("keeps the rest of a miss waiting when Anki takes only its Again", async () => {
         setup([
             {
                 gp: 37,
@@ -450,13 +517,16 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
             },
         ]);
         world().answersLeft = 1;
-        const out = await t.full();
+        await t.full();
         expect(answers()).toEqual(["answer 3700 1"]);
-        const r = out.find((x) => x.text.startsWith("gp37:"));
-        expect(r?.kind).toBe("warn");
-        expect(r?.text).toContain(
-            "gp37: an answer from another device sent to Anki (Again), the rest refused. Again → relearning, next step",
-        );
+        // Told of the refusal only: the run isn't over.
+        expect(notices()).toEqual([
+            "gp37: Anki refused Good (card open in Anki's reviewer?). Will retry.",
+        ]);
+        expect(t.loadAnswers().map((a) => a.grade)).toEqual([3]);
+        world().answersLeft = Infinity;
+        await t.full();
+        expect(answers()).toEqual(["answer 3700 1", "answer 3700 3"]);
     });
 
     it("leaves a stub alone while one of its answers is waiting", async () => {
@@ -470,7 +540,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 next: NOW + 3 * D,
             },
         ]);
-        t.saveAnswer({ reviewId: 240, grades: [3], at: NOW });
+        t.saveAnswer({ reviewId: 240, grade: 3, at: NOW });
         world().refuse.add(2400); // open in Anki's reviewer: it stays waiting
         await t.full();
         expect(answers()).toEqual([]);
@@ -492,7 +562,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
             },
         ]);
         world().onHydrate = () =>
-            t.saveAnswer({ reviewId: 250, grades: [3], at: NOW });
+            t.saveAnswer({ reviewId: 250, grade: 3, at: NOW });
         world().refuse.add(2500); // so it stays waiting
         await t.full();
         expect(answers()).toEqual([]);
@@ -931,7 +1001,7 @@ describe("rule 4: new in Anki → reset on Bunpro", () => {
 
     it("leaves a stub whose answers are waiting", async () => {
         setup([{ gp: 74, ...forgotten }]);
-        t.saveAnswer({ reviewId: 740, grades: [3], at: NOW });
+        t.saveAnswer({ reviewId: 740, grade: 3, at: NOW });
         world().refuse.add(7400); // so it stays waiting
         await t.quick();
         expect(world().bunpro).toEqual([]);

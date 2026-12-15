@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Answers found by syncing (given on another device) and a new lesson's answers now wait
+  in the same queue as answers given here, one grade at a time: if Anki is closed or
+  refuses one, it's retried on the next sync or page load, and a closed tab loses nothing.
+  Several answers for one item in a row (a miss and its wrap-up, a lesson's write-up,
+  misses and answer) move the Bunpro item once and give one notice, after the last. The
+  waiting answers' storage format changes (version 2); answers waiting from before are
+  read as before.
 - A bridged item can be started over from Anki: reset its stub card there (Browse → Cards →
   Reset) and the script resets the item on Bunpro (stage 0, due now). Before, a new stub
   was ignored and the item kept its old stage and schedule.

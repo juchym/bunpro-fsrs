@@ -38,19 +38,16 @@ function newLesson(gp: number) {
     world().stubs.clear();
 }
 
-/** The lesson answer, as the capturing tab saved it. */
+/** The lesson answer with the answers it stands for, as the capturing tab saved them. */
 function answer(
     gp: number,
     correct: boolean,
     misses = 0,
     type: "GrammarPoint" | "Vocab" = "GrammarPoint",
 ) {
-    t.saveAnswer({
-        reviewId: gp * 10,
-        grades: [correct ? 3 : 1],
-        at: NOW,
-        lesson: { type, id: gp, title: `gp${gp}`, slug: `gp${gp}`, misses },
-    });
+    const lesson = { type, id: gp, title: `gp${gp}`, slug: `gp${gp}`, misses };
+    for (const a of t.lessonAnswers(gp * 10, lesson, correct, NOW))
+        t.saveAnswer(a);
     return t.settled();
 }
 
@@ -87,9 +84,37 @@ describe("lesson quizzes", () => {
                 slug: "a",
             },
         ]);
-        world().ankiDown = true; // so the answer stays waiting
+        world().ankiDown = true; // so the answers stay waiting
         t.forwardAnswer({ reviewId: 10, correct: true, at: NOW });
-        expect(t.loadAnswers().at(0)?.lesson?.title).toBe("a");
+        // The write-up's Again, then the answer Bunpro recorded; the first
+        // carries the lesson.
+        expect(
+            t.loadAnswers().map((a) => [a.grade, a.at, a.lesson?.title]),
+        ).toEqual([
+            [1, NOW - 1, "a"],
+            [3, NOW, undefined],
+        ]);
+    });
+
+    it("stands for a write-up, each quiz miss, then the answer, just before its time", () => {
+        const lesson = {
+            type: "Vocab" as const,
+            id: 1,
+            title: "a",
+            slug: "a",
+            misses: 2,
+        };
+        expect(t.lessonAnswers(10, lesson, false, NOW)).toEqual([
+            { reviewId: 10, grade: 1, at: NOW - 3, lesson },
+            { reviewId: 10, grade: 1, at: NOW - 2 },
+            { reviewId: 10, grade: 1, at: NOW - 1 },
+            { reviewId: 10, grade: 1, at: NOW },
+        ]);
+        expect(
+            t
+                .lessonAnswers(10, { ...lesson, misses: 0 }, true, NOW)
+                .map((a) => a.grade),
+        ).toEqual([1, 3]);
     });
 });
 
@@ -103,6 +128,15 @@ describe("bridging a new lesson", () => {
             "answer 9500 1",
             "answer 9500 3",
         ]);
+        // Bunpro's counts, exact each time (the write-up and the miss aren't
+        // Bunpro answers); the stub is followed once, after the last answer.
+        expect(world().anki.filter((a) => a.startsWith("counts"))).toEqual([
+            `counts 9501 1/0 ${NOW - 2}`,
+            `counts 9501 1/0 ${NOW - 1}`,
+            `counts 9501 1/0 ${NOW}`,
+        ]);
+        expect(world().notices.map((n) => n.kind)).toEqual(["ok"]);
+        expect(t.loadAnswers()).toEqual([]);
         const stage = expectedStage(dayStart(DAY0 + 10));
         expect(review(95).streak).toBe(stage);
         expect(notices()).toMatch(
@@ -124,9 +158,11 @@ describe("bridging a new lesson", () => {
 
     it("does nothing for a type that isn't switched on", async () => {
         newLesson(97);
-        await answer(97, true, 0, "Vocab");
+        await answer(97, true, 1, "Vocab");
         expect(world().anki).toEqual([]);
         expect(notices()).toBe("");
+        // All its answers are dropped, as they find no stub.
+        expect(t.loadAnswers()).toEqual([]);
     });
 
     it("does nothing for a review Bunpro doesn't show as this one", async () => {
@@ -150,8 +186,26 @@ describe("bridging a new lesson", () => {
         world().answersLeft = 1;
         await answer(100, true);
         expect(answers()).toEqual(["answer 10000 1"]);
+        // The rest waits, and goes after the write-up when Anki takes it.
         expect(notices()).toBe(
-            "gp100: bridged as a new card, but Anki refused the lesson's Good.",
+            "gp100: Anki refused Good (card open in Anki's reviewer?). Will retry.",
+        );
+        expect(t.loadAnswers().map((a) => a.grade)).toEqual([3]);
+        world().answersLeft = Infinity;
+        await t.settled();
+        expect(answers()).toEqual(["answer 10000 1", "answer 10000 3"]);
+        expect(t.loadAnswers()).toEqual([]);
+    });
+
+    it("warns when the new stub can't be followed on Bunpro", async () => {
+        newLesson(102);
+        world().before["cards.get"] = () => {
+            throw new Error("no such card");
+        };
+        await answer(102, true);
+        expect(world().notices.map((n) => n.kind)).toEqual(["warn"]);
+        expect(notices()).toBe(
+            "gp102: new lesson bridged, Again (write-up) → Good sent to Anki, but couldn't follow it on Bunpro: AnkiError: AnkiConnect cards.get: no such card",
         );
     });
 

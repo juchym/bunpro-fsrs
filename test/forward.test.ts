@@ -139,7 +139,7 @@ describe("forwarding", () => {
 
     it("doesn't resend an answer the stub's counts already record", async () => {
         setup([{ ...due(65), counts: `6/0 ${NOW + 1000}` }]);
-        t.saveAnswer({ reviewId: 650, grades: [3], at: NOW });
+        t.saveAnswer({ reviewId: 650, grade: 3, at: NOW });
         await t.settled();
         expect(answers()).toEqual([]);
         expect(t.loadAnswers()).toEqual([]);
@@ -185,7 +185,7 @@ describe("forwarding", () => {
 
     it("drops answers older than a day, with a warning", async () => {
         setup([due(66)]);
-        t.saveAnswer({ reviewId: 660, grades: [3], at: NOW - 2 * D });
+        t.saveAnswer({ reviewId: 660, grade: 3, at: NOW - 2 * D });
         await t.settled();
         expect(answers()).toEqual([]);
         expect(notices()).toContain("Dropped 1 answer");
@@ -223,11 +223,26 @@ describe("waiting answers", () => {
     it("send a review's two answers in the order they were given", async () => {
         setup([due(70)]);
         // Stored out of order: a miss, then its wrap-up re-ask.
-        t.saveAnswer({ reviewId: 700, grades: [3], at: NOW + 2 });
-        t.saveAnswer({ reviewId: 700, grades: [1], at: NOW + 1 });
+        t.saveAnswer({ reviewId: 700, grade: 3, at: NOW + 2 });
+        t.saveAnswer({ reviewId: 700, grade: 1, at: NOW + 1 });
         await t.settled();
         expect(answers()).toEqual(["answer 7000 1", "answer 7000 3"]);
         expect(t.loadAnswers()).toEqual([]);
+    });
+
+    it("are told of and followed on Bunpro once, after the last of a review's run", async () => {
+        setup([due(74), due(75)]);
+        t.saveAnswer({ reviewId: 740, grade: 3, at: NOW });
+        t.saveAnswer({ reviewId: 740, grade: 3, at: NOW + 1 });
+        // Another review's answer behind them: their run ends there.
+        t.saveAnswer({ reviewId: 750, grade: 3, at: NOW + 2 });
+        await t.settled();
+        expect(answers()).toHaveLength(3);
+        expect(world().notices.map((n) => n.text.slice(0, 5))).toEqual([
+            "gp74:",
+            "gp75:",
+        ]);
+        expect(world().bunpro).toEqual(["set 740 7", "set 750 7"]);
     });
 
     it("move over from the old list on the next flush, and are sent", async () => {
@@ -251,7 +266,7 @@ describe("waiting answers", () => {
     it("don't wait behind an entry that can't be read", async () => {
         setup([due(73)]);
         world().gm.set("answer:1:0", { v: 1, reviewId: "x" });
-        t.saveAnswer({ reviewId: 730, grades: [3], at: NOW });
+        t.saveAnswer({ reviewId: 730, grade: 3, at: NOW });
         await t.settled();
         expect(answers()).toEqual(["answer 7300 3"]);
         expect(world().gm.has("answer:1:0")).toBe(false);
@@ -303,7 +318,7 @@ describe("unusual cases", () => {
 
     it("drops a waiting answer when the stored link can't be read", async () => {
         setup([due(88)]);
-        t.saveAnswer({ reviewId: 880, grades: [3], at: NOW });
+        t.saveAnswer({ reviewId: 880, grade: 3, at: NOW });
         // E.g. left by a version that stored it differently.
         world().gm.set("ankiLink", { deck: "Bunpro" });
         await t.settled();
@@ -483,7 +498,7 @@ describe("with syncing", () => {
                 studied: 6,
             },
         ]);
-        t.saveAnswer({ reviewId: 810, grades: [3], at: NOW });
+        t.saveAnswer({ reviewId: 810, grade: 3, at: NOW });
         await t.full();
         // Bunpro already counted it (6); it went to Anki once, as this browser's answer.
         expect(answers()).toEqual(["answer 8100 3"]);
