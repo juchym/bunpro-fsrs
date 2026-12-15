@@ -35,10 +35,12 @@ While a bunpro.jp tab is open (in the background too), the script keeps Bunpro i
 - an item that isn't due in Anki isn't due on Bunpro (it's moved to Anki's date);
 - answers given on another device or in a browser without the script are sent to
   Anki. Tested with bunpro.jp on a phone; Bunpro's mobile apps should work the same,
-  but are untested. This needs the stubs' `BunproCounts` field, which the script
+  but are untested. This needs the stubs' `BridgeState` field, which the script
   manages: Bunpro's answer count, the misses worked out from its accuracy, and when
-  the last browser answer was given. Note types made before 0.1.4 need it added in
-  Anki (Tools → Manage Note Types → Fields); until then, syncing stops and says so.
+  the last browser answer was given, in versioned JSON. Note types made before 0.1.4
+  need the field added in Anki (Tools → Manage Note Types → Fields); until then, syncing
+  stops and says so. A stub whose state was written by a newer version of the script is
+  left alone, with a warning to update.
 
 It checks the items due in Anki every minute and every bridged item once an hour;
 _Settings → Sync now_ (or the Tampermonkey menu) does a full check at once.
@@ -95,6 +97,19 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
   (20 min by default, 10 in the created preset) lets a sync move the item mid-wrap-up;
   answers still waiting when Bunpro gives the item a new review (a reset, or removed
   and added again) are dropped.
+
+## Upgrading from before 1.0
+
+Before 1.0 the stub note type's state field was called `BunproCounts`; it is now `BridgeState`.
+
+1. Open Bunpro in a browser with the script and let it sync (after any reviews on other
+   devices), and check no answer is waiting (no "will retry" notices). The old field's
+   contents are replaced on the next sync, so answers given elsewhere and not yet synced
+   would not reach Anki.
+2. Close your Bunpro tabs, and Anki's Browser and editor.
+3. In Anki, Tools → Manage Note Types → the stub type → Fields: rename `BunproCounts` to
+   `BridgeState`. At the next sync, choose Upload when Anki asks for a one-way full sync.
+4. Update the script in every browser you use it in.
 
 ## Development
 

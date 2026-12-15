@@ -81,7 +81,7 @@ describe("checking a deck", () => {
         delete world().noteTypes["Bunpro stub"];
         const check = await l.checkDeck(DECK);
         expect(check.problems).toEqual([
-            'Deck "Bunpro" has no stub notes, and no note type has the stub fields (ReviewId, ReviewableType, ReviewableId, Name, Link, BunproCounts). Use "Create new" instead.',
+            'Deck "Bunpro" has no stub notes, and no note type has the stub fields (ReviewId, ReviewableType, ReviewableId, Name, Link, BridgeState). If this deck was made before 1.0, see Upgrading in the README; otherwise use "Create new".',
         ]);
     });
 

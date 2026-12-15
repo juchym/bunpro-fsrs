@@ -4,7 +4,7 @@
  */
 import { anki, ankiMulti, AnkiError } from "./connect";
 import { checkAccess } from "./setup";
-import { STUB_FIELDS } from "./stub";
+import { STUB_FIELDS, UPGRADE_HINT } from "./stub";
 import { stubFields } from "./stubs";
 import { linkAccount } from "@/bunpro/account";
 import { fetchReviewsFor, itemKey } from "@/bunpro/items";
@@ -116,7 +116,7 @@ export async function checkDeck(deck: {
         if (!only || found.length > 1) {
             check.problems.push(
                 found.length === 0
-                    ? `Deck "${deck.name}" has no stub notes, and no note type has the stub fields (${STUB_FIELDS.join(", ")}). Use "Create new" instead.`
+                    ? `Deck "${deck.name}" has no stub notes, and no note type has the stub fields (${STUB_FIELDS.join(", ")}). ${UPGRADE_HINT}; otherwise use "Create new".`
                     : `Deck "${deck.name}" has no stub notes, and several note types have the stub fields (${found
                           .map((n) => n.name)
                           .join(

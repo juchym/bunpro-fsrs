@@ -17,7 +17,10 @@ export const SETTLE_MS = 2 * 60 * 1000;
 export const PREEMPT_MS = 70 * 60 * 1000;
 
 export interface DetectInput {
-    stub: Pick<Stub, "name" | "reviewId" | "counts" | "queue" | "due">;
+    stub: Pick<
+        Stub,
+        "name" | "reviewId" | "counts" | "newer" | "queue" | "due"
+    >;
     /** Null if Bunpro has no review of the item. */
     review: ReviewState | null;
     dueInAnki: boolean;
@@ -43,6 +46,13 @@ const wantedAt = (
 
 export function detect(input: DetectInput): Plan {
     const { stub, review, dueInAnki, now, full, today } = input;
+    // Never overwrite what a newer version of this script wrote.
+    if (stub.newer)
+        return {
+            kind: "problem",
+            key: `${stub.reviewId}:newer`,
+            text: `${stub.name} (its bridge state was written by a newer version of this script: update the script)`,
+        };
     if (!review)
         return {
             kind: "problem",

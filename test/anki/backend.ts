@@ -171,7 +171,7 @@ export async function makeCard(
                 ReviewableId: String(n),
                 Name: `item ${n}`,
                 Link: "",
-                BunproCounts: JSON.stringify({ times_studied: 1, misses: 0 }),
+                BridgeState: JSON.stringify({ times_studied: 1, misses: 0 }),
             },
         },
     });

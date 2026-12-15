@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Breaking:** the stub's state field is renamed from `BunproCounts` to `BridgeState` and
+  holds versioned JSON (`{"v":1,...}`). Upgrading needs a manual rename in Anki: see
+  "Upgrading from before 1.0" in the README. A stub whose state was written by a newer
+  version of the script is left alone: syncing skips it and its answers wait, with a
+  warning to update the script.
 - Answering in two tabs at once no longer loses an answer: each waiting answer is stored on
   its own, and answers waiting from before are moved over on load.
 - For development, the header gains two grants (`GM_listValues`, `GM_deleteValue`), so

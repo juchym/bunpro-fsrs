@@ -44,6 +44,7 @@ function input(
             name: "Stub",
             reviewId: 10,
             counts: { studied: 4, misses: 1 },
+            newer: false,
             queue: 2,
             due: 101,
         },
@@ -64,6 +65,25 @@ function stepsOf(i: DetectInput): Step[] {
 }
 const kinds = (i: DetectInput) => stepsOf(i).map((s) => s.kind);
 const iso = (ms: number) => new Date(ms).toISOString();
+
+describe("a stub with newer state", () => {
+    it("is a problem, whatever else is the case", () => {
+        const plan = detect(
+            input(
+                {
+                    stub: { ...input().stub, counts: null, newer: true },
+                    dueInAnki: true,
+                },
+                { timesStudied: 9 },
+            ),
+        );
+        expect(plan).toEqual({
+            kind: "problem",
+            key: "10:newer",
+            text: "Stub (its bridge state was written by a newer version of this script: update the script)",
+        });
+    });
+});
 
 describe("without a review", () => {
     it("is a problem about the removed review", () => {

@@ -22,7 +22,7 @@
  *
  * Syncing detects them (detect.ts, pure) and carries them out (handle.ts).
  */
-import type { BunproCounts } from "@/anki/stubs";
+import type { BridgeCounts } from "@/anki/stubs";
 import type { ReviewState } from "@/bunpro/items";
 import type { Lesson } from "@/storage";
 
@@ -78,7 +78,7 @@ export interface Problem {
 /** Bookkeeping: Bunpro's counts are recorded in the stub. */
 export interface RecordCounts {
     kind: "counts";
-    counts: BunproCounts;
+    counts: BridgeCounts;
 }
 
 /** Nothing to do: the stub and its review are in step. */

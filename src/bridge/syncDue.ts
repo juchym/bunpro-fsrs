@@ -27,7 +27,7 @@
  * Suspended and buried stubs are left alone.
  */
 import { anki } from "@/anki/connect";
-import { COUNTS_FIELD } from "@/anki/stub";
+import { STATE_FIELD, UPGRADE_HINT } from "@/anki/stub";
 import { ankiDay, readStubs, type Stub } from "@/anki/stubs";
 import { accountMismatch, pausedForAccount } from "@/bunpro/account";
 import { fetchReviewsFor, type ItemRef, itemKey } from "@/bunpro/items";
@@ -151,13 +151,14 @@ async function sync(
     }
 
     const all = await readStubs(cards);
-    if (all.some((stub) => !stub.countsField)) {
-        // Note types from before 0.2.0 may lack it; nothing syncs without it.
+    if (all.some((stub) => !stub.stateField)) {
+        // Before 0.1.4 the field didn't exist; before 1.0 it was called
+        // BunproCounts. Nothing syncs without it.
         const warned = reportedProblems.load();
         if (manual || !warned.includes(NO_FIELD))
             report(
                 "warn",
-                `Not synced: the note type ${link.noteTypeName} has no ${COUNTS_FIELD} field. Add it in Anki (Tools → Manage Note Types → Fields), then sync again.`,
+                `Not synced: the note type ${link.noteTypeName} has no ${STATE_FIELD} field. ${UPGRADE_HINT}; otherwise add it in Anki (Tools → Manage Note Types → Fields), then sync again.`,
             );
         reportedProblems.save([NO_FIELD]);
         return;

@@ -165,6 +165,24 @@ describe("forwarding", () => {
         }
     });
 
+    it("keeps an answer for a stub whose state a newer script wrote, and warns", async () => {
+        setup([{ ...due(80), rawCounts: '{"v":2,"times_studied":5}' }]);
+        t.forwardAnswer({ reviewId: 800, correct: true, at: NOW });
+        await t.settled();
+        expect(answers()).toEqual([]);
+        expect(world().anki).toEqual([]);
+        expect(t.loadAnswers()).toHaveLength(1);
+        expect(notices()).toContain(
+            "gp80: its bridge state was written by a newer version of this script, so Good wasn't sent. Update the script. Will retry.",
+        );
+        expect(stub(80).counts).toBe('{"v":2,"times_studied":5}');
+        // Like a refused answer, it's dropped after a day.
+        vi.setSystemTime(NOW + 2 * D);
+        await t.settled();
+        expect(t.loadAnswers()).toEqual([]);
+        expect(notices()).toContain("Dropped 1 answer");
+    });
+
     it("drops answers older than a day, with a warning", async () => {
         setup([due(66)]);
         t.saveAnswer({ reviewId: 660, grades: [3], at: NOW - 2 * D });

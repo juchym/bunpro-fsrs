@@ -49,7 +49,7 @@ interface Stub {
     /** Day number, or epoch seconds for queue 1. */
     due: number;
     isDue: boolean;
-    /** The BunproCounts field's text, or undefined if the note type lacks it. */
+    /** The BridgeState field's text, or undefined if the note type lacks it. */
     counts: string | undefined;
     /** Interval Anki gives on Good, in days. */
     goodIvl: number;
@@ -79,7 +79,7 @@ export const STUB_TYPE_FIELDS = [
     "ReviewableId",
     "Name",
     "Link",
-    "BunproCounts",
+    "BridgeState",
 ];
 
 export interface World {
@@ -304,6 +304,7 @@ export function countsJson(short: string): string {
     const m = /^(\d+)\/(\d+)(?: (\d+))?$/.exec(short);
     if (!m) throw new Error(`bad counts ${short}`);
     return JSON.stringify({
+        v: 1,
         times_studied: Number(m[1]),
         misses: Number(m[2]),
         ...(m[3] ? { forwarded_at: new Date(Number(m[3])).toISOString() } : {}),
@@ -465,7 +466,7 @@ interface AnkiParams {
     note: {
         id: number;
         fields: {
-            BunproCounts?: string;
+            BridgeState?: string;
             ReviewId?: string;
             ReviewableId?: string;
             Name?: string;
@@ -698,7 +699,7 @@ function fields(s: Stub) {
         // Note types from before 0.2.0 lack it.
         ...(s.counts === undefined
             ? {}
-            : { BunproCounts: { value: s.counts, order: 5 } }),
+            : { BridgeState: { value: s.counts, order: 5 } }),
     };
 }
 
@@ -807,8 +808,8 @@ function v6(action: string, p: AnkiParams): unknown {
             if (!s) throw new Error(`Note was not found: ${p.note.id}`);
             const f = p.note.fields;
             // A field the note type lacks is ignored, as in Anki.
-            if (f.BunproCounts !== undefined && s.counts !== undefined) {
-                s.counts = f.BunproCounts;
+            if (f.BridgeState !== undefined && s.counts !== undefined) {
+                s.counts = f.BridgeState;
                 const j = JSON.parse(s.counts) as StoredCounts;
                 w.anki.push(
                     `counts ${s.note} ${j.times_studied}/${j.misses}${j.forwarded_at ? ` ${Date.parse(j.forwarded_at)}` : ""}`,
@@ -889,7 +890,7 @@ function v6(action: string, p: AnkiParams): unknown {
                 queue: 0,
                 due: 0,
                 isDue: false,
-                counts: f.BunproCounts,
+                counts: f.BridgeState,
                 goodIvl: 10,
                 reps: 0,
                 lapses: 0,

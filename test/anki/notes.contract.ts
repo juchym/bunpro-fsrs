@@ -22,12 +22,12 @@ scenario("updateNoteFields changes the fields it is given", async (anki) => {
     const result = await anki.call("updateNoteFields", {
         note: {
             id: note,
-            fields: { BunproCounts: counts, ReviewId: reviewId },
+            fields: { BridgeState: counts, ReviewId: reviewId },
         },
     });
     expect(result).toBeNull();
     const fields = await fieldsOf(anki, note);
-    expect(fields["BunproCounts"]?.value).toBe(counts);
+    expect(fields["BridgeState"]?.value).toBe(counts);
     expect(fields["ReviewId"]?.value).toBe(reviewId);
     expect(
         await anki.call("findCards", { query: `ReviewId:${reviewId}` }),
@@ -39,7 +39,7 @@ scenario(
     async (anki) => {
         const deck = await makeDeck(anki);
         const modelName = `Contract type ${next()}`;
-        const old = STUB_TYPE_FIELDS.filter((name) => name !== "BunproCounts");
+        const old = STUB_TYPE_FIELDS.filter((name) => name !== "BridgeState");
         await anki.call("createModel", {
             modelName,
             inOrderFields: old,
@@ -62,7 +62,7 @@ scenario(
             },
         });
         const result = await anki.call("updateNoteFields", {
-            note: { id: note, fields: { BunproCounts: "{}" } },
+            note: { id: note, fields: { BridgeState: "{}" } },
         });
         expect(result).toBeNull();
         expect(Object.keys(await fieldsOf(anki, note))).toEqual(old);

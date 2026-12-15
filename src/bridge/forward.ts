@@ -157,6 +157,14 @@ async function forward(stored: StoredAnswer): Promise<boolean> {
             await handleAnswer(answer, null, onTaken);
             return true;
         }
+        if (stub.newer) {
+            // Kept, like a refused answer, in case the script is updated in time.
+            notify(
+                "warn",
+                `${stub.name}: its bridge state was written by a newer version of this script, so ${label} wasn't sent. Update the script. Will retry.`,
+            );
+            return false;
+        }
         const result = await handleAnswer(answer, stub, onTaken);
         if (result.kind === "sent") return true;
         if (result.kind === "refused") {

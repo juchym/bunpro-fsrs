@@ -244,6 +244,97 @@ describe("adding one stub", () => {
     });
 });
 
+describe("the stub's state field", () => {
+    const counts = (state: string) => {
+        setup([{ gp: 1, next: null, rawCounts: state }]);
+        return st.readStubs([100]).then(([read]) => ({
+            counts: read?.counts,
+            newer: read?.newer,
+        }));
+    };
+
+    it("reads version 1, also with escaped quotes", async () => {
+        const expected = { counts: { studied: 9, misses: 1 }, newer: false };
+        expect(await counts('{"v":1,"times_studied":9,"misses":1}')).toEqual(
+            expected,
+        );
+        expect(
+            await counts(
+                "{&quot;v&quot;:1,&quot;times_studied&quot;:9,&quot;misses&quot;:1}",
+            ),
+        ).toEqual(expected);
+        const at = "2026-12-14T20:13:36.266Z";
+        expect(
+            await counts(
+                `{"v":1,"times_studied":9,"misses":1,"forwarded_at":"${at}"}`,
+            ),
+        ).toEqual({
+            counts: { studied: 9, misses: 1, forwardedAt: Date.parse(at) },
+            newer: false,
+        });
+    });
+
+    it("calls a state of a newer version newer, whatever else it holds", async () => {
+        const newer = { counts: null, newer: true };
+        expect(await counts('{"v":2,"times_studied":9,"misses":1}')).toEqual(
+            newer,
+        );
+        expect(await counts('{"v":3,"answers":[1,2]}')).toEqual(newer);
+    });
+
+    it("calls a state without a version, empty or unreadable unreadable, not newer", async () => {
+        const unreadable = { counts: null, newer: false };
+        for (const state of [
+            '{"times_studied":9,"misses":1}', // written before 1.0
+            "",
+            "not json",
+            '{"v":1,"times_studied":-1,"misses":0}',
+            '{"v":"2","times_studied":9,"misses":1}',
+            '{"v":0,"times_studied":9,"misses":1}',
+            '{"v":1.5,"times_studied":9,"misses":1}',
+        ])
+            expect(await counts(state)).toEqual(unreadable);
+    });
+
+    it("says whether the note type has the field", async () => {
+        setup([{ gp: 1, next: null }]);
+        expect((await st.readStubs([100]))[0]?.stateField).toBe(true);
+        stub(1).counts = undefined;
+        expect((await st.readStubs([100]))[0]).toMatchObject({
+            stateField: false,
+            counts: null,
+        });
+    });
+
+    it("writes versioned state", async () => {
+        setup([{ gp: 1, next: null }]);
+        await st.writeCounts(101, { studied: 11, misses: 2, forwardedAt: NOW });
+        expect(JSON.parse(stub(1).counts ?? "")).toEqual({
+            v: 1,
+            times_studied: 11,
+            misses: 2,
+            forwarded_at: new Date(NOW).toISOString(),
+        });
+        await st.writeCounts(101, { studied: 12, misses: 2 });
+        expect(JSON.parse(stub(1).counts ?? "")).toEqual({
+            v: 1,
+            times_studied: 12,
+            misses: 2,
+        });
+    });
+
+    it("gives a new stub the version", async () => {
+        await st.addStubNote(LINK, item(1), reviewOf(1));
+        await st.createStubs(LINK, [entry(2)]);
+        for (const gp of [1, 2])
+            expect(JSON.parse(stub(gp).counts ?? "")).toEqual({
+                v: 1,
+                times_studied: 10,
+                misses: 1,
+            });
+    });
+});
+
 describe("creating stubs in bulk", () => {
     it("creates them in batches of 50, one due date request per day count", async () => {
         const entries = Array.from({ length: 51 }, (_, i) =>
@@ -343,13 +434,14 @@ describe("reading stubs", () => {
                 reviewId: 10,
                 item: { type: "GrammarPoint", id: 1 },
                 name: "gp1",
+                stateField: true,
                 counts: { studied: 10, misses: 1 },
+                newer: false,
                 noteId: 101,
                 cardId: 100,
                 queue: 2,
                 due: DAY0,
                 interval: 10,
-                countsField: true,
             },
         ]);
     });

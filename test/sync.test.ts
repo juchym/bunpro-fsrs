@@ -296,6 +296,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         const out = await t.full();
         expect(answers()).toEqual(["answer 2000 3"]);
         expect(JSON.parse(stub(20).counts ?? "")).toMatchObject({
+            v: 1,
             times_studied: 11,
             misses: 1,
         });
@@ -614,15 +615,57 @@ describe("problems", () => {
         expect(texts(out)).toMatch(/gp42 \(/);
     });
 
-    it("stops with a clear warning when the note type has no BunproCounts field", async () => {
+    it("stops with a clear warning when the note type has no BridgeState field", async () => {
         setup([{ gp: 44, isDue: true, next: NOW + D }]);
         stub(44).counts = undefined;
         const out = await t.full();
         expect(world().bunpro).toEqual([]);
-        expect(texts(out)).toContain("has no BunproCounts field");
+        expect(texts(out)).toContain(
+            "has no BridgeState field. If this deck was made before 1.0, see Upgrading in the README; otherwise add it in Anki (Tools → Manage Note Types → Fields), then sync again.",
+        );
         // Automatic runs say so once.
         world().gm.set("syncLastFull", 0);
         expect(texts(await t.syncDue({ quiet: true }))).toBe("");
+    });
+
+    it("leaves a stub whose state a newer script wrote, and says so once", async () => {
+        const state = '{"v":2,"times_studied":10}';
+        setup([
+            { gp: 46, isDue: true, next: NOW + D, rawCounts: state },
+            { gp: 47, isDue: true, next: NOW + D },
+        ]);
+        const out = await t.full();
+        // Nothing is written to it, and no rule runs; the other stub is synced.
+        expect(review(46).streak).toBe(5);
+        expect(stub(46).counts).toBe(state);
+        expect(world().anki).toEqual([]);
+        expect(review(47).streak).toBe(4);
+        expect(texts(out)).toContain(
+            "Not synced: gp46 (its bridge state was written by a newer version of this script: update the script)",
+        );
+        // Automatic runs say so once.
+        world().gm.set("syncLastFull", 0);
+        expect(texts(await t.syncDue({ quiet: true }))).toBe("");
+    });
+
+    it("takes Bunpro's counts as the baseline for a state without a version, answering nothing", async () => {
+        // As written before 1.0; the answer counted since isn't brought into Anki.
+        setup([
+            {
+                gp: 49,
+                studied: 11,
+                acc: 90,
+                rawCounts: '{"times_studied":10,"misses":1}',
+                next: NOW + D,
+            },
+        ]);
+        await t.full();
+        expect(answers()).toEqual([]);
+        expect(JSON.parse(stub(49).counts ?? "")).toEqual({
+            v: 1,
+            times_studied: 11,
+            misses: 1,
+        });
     });
 
     it("reports a manual sync that can't reach Anki", async () => {

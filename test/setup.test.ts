@@ -206,7 +206,7 @@ describe("creating", () => {
             "ReviewableId",
             "Name",
             "Link",
-            "BunproCounts",
+            "BridgeState",
         ]);
     });
 

@@ -1,12 +1,12 @@
 /** The stub note type: one card per bridged Bunpro review, never studied in Anki. */
 
 /**
- * Bunpro's answer and miss counts when the stub was last in step, and when its
- * last answer from this browser was captured (JSON), so answers given on
- * another device or browser can be brought into Anki and no answer is sent
- * twice.
+ * The bridge's own state for the stub (versioned JSON): Bunpro's answer and
+ * miss counts when the stub was last in step, and when its last answer from
+ * this browser was captured, so answers given on another device or browser can
+ * be brought into Anki and no answer is sent twice.
  */
-export const COUNTS_FIELD = "BunproCounts";
+export const STATE_FIELD = "BridgeState";
 
 /** Fields of the stub note type (Link existing requires them all). */
 export const STUB_FIELDS = [
@@ -15,8 +15,12 @@ export const STUB_FIELDS = [
     "ReviewableId",
     "Name",
     "Link",
-    COUNTS_FIELD,
+    STATE_FIELD,
 ] as const;
+
+/** For a missing BridgeState field: decks made before 1.0 have it under an older name. */
+export const UPGRADE_HINT =
+    "If this deck was made before 1.0, see Upgrading in the README";
 
 export const STUB_TEMPLATE = {
     Name: "Stub",

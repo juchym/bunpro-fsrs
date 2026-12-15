@@ -11,7 +11,7 @@ import * as z from "@/schema";
 import { anki, ankiMulti, ankiRpc, AnkiError } from "./connect";
 import { Fsrs6 } from "./fsrs";
 import type { DeckConfig } from "./setup";
-import { COUNTS_FIELD } from "./stub";
+import { STATE_FIELD } from "./stub";
 import { type Item, itemKey, itemLink, type ReviewState } from "@/bunpro/items";
 import { isReviewableType } from "@/bunpro/reviews";
 import { MASTER_STAGE, stageDays } from "@/bunpro/stages";
@@ -142,12 +142,12 @@ export type NoteFields = Record<string, { value: string } | undefined>;
 
 /**
  * Bunpro's answer and miss counts for a review, as the stub last recorded
- * them. Stored in the stub's field as JSON in Bunpro's naming:
- * `{"times_studied":14,"misses":1,"forwarded_at":"2026-12-12T17:31:33.993Z"}`
+ * them. Stored in the stub's state field as versioned JSON in Bunpro's naming:
+ * `{"v":1,"times_studied":14,"misses":1,"forwarded_at":"2026-12-12T17:31:33.993Z"}`
  * (`misses` is worked out, see countsOf; Bunpro's own `review_misses` is a
  * different counter).
  */
-export interface BunproCounts {
+export interface BridgeCounts {
     studied: number;
     misses: number;
     /**
@@ -164,15 +164,19 @@ export interface BunproCounts {
  * truncated to a whole percent (4 of 6 shows 66): the misses are the one whole
  * number that fits, exact up to 100 answers (the epsilon absorbs float error).
  */
-export const countsOf = (review: ReviewState): BunproCounts => ({
+export const countsOf = (review: ReviewState): BridgeCounts => ({
     studied: review.timesStudied,
     misses: Math.floor(
         review.timesStudied * (1 - review.accuracy / 100) + 1e-9,
     ),
 });
 
-const formatCounts = (c: BunproCounts) =>
+/** The newest state format this script reads and writes. */
+const STATE_VERSION = 1;
+
+const formatCounts = (c: BridgeCounts) =>
     JSON.stringify({
+        v: STATE_VERSION,
         times_studied: c.studied,
         misses: c.misses,
         ...(c.forwardedAt
@@ -182,38 +186,55 @@ const formatCounts = (c: BunproCounts) =>
 
 const count = z.number().check(z.int(), z.nonnegative());
 const StoredCounts = z.object({
+    v: z.literal(STATE_VERSION),
     times_studied: count,
     misses: count,
     /** ISO 8601 in UTC, to the millisecond: readable in Anki and exact both ways. */
     forwarded_at: z.optional(z.iso.datetime()),
 });
 
+const StoredVersion = z.object({ v: z.number().check(z.int()) });
+
+/** What a stub's state field holds. */
+type StubState =
+    | { kind: "counts"; counts: BridgeCounts }
+    /** Written by a newer version of this script: leave it alone. */
+    | { kind: "newer" }
+    /** Empty or unreadable (e.g. edited by hand). */
+    | { kind: "unreadable" };
+
 /**
- * Null if empty or unreadable (e.g. edited by hand):
- * syncing then records Bunpro's counts without answering anything.
+ * Needs `v`: a state without one (written before 1.0) is
+ * unreadable. An unreadable state is not a newer one: syncing then records
+ * Bunpro's counts without answering anything.
  */
-function parseCounts(text: string): BunproCounts | null {
+function parseStubState(text: string): StubState {
     let raw: unknown;
     try {
         // Anki fields are HTML; the editor may have escaped the quotes.
         raw = JSON.parse(text.replaceAll("&quot;", '"'));
     } catch {
-        return null;
+        return { kind: "unreadable" };
     }
+    const version = StoredVersion.safeParse(raw);
+    if (!version.success) return { kind: "unreadable" };
+    // Checked before the rest: a newer script may have changed the shape.
+    if (version.data.v > STATE_VERSION) return { kind: "newer" };
     const parsed = StoredCounts.safeParse(raw);
-    if (!parsed.success) return null;
-    const counts: BunproCounts = {
+    if (!parsed.success) return { kind: "unreadable" };
+    const counts: BridgeCounts = {
         studied: parsed.data.times_studied,
         misses: parsed.data.misses,
     };
     if (parsed.data.forwarded_at)
         counts.forwardedAt = Date.parse(parsed.data.forwarded_at);
-    return counts;
+    return { kind: "counts", counts };
 }
 
 /** Which Bunpro review and item a stub note stands for. */
 export function stubFields(fields: NoteFields) {
     const field = (name: string) => fields[name]?.value.trim() ?? "";
+    const state = parseStubState(field(STATE_FIELD));
     const type = field("ReviewableType");
     const id = Number(field("ReviewableId"));
     return {
@@ -224,18 +245,20 @@ export function stubFields(fields: NoteFields) {
                 ? { type, id }
                 : null,
         name: field("Name"),
-        /** Null if never recorded (or unreadable). */
-        counts: parseCounts(field(COUNTS_FIELD)),
+        /** Null if never recorded, unreadable, or `newer`. */
+        counts: state.kind === "counts" ? state.counts : null,
+        /** The state was written by a newer version of this script: don't touch the stub. */
+        newer: state.kind === "newer",
     };
 }
 
 /** Records Bunpro's counts on the stub. */
 export async function writeCounts(
     noteId: number,
-    counts: BunproCounts,
+    counts: BridgeCounts,
 ): Promise<void> {
     await anki("updateNoteFields", {
-        note: { id: noteId, fields: { [COUNTS_FIELD]: formatCounts(counts) } },
+        note: { id: noteId, fields: { [STATE_FIELD]: formatCounts(counts) } },
     });
 }
 
@@ -249,8 +272,8 @@ export interface Stub extends ReturnType<typeof stubFields> {
     due: number;
     /** Anki's interval in days. */
     interval: number;
-    /** False if the note type has no BunproCounts field (made before 0.1.4). */
-    countsField: boolean;
+    /** False if the note type has no BridgeState field (made before 1.0, or before 0.1.4). */
+    stateField: boolean;
 }
 
 /** The stub cards with these IDs (cardsInfo includes the note's fields). */
@@ -275,7 +298,7 @@ export async function readStubs(cardIds: number[]): Promise<Stub[]> {
                 queue: card.queue,
                 due: card.due,
                 interval: card.interval,
-                countsField: COUNTS_FIELD in card.fields,
+                stateField: STATE_FIELD in card.fields,
             });
     }
     return stubs;
@@ -348,7 +371,7 @@ const stubNote = (
         ReviewableId: String(item.id),
         Name: item.title,
         Link: itemLink(item),
-        [COUNTS_FIELD]: formatCounts(countsOf(review)),
+        [STATE_FIELD]: formatCounts(countsOf(review)),
     },
     options: { allowDuplicate: true },
     tags: ["bunpro-fsrs"],
