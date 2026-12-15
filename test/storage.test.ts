@@ -39,6 +39,7 @@ describe("the link", () => {
             { reviewId: 11, correct: true, at: 1 },
         ]);
         world().gm.set("syncLastRun", 5);
+        st.saveSending(100, { at: 1, grades: [3], counts: null });
         st.clearLink();
         expect(st.loadLink()).toBeNull();
         expect(st.loadAnswers()).toEqual([]);
@@ -190,5 +191,54 @@ describe("answers from the old shared list", () => {
         world().gm.set("pendingAnswers", "garbage");
         st.adoptLegacyAnswers();
         expect(world().gm.size).toBe(0);
+    });
+});
+
+describe("send markers", () => {
+    const sending = {
+        at: 5,
+        grades: [1 as const, 3 as const],
+        counts: { studied: 6, misses: 1, forwardedAt: 4 },
+        answerKey: "answer:10:4",
+    };
+
+    it("are stored one key per card, and read back", () => {
+        st.saveSending(100, sending);
+        st.saveSending(200, { at: 6, grades: [3], counts: null });
+        expect(world().gm.get("sending:100")).toEqual({ v: 1, ...sending });
+        expect(st.loadSending(100)).toEqual(sending);
+        expect(st.loadSending(200)).toEqual({
+            at: 6,
+            grades: [3],
+            counts: null,
+        });
+    });
+
+    it("read as none for a card without one, writing nothing", () => {
+        expect(st.loadSending(100)).toBeNull();
+        expect(world().gm.size).toBe(0);
+    });
+
+    it("delete an unreadable one", () => {
+        world().gm.set("sending:100", { v: 1, at: "yesterday" });
+        world().gm.set("sending:200", "garbage");
+        expect(st.loadSending(100)).toBeNull();
+        expect(st.loadSending(200)).toBeNull();
+        expect(world().gm.size).toBe(0);
+    });
+
+    it("leave one from a newer script version alone", () => {
+        const newer = { v: 2, shape: "unknown" };
+        world().gm.set("sending:100", newer);
+        expect(st.loadSending(100)).toBeNull();
+        expect(world().gm.get("sending:100")).toEqual(newer);
+    });
+
+    it("delete one card's marker only", () => {
+        st.saveSending(100, sending);
+        st.saveSending(200, sending);
+        st.deleteSending(100);
+        expect(st.loadSending(100)).toBeNull();
+        expect(st.loadSending(200)).toEqual(sending);
     });
 });

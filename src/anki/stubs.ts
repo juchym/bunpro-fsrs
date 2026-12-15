@@ -547,6 +547,25 @@ export async function answerStub(
     return ok === true;
 }
 
+/**
+ * How many answers Anki has taken for the card since `at` (ms). Each answer
+ * adds a review-log row whose ID is the time Anki took it (AnkiConnect
+ * `getReviewsOfCards`, keyed by card ID), on the clock of this machine. Rows
+ * with ease 0 aren't answers (Anki logs a manual reschedule that way).
+ */
+export async function countReviewsSince(
+    cardId: number,
+    at: number,
+): Promise<number> {
+    const reviews = await anki<Record<string, { id: number; ease: number }[]>>(
+        "getReviewsOfCards",
+        { cards: [cardId] },
+    );
+    return Object.values(reviews)
+        .flat()
+        .filter((review) => review.id >= at && review.ease > 0).length;
+}
+
 /** A card's state after an answer. */
 export async function cardState(cardId: number): Promise<{
     /** "learning", "review", "relearning", … as Anki reports it. */

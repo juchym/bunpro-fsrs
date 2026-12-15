@@ -107,6 +107,10 @@ export interface World {
     refuse: Set<number>;
     /** Answers Anki takes before refusing the rest (all by default). */
     answersLeft: number;
+    /** The next this many answerCards requests are done, but their replies are lost (a timeout). */
+    lostReplies: number;
+    /** Anki's review log: a row per answer taken, its ID the time (ms) Anki took it. */
+    reviewLog: { cardId: number; id: number; ease: number }[];
     /** No review card tells Anki's day number: `prop:due=` finds none. */
     dayUnknown: boolean;
     /**
@@ -214,6 +218,7 @@ const HOOKABLE = [
     "setDueDate",
     "setSpecificValueOfCard",
     "answerCards",
+    "getReviewsOfCards",
     "updateNoteFields",
     "addNote",
     "findNotes",
@@ -246,6 +251,8 @@ export function resetWorld(): World {
         failSet: new Set(),
         refuse: new Set(),
         answersLeft: Infinity,
+        lostReplies: 0,
+        reviewLog: [],
         dayUnknown: false,
         dayCardOffset: 0,
         onHydrate: null,
@@ -790,6 +797,12 @@ function v6(action: string, p: AnkiParams): unknown {
                 return [false];
             w.answersLeft--;
             s.reps++;
+            // Unique, as in Anki's revlog.
+            w.reviewLog.push({
+                cardId,
+                id: Math.max(Date.now(), (w.reviewLog.at(-1)?.id ?? 0) + 1),
+                ease,
+            });
             w.anki.push(`answer ${cardId} ${ease}`);
             if (ease === 3) {
                 s.queue = 2;
@@ -801,8 +814,20 @@ function v6(action: string, p: AnkiParams): unknown {
                 s.due = Math.floor(Date.now() / 1000) + 600;
                 s.isDue = true;
             }
+            if (w.lostReplies > 0) {
+                w.lostReplies--;
+                throw new LostReply();
+            }
             return [true];
         }
+        case "getReviewsOfCards":
+            // Keyed by card ID; a card without reviews, or unknown, has none.
+            return Object.fromEntries(
+                p.cards.map((cardId) => [
+                    String(cardId),
+                    w.reviewLog.filter((r) => r.cardId === cardId),
+                ]),
+            );
         case "updateNoteFields": {
             const s = [...w.stubs.values()].find((x) => x.note === p.note.id);
             if (!s) throw new Error(`Note was not found: ${p.note.id}`);
@@ -1073,6 +1098,9 @@ function rpc(method: string, p: AnkiParams): unknown {
     throw new Error(`unexpected AnkiConnect method ${method}`);
 }
 
+/** Anki did the request, but no reply reaches the script. */
+export class LostReply extends Error {}
+
 export function anki(path: string, raw: unknown): unknown {
     const body = raw as AnkiBody;
     if (path === "/api/v1") {
@@ -1085,6 +1113,7 @@ export function anki(path: string, raw: unknown): unknown {
     try {
         return { result: v6(body.action, body.params), error: null };
     } catch (e) {
+        if (e instanceof LostReply) throw e;
         return { result: null, error: (e as Error).message };
     }
 }

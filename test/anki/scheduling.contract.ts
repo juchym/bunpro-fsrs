@@ -210,3 +210,35 @@ realOnly(
         ).toEqual([false]);
     },
 );
+
+scenario(
+    "getReviewsOfCards lists a row per answer taken, its ID the time Anki took it",
+    async (anki) => {
+        const { card } = await reviewCard(anki, 0);
+        const before = Date.now();
+        await anki.call("answerCards", {
+            answers: [{ cardId: card, ease: 1 }],
+        });
+        await anki.call("answerCards", {
+            answers: [{ cardId: card, ease: 3 }],
+        });
+        const after = Date.now();
+        const reviews = await anki.call<
+            Record<string, { id: number; ease: number }[]>
+        >("getReviewsOfCards", { cards: [card] });
+        // Anki may also log how the card got its due date: the rows since
+        // `before` are the answers.
+        const rows = (reviews[card] ?? []).filter((row) => row.id >= before);
+        expect(rows.map((row) => row.ease)).toEqual([1, 3]);
+        // A second answer in the same millisecond gets the next ID.
+        for (const { id } of rows) expect(id).toBeLessThanOrEqual(after + 1);
+        expect(rows[1]?.id).toBeGreaterThan(rows[0]?.id ?? Infinity);
+    },
+);
+
+scenario("getReviewsOfCards of an unknown card gives no rows", async (anki) => {
+    const card = next();
+    expect(await anki.call("getReviewsOfCards", { cards: [card] })).toEqual({
+        [card]: [],
+    });
+});

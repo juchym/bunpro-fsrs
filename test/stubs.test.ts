@@ -485,6 +485,30 @@ describe("the stubs of a link", () => {
     });
 });
 
+describe("Anki's review log", () => {
+    const log = (cardId: number, id: number, ease = 3) =>
+        world().reviewLog.push({ cardId, id, ease });
+
+    it("counts a card's reviews since a time, that time included", async () => {
+        setup([
+            { gp: 1, next: null },
+            { gp: 2, next: null },
+        ]);
+        log(100, NOW - 1);
+        log(100, NOW);
+        log(100, NOW + 5);
+        log(100, NOW + 6, 0); // a manual reschedule, not an answer
+        log(200, NOW + 5);
+        expect(await st.countReviewsSince(100, NOW)).toBe(2);
+        expect(await st.countReviewsSince(100, NOW + 6)).toBe(0);
+        expect(await st.countReviewsSince(200, NOW)).toBe(1);
+    });
+
+    it("counts none for a card Anki doesn't have", async () => {
+        expect(await st.countReviewsSince(999, 0)).toBe(0);
+    });
+});
+
 describe("a stub's scheduling", () => {
     /** Anki's card record for the stub, as cards.get gives it. */
     async function status(

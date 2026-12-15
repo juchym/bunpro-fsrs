@@ -14,17 +14,25 @@
  * preset gets, Good graduates the card and the item is parked to its date;
  * with no steps, FSRS keeps it in same-day learning until a Bunpro review.
  * Forwarding calls bridgeLesson for answers without a stub, so the lesson
- * answer isn't forwarded twice.
+ * answer isn't forwarded twice; a marker (sending.ts) keeps a retry that finds
+ * the new stub from sending the grades again.
  */
-import { addStubNote, answerStub, findStub } from "@/anki/stubs";
+import { addStubNote, findStub } from "@/anki/stubs";
 import type { LessonItem } from "@/bunpro/answers";
 import { fetchReview, type Item } from "@/bunpro/items";
 import { takeLessonMisses } from "@/bunpro/lessonMisses";
 import { isReviewableType } from "@/bunpro/reviews";
-import { type Lesson, loadAutoBridge, loadLink } from "@/storage";
+import {
+    deleteSending,
+    type Lesson,
+    loadAutoBridge,
+    loadLink,
+    saveSending,
+} from "@/storage";
 import { notify } from "@/ui/notice";
 
 import { followAnki } from "./repark";
+import { giveGrades } from "./sending";
 
 /** Items of the lesson quizzes loaded in this tab, by review ID. */
 const lessons = new Map<number, Item>();
@@ -53,11 +61,15 @@ export function takeLesson(reviewId: number): Lesson | undefined {
     return { ...item, misses: takeLessonMisses(item.type, item.id) };
 }
 
-/** Bridges a lesson item after its answer, if its type is switched on. */
+/**
+ * Bridges a lesson item after its answer, if its type is switched on.
+ * `answerKey` and `onTaken` are the waiting answer's, as for applyToStub.
+ */
 export async function bridgeLesson(
     reviewId: number,
     correct: boolean,
     lesson: Lesson | undefined,
+    options: { answerKey?: string; onTaken?: () => void } = {},
 ): Promise<void> {
     const link = loadLink();
     if (!lesson || !link || !loadAutoBridge()[lesson.type]) return;
@@ -77,14 +89,25 @@ export async function bridgeLesson(
             ]),
             [correct ? 3 : 1, `the lesson's ${label}`],
         ];
-        for (const [ease, what] of answers) {
-            if (!(await answerStub(cardId, ease))) {
-                notify(
-                    "warn",
-                    `${item.title}: bridged as a new card, but Anki refused ${what}.`,
-                );
-                return;
-            }
+        const grades = answers.map(([ease]) => ease);
+        // The card exists only now, so the marker can't be written sooner.
+        saveSending(cardId, {
+            at: Date.now(),
+            grades,
+            counts: null,
+            ...(options.answerKey ? { answerKey: options.answerKey } : {}),
+        });
+        const taken = await giveGrades(cardId, grades, options.onTaken);
+        // Settled once the waiting answer is gone (onTaken): until then, a
+        // retry that finds the new stub must not send the grades again.
+        deleteSending(cardId);
+        const refused = answers[taken];
+        if (refused) {
+            notify(
+                "warn",
+                `${item.title}: bridged as a new card, but Anki refused ${refused[1]}.`,
+            );
+            return;
         }
         const result = await followAnki(
             { name: item.title, cardId, item },

@@ -18,7 +18,6 @@
  */
 import { AnkiError } from "@/anki/connect";
 import {
-    answerStub,
     blockedBy,
     countsOf,
     findStubByReviewId,
@@ -32,12 +31,16 @@ import type { ReviewState } from "@/bunpro/items";
 import { bridgeLesson, takeLesson } from "./autoBridge";
 import type { Answer } from "./events";
 import { followAnki } from "./repark";
+import { giveGrades, recoverSending } from "./sending";
 import {
     adoptLegacyAnswers,
+    answerKey,
     deleteAnswer,
+    deleteSending,
     loadAnswers,
     loadLink,
     saveAnswer,
+    saveSending,
     type StoredAnswer,
 } from "@/storage";
 import { notify } from "@/ui/notice";
@@ -50,6 +53,14 @@ let chain: Promise<void> = Promise.resolve();
 
 const LOCK_NAME = "bunpro-fsrs-forward";
 
+/**
+ * Another tab's writes reach this tab's copy of Tampermonkey's storage a few
+ * ms after the lock passes to it (measured in Zen on 2026-12-15: always stale
+ * at first, fresh after 1-7 ms; with 100 ms, never stale in 79 handoffs).
+ * Without the wait, a marker left by a tab closing mid-send goes unseen.
+ */
+const STORAGE_SETTLE_MS = 100;
+
 /** Runs `task` while no other Bunpro tab is forwarding answers. */
 async function exclusive<T>(task: () => Promise<T>): Promise<T> {
     // Web Locks are per origin, so every bunpro.jp tab shares this one.
@@ -57,8 +68,9 @@ async function exclusive<T>(task: () => Promise<T>): Promise<T> {
     // Set inside the callback, which TypeScript doesn't follow.
     let ran = false as boolean;
     try {
-        return await navigator.locks.request(LOCK_NAME, () => {
+        return await navigator.locks.request(LOCK_NAME, async () => {
             ran = true;
+            await new Promise((done) => setTimeout(done, STORAGE_SETTLE_MS));
             return task();
         });
     } catch (error) {
@@ -165,6 +177,20 @@ async function forward(stored: StoredAnswer): Promise<boolean> {
             );
             return false;
         }
+        // An earlier send of this answer may have reached Anki after all.
+        if (await recoverSending(stub, answerKey(stored))) {
+            // Anki has it: do what a send that went through would have.
+            const result = await follow(
+                stub,
+                stored.reviewId,
+                stored.grades.at(-1) === 3,
+            );
+            notify(
+                result.followFailed ? "warn" : "ok",
+                `${stub.name}: ${result.followed}`,
+            );
+            return true;
+        }
         const result = await handleAnswer(answer, stub, onTaken);
         if (result.kind === "sent") return true;
         if (result.kind === "refused") {
@@ -227,10 +253,19 @@ export async function handleAnswer(
     stub: Stub | null,
     onTaken?: () => void,
 ): Promise<Handled> {
+    // What a cut-short send of this answer leaves a marker for (sending.ts).
+    const key =
+        answer.at === undefined
+            ? undefined
+            : answerKey({ reviewId: answer.reviewId, at: answer.at });
+    const sending = {
+        ...(key ? { answerKey: key } : {}),
+        ...(onTaken ? { onTaken } : {}),
+    };
     if (!stub) {
         // Not bridged; a new lesson may get its stub now.
         const correct = answer.grades.at(-1) === 3;
-        await bridgeLesson(answer.reviewId, correct, answer.lesson);
+        await bridgeLesson(answer.reviewId, correct, answer.lesson, sending);
         return { kind: "noStub" };
     }
     // The stub's counts record an answer captured then or later: this one
@@ -241,7 +276,7 @@ export async function handleAnswer(
     return applyToStub(stub, answer.reviewId, answer.grades, {
         ...(answer.at === undefined ? {} : { capturedAt: answer.at }),
         ...(answer.review ? { review: answer.review } : {}),
-        ...(onTaken ? { onTaken } : {}),
+        ...sending,
     });
 }
 
@@ -261,11 +296,13 @@ export type Applied =
  * Gives the stub its answers (Again = 1, Good = 3, in order), records the
  * counts they bring Bunpro to, then moves the Bunpro item to Anki's new date.
  * Throws only before Anki has taken an answer: once it has, nothing may send
- * it again.
+ * it again (a marker records the send until its counts are written).
  *
  * - `capturedAt`: when the answer was given in this browser, recorded with
  *   the counts right after Anki takes it.
  * - `onTaken`: called as soon as Anki has taken an answer.
+ * - `answerKey`: the waiting answer this send is for; kept in the marker, so
+ *   a retry knows the answer went through (sending.ts).
  * - `review`: Bunpro's state of the item, if known: its counts are exact.
  *   Otherwise the stub's counts go up by the answers sent; if that's more than
  *   Bunpro has (a miss counts only with its wrap-up), syncing adopts Bunpro's.
@@ -277,50 +314,67 @@ export async function applyToStub(
     grades: readonly (1 | 3)[],
     options: {
         capturedAt?: number;
+        answerKey?: string;
         onTaken?: () => void;
         review?: ReviewState;
     } = {},
 ): Promise<Applied> {
     const { capturedAt } = options;
-    let taken = 0;
-    for (const ease of grades) {
-        let ok: boolean;
-        try {
-            ok = await answerStub(stub.cardId, ease);
-        } catch (error) {
-            if (taken === 0) throw error;
-            ok = false;
-        }
-        if (!ok) break;
-        if (taken++ === 0) options.onTaken?.();
+    const countsAfter = (given: readonly (1 | 3)[]) => {
+        const forwardedAt = capturedAt ?? stub.counts?.forwardedAt;
+        return options.review
+            ? { ...countsOf(options.review), forwardedAt }
+            : stub.counts && {
+                  studied: stub.counts.studied + given.length,
+                  misses:
+                      stub.counts.misses + given.filter((g) => g === 1).length,
+                  forwardedAt,
+              };
+    };
+    // Before Anki hears anything, so a send cut short can be picked up again.
+    saveSending(stub.cardId, {
+        at: Date.now(),
+        grades: [...grades],
+        counts: countsAfter(grades),
+        ...(options.answerKey ? { answerKey: options.answerKey } : {}),
+    });
+    const taken = await giveGrades(stub.cardId, grades, options.onTaken);
+    if (taken === 0) {
+        deleteSending(stub.cardId);
+        return { kind: "refused", blocked: blockedBy(stub.queue) };
     }
-    if (taken === 0) return { kind: "refused", blocked: blockedBy(stub.queue) };
 
     const sent = grades.slice(0, taken);
     try {
-        const forwardedAt = capturedAt ?? stub.counts?.forwardedAt;
-        const counts = options.review
-            ? { ...countsOf(options.review), forwardedAt }
-            : stub.counts && {
-                  studied: stub.counts.studied + sent.length,
-                  misses:
-                      stub.counts.misses + sent.filter((g) => g === 1).length,
-                  forwardedAt,
-              };
+        const counts = countsAfter(sent);
         if (counts) await writeCounts(stub.noteId, counts);
+        // Only now is the send settled: with the counts unwritten, syncing
+        // would take the answers for ones given elsewhere and send them again.
+        deleteSending(stub.cardId);
     } catch (error) {
         console.warn("[bunpro-fsrs] couldn't record Bunpro's counts", error);
     }
 
-    const correct = sent[taken - 1] === 3;
+    const followed = await follow(stub, reviewId, sent[taken - 1] === 3);
+    return { kind: "applied", ...followed, taken };
+}
+
+/** Moves the Bunpro item to Anki's new date after an answer; what happened, or why it failed. */
+async function follow(
+    stub: Stub,
+    reviewId: number,
+    correct: boolean,
+): Promise<{ followed: string; followFailed: boolean }> {
     const label = correct ? "Good" : "Again";
-    let followed: string;
-    let followFailed = false;
     try {
-        followed = await followAnki(stub, reviewId, label, correct);
+        return {
+            followed: await followAnki(stub, reviewId, label, correct),
+            followFailed: false,
+        };
     } catch (error) {
-        followed = `${label} sent to Anki, but couldn't follow it on Bunpro: ${String(error)}`;
-        followFailed = true;
+        return {
+            followed: `${label} sent to Anki, but couldn't follow it on Bunpro: ${String(error)}`,
+            followFailed: true,
+        };
     }
-    return { kind: "applied", followed, followFailed, taken };
 }

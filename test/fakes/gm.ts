@@ -1,5 +1,5 @@
 /** Tampermonkey's API (`$`), in memory: storage, and requests to the fakes. */
-import { anki, bunpro, world } from "./world";
+import { anki, bunpro, LostReply, world } from "./world";
 
 const ANKI = "http://127.0.0.1:8765";
 const BUNPRO = "https://api.bunpro.jp/api/frontend";
@@ -60,14 +60,20 @@ export function GM_xmlhttpRequest(req: Request): void {
                 req.onerror();
                 return;
             }
-            req.onload(
-                raw
+            let response: { status: number; response: unknown };
+            try {
+                response = raw
                     ? { status: raw.status ?? 200, response: raw.body }
                     : {
                           status: 200,
                           response: anki(req.url.slice(ANKI.length), body),
-                      },
-            );
+                      };
+            } catch (error) {
+                if (!(error instanceof LostReply)) throw error;
+                req.ontimeout();
+                return;
+            }
+            req.onload(response);
             return;
         }
         if (req.url.startsWith(BUNPRO)) {

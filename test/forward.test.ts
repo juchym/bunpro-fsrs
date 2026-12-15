@@ -386,6 +386,25 @@ describe("the Web Lock", () => {
         );
     });
 
+    it("waits for the storage to settle once it has the lock", async () => {
+        vi.stubGlobal("navigator", {
+            locks: {
+                request: (_name: string, task: () => Promise<void>) => task(),
+            },
+        });
+        setup([due(88)]);
+        let waited = 0;
+        const start = performance.now();
+        world().before.answerCards = () => {
+            waited = performance.now() - start;
+        };
+        t.forwardAnswer({ reviewId: 880, correct: true, at: NOW });
+        await t.settled();
+        expect(answers()).toEqual(["answer 8800 3"]);
+        // The other tabs' writes reach this tab a few ms after the handoff.
+        expect(waited).toBeGreaterThanOrEqual(99);
+    });
+
     it("doesn't run the task twice when the lock fails after it ran", async () => {
         const error = vi.spyOn(console, "error").mockImplementation(() => {});
         vi.stubGlobal("navigator", {

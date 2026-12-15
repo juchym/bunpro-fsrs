@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- An answer is no longer sent to Anki twice when Anki's reply is lost, the tab closes
+  mid-send, or recording the counts fails. Each send leaves a marker in Tampermonkey's
+  storage until it's settled; a leftover marker is checked against Anki's review log
+  (on the next send to that stub, or the next sync), which says how many answers Anki
+  took. A tab that takes over the forwarding lock waits 100 ms first, so it sees what the
+  previous tab wrote to storage.
 - **Breaking:** the stub's state field is renamed from `BunproCounts` to `BridgeState` and
   holds versioned JSON (`{"v":1,...}`). Upgrading needs a manual rename in Anki: see
   "Upgrading from before 1.0" in the README. A stub whose state was written by a newer

@@ -44,6 +44,7 @@ export function saveLink(link: AnkiLink, { quiet = false } = {}): void {
 export function clearLink(): void {
     GM_setValue(LINK_KEY, null);
     clearAnswers();
+    clearSendings();
     window.dispatchEvent(new Event(LINK_EVENT));
 }
 
@@ -86,7 +87,10 @@ export type StoredAnswer = Omit<z.infer<typeof StoredAnswerSchema>, "v">;
  * list loses answers when two tabs write at once).
  */
 const ANSWER_PREFIX = "answer:";
-const answerKey = ({ reviewId, at }: StoredAnswer) =>
+export const answerKey = ({
+    reviewId,
+    at,
+}: Pick<StoredAnswer, "reviewId" | "at">) =>
     `${ANSWER_PREFIX}${reviewId}:${at}`;
 const answerKeys = () =>
     GM_listValues().filter((key) => key.startsWith(ANSWER_PREFIX));
@@ -140,6 +144,67 @@ export function dropAnswers(reviewIds: ReadonlySet<number>): void {
 export function clearAnswers(): void {
     for (const key of answerKeys()) GM_deleteValue(key);
     GM_deleteValue(LEGACY_ANSWERS_KEY);
+}
+
+/**
+ * What a send to a stub card is about to do, written before the first answer
+ * goes to Anki and deleted once the send is settled (see sending.ts). If it's
+ * still there later, the send was cut short and Anki's review log says how far
+ * it got. Markers are per browser: another browser's sync can still send an
+ * answer whose counts never got written here.
+ */
+const SendingSchema = z.object({
+    v: z.literal(1),
+    /** When the send began (ms): Anki's review-log IDs are the times it took answers. */
+    at: z.number(),
+    /** Every grade the send gives, in order. */
+    grades: z.array(z.union([z.literal(1), z.literal(3)])),
+    /** The counts to write once every grade is taken; null if the send writes none. */
+    counts: z.nullable(
+        z.object({
+            studied: z.number(),
+            misses: z.number(),
+            forwardedAt: z.optional(z.number()),
+        }),
+    ),
+    /** The waiting answer this send came from (its storage key), if any. */
+    answerKey: z.optional(z.string()),
+});
+export type Sending = Omit<z.infer<typeof SendingSchema>, "v">;
+
+const SENDING_PREFIX = "sending:";
+const sendingKey = (cardId: number) => `${SENDING_PREFIX}${cardId}`;
+
+export function saveSending(cardId: number, sending: Sending): void {
+    GM_setValue(sendingKey(cardId), { v: 1, ...sending });
+}
+
+/**
+ * The card's marker. One that can't be read is deleted; one from a newer
+ * script version (`v` above 1) is left for it, and reads as none.
+ */
+export function loadSending(cardId: number): Sending | null {
+    const key = sendingKey(cardId);
+    const raw = GM_getValue<unknown>(key, null);
+    if (raw === null) return null;
+    const parsed = SendingSchema.safeParse(raw);
+    if (parsed.success) {
+        const { v: _, ...sending } = parsed.data;
+        return sending;
+    }
+    const entry = EntryVersionSchema.safeParse(raw);
+    if (!entry.success || entry.data.v <= 1) GM_deleteValue(key);
+    return null;
+}
+
+export function deleteSending(cardId: number): void {
+    GM_deleteValue(sendingKey(cardId));
+}
+
+/** Forgets every marker (with the link: the cards are no longer ours to send to). */
+function clearSendings(): void {
+    for (const key of GM_listValues())
+        if (key.startsWith(SENDING_PREFIX)) GM_deleteValue(key);
 }
 
 /** Older versions kept the waiting answers as one shared list under this key. */

@@ -54,6 +54,7 @@ import {
     handleFoundAnswer,
     type Notice,
 } from "./handle";
+import { recoverSending } from "./sending";
 import { messageOf, plural } from "@/util";
 
 const NO_FIELD = "noCountsField";
@@ -191,6 +192,8 @@ async function sync(
         const { item } = stub;
         // One item failing (a Bunpro or Anki request) doesn't stop the others.
         try {
+            // First, so detect sees the counts of a send that was cut short.
+            await recoverSending(stub);
             const plan = detect({
                 stub,
                 review: byItem.get(itemKey(item)) ?? null,
