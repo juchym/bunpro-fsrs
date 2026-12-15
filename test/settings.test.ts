@@ -376,8 +376,11 @@ describe("linked", () => {
         await open();
         const syncing = screen.getByRole("button", { name: "Syncing…" });
         expect((syncing as HTMLButtonElement).disabled).toBe(true);
-        await vi.runAllTimersAsync();
-        await running;
+        // The sync reads its queue from IndexedDB between replies, so keep the clock going.
+        // Set in a callback, which TypeScript doesn't follow.
+        let finished = false as boolean;
+        void running.then(() => (finished = true));
+        while (!finished) await vi.advanceTimersByTimeAsync(1);
     });
 });
 

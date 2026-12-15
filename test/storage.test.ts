@@ -1,9 +1,11 @@
-/** What the script keeps in Tampermonkey's storage, and the link-changed event. */
+/** What the script keeps: settings in Tampermonkey's storage, the queue in IndexedDB. */
+import { IDBObjectStore } from "fake-indexeddb";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetWorld, world } from "./fakes/world";
 
 let st: typeof import("@/storage");
+let db: typeof import("@/queueDb");
 const LINK = {
     deckId: 1,
     deckName: "Bunpro",
@@ -16,10 +18,15 @@ beforeEach(async () => {
     resetWorld();
     vi.resetModules();
     st = await import("@/storage");
+    db = await import("@/queueDb");
 });
 
+/** IndexedDB gone from the page, as where the browser refuses it. */
+const withoutIndexedDb = () =>
+    Object.defineProperty(globalThis, "indexedDB", { value: undefined });
+
 describe("the link", () => {
-    it("tells every listener when it changes, unless asked not to", () => {
+    it("tells every listener when it changes, unless asked not to", async () => {
         const heard: string[] = [];
         const stop = st.onLinkChanged(() => heard.push("a"));
         st.onLinkChanged(() => heard.push("b"));
@@ -28,25 +35,36 @@ describe("the link", () => {
         st.saveLink(LINK, { quiet: true });
         expect(heard).toHaveLength(2);
         stop();
-        st.clearLink();
+        await st.clearLink();
         expect(heard).toEqual(["a", "b", "b"]);
     });
 
-    it("forgets the answers still waiting when cleared", () => {
+    it("forgets the answers and markers still waiting when cleared", async () => {
         st.saveLink(LINK);
-        st.saveAnswer({ reviewId: 10, grade: 3, at: 1 });
+        await st.saveAnswer({ reviewId: 10, grade: 3, at: 1 });
         world().gm.set("pendingAnswers", [
             { reviewId: 11, correct: true, at: 1 },
         ]);
         world().gm.set("syncLastRun", 5);
-        st.saveSending(100, { at: 1, grade: 3, counts: null });
-        st.clearLink();
+        await st.saveSending(100, { at: 1, grade: 3, counts: null });
+        await st.clearLink();
         expect(st.loadLink()).toBeNull();
-        expect(st.loadAnswers()).toEqual([]);
+        expect(await st.loadAnswers()).toEqual([]);
+        expect(await st.loadSending(100)).toBeNull();
         expect([...world().gm.keys()].sort()).toEqual([
             "ankiLink",
             "syncLastRun",
         ]);
+    });
+
+    it("is gone even when the queue can't be cleared, and says so", async () => {
+        st.saveLink(LINK);
+        const heard: string[] = [];
+        st.onLinkChanged(() => heard.push("a"));
+        withoutIndexedDb();
+        await expect(st.clearLink()).rejects.toThrow(/IndexedDB/);
+        expect(st.loadLink()).toBeNull();
+        expect(heard).toEqual(["a"]);
     });
 });
 
@@ -59,87 +77,77 @@ describe("waiting answers", () => {
         misses: 2,
     };
 
-    it("are stored one key each; saving reads and writes only its own", () => {
-        st.saveAnswer({ reviewId: 10, grade: 3, at: 1 });
-        const set = vi.spyOn(world().gm, "set");
-        const get = vi.spyOn(world().gm, "get");
-        st.saveAnswer({ reviewId: 20, grade: 1, at: 2, lesson });
-        expect(set.mock.calls.map(([key]) => key)).toEqual(["answer:20:2"]);
-        expect(get).not.toHaveBeenCalled();
-        expect(world().gm.get("answer:20:2")).toEqual({
-            v: 2,
-            reviewId: 20,
+    it("are stored one entry each, under the answer's key", async () => {
+        await st.saveAnswer({ reviewId: 10, grade: 3, at: 1 });
+        await st.saveAnswer({ reviewId: 20, grade: 1, at: 2, lesson });
+        expect(await db.allEntries("answers")).toEqual([
+            ["answer:10:1", { v: 1, reviewId: 10, grade: 3, at: 1 }],
+            ["answer:20:2", { v: 1, reviewId: 20, grade: 1, at: 2, lesson }],
+        ]);
+        expect(world().gm.size).toBe(0);
+    });
+
+    it("keep what two tabs wrote, oldest first (ties by key)", async () => {
+        await st.saveAnswer({ reviewId: 30, grade: 3, at: 5 });
+        await st.saveAnswer({ reviewId: 10, grade: 3, at: 5 });
+        await st.saveAnswer({ reviewId: 20, grade: 1, at: 1 });
+        // The same review again, a moment later: its own entry.
+        await st.saveAnswer({ reviewId: 10, grade: 3, at: 6 });
+        expect((await st.loadAnswers()).map((a) => [a.reviewId, a.at])).toEqual(
+            [
+                [20, 1],
+                [10, 5],
+                [30, 5],
+                [10, 6],
+            ],
+        );
+    });
+
+    it("are seen at once by another tab, in both directions", async () => {
+        vi.resetModules();
+        const other = await import("@/storage");
+        await st.saveAnswer({ reviewId: 10, grade: 3, at: 1 });
+        expect(await other.loadAnswers()).toEqual([
+            { reviewId: 10, grade: 3, at: 1 },
+        ]);
+        await other.deleteAnswer({ reviewId: 10, grade: 3, at: 1 });
+        await other.saveSending(100, { at: 2, grade: 1, counts: null });
+        expect(await st.loadAnswers()).toEqual([]);
+        expect(await st.loadSending(100)).toEqual({
+            at: 2,
             grade: 1,
-            at: 2,
-            lesson,
+            counts: null,
         });
     });
 
-    it("keep what two tabs wrote at once, oldest first (ties by key)", () => {
-        st.saveAnswer({ reviewId: 30, grade: 3, at: 5 });
-        st.saveAnswer({ reviewId: 10, grade: 3, at: 5 });
-        st.saveAnswer({ reviewId: 20, grade: 1, at: 1 });
-        // The same review again, a moment later: its own key.
-        st.saveAnswer({ reviewId: 10, grade: 3, at: 6 });
-        expect(st.loadAnswers().map((a) => [a.reviewId, a.at])).toEqual([
-            [20, 1],
-            [10, 5],
-            [30, 5],
-            [10, 6],
+    it("delete an unreadable entry, skip it and keep the rest", async () => {
+        await st.saveAnswer({ reviewId: 10, grade: 3, at: 1 });
+        await db.putEntry("answers", "answer:11:1", { v: 1, reviewId: 11 });
+        await db.putEntry("answers", "answer:12:1", {
+            reviewId: 12,
+            grade: 3,
+            at: 1,
+        });
+        await db.putEntry("answers", "answer:14:1", "garbage");
+        expect(await st.loadAnswers()).toEqual([
+            { reviewId: 10, grade: 3, at: 1 },
+        ]);
+        expect((await db.allEntries("answers")).map(([key]) => key)).toEqual([
+            "answer:10:1",
         ]);
     });
 
-    it("delete an unreadable entry, skip it and keep the rest", () => {
-        st.saveAnswer({ reviewId: 10, grade: 3, at: 1 });
-        world().gm.set("answer:11:1", { v: 1, reviewId: 11 });
-        world().gm.set("answer:12:1", { reviewId: 12, grade: 3, at: 1 });
-        world().gm.set("answer:13:1", {
-            v: 1,
-            reviewId: 13,
-            grades: [],
-            at: 1,
-        });
-        world().gm.set("answer:14:1", "garbage");
-        // A version 1 entry with several grades can't have been heard here.
-        world().gm.set("answer:15:1", {
-            v: 1,
-            reviewId: 15,
-            grades: [1, 3],
-            at: 1,
-        });
-        expect(st.loadAnswers()).toEqual([{ reviewId: 10, grade: 3, at: 1 }]);
-        expect([...world().gm.keys()]).toEqual(["answer:10:1"]);
-    });
-
-    it("leave an entry from a newer script version alone", () => {
-        st.saveAnswer({ reviewId: 10, grade: 3, at: 1 });
-        const newer = { v: 3, reviewId: 12, shape: "unknown" };
-        world().gm.set("answer:12:1", newer);
-        expect(st.loadAnswers()).toEqual([{ reviewId: 10, grade: 3, at: 1 }]);
-        expect(world().gm.get("answer:12:1")).toEqual(newer);
-    });
-
-    it("adopt a version 1 entry with its one grade", () => {
-        world().gm.set("answer:10:1", {
-            v: 1,
-            reviewId: 10,
-            grades: [1],
-            at: 1,
-            lesson,
-        });
-        world().gm.set("answer:11:2", {
-            v: 1,
-            reviewId: 11,
-            grades: [3],
-            at: 2,
-        });
-        expect(st.loadAnswers()).toEqual([
-            { reviewId: 10, grade: 1, at: 1, lesson },
-            { reviewId: 11, grade: 3, at: 2 },
+    it("leave an entry from a newer script version alone", async () => {
+        await st.saveAnswer({ reviewId: 10, grade: 3, at: 1 });
+        const newer = { v: 2, reviewId: 12, shape: "unknown" };
+        await db.putEntry("answers", "answer:12:1", newer);
+        expect(await st.loadAnswers()).toEqual([
+            { reviewId: 10, grade: 3, at: 1 },
         ]);
+        expect(await db.getEntry("answers", "answer:12:1")).toEqual(newer);
     });
 
-    it("keep what syncing found: Bunpro's state, its hour and how many answers", () => {
+    it("keep what syncing found: Bunpro's state, its hour and how many answers", async () => {
         const review = {
             id: 10,
             item: { type: "Vocab" as const, id: 1 },
@@ -150,7 +158,7 @@ describe("waiting answers", () => {
             recurringMastered: false,
             updatedAt: 7,
         };
-        st.saveAnswer({
+        await st.saveAnswer({
             reviewId: 10,
             grade: 3,
             at: 1,
@@ -158,7 +166,7 @@ describe("waiting answers", () => {
             answeredHour: 5,
             found: { answered: 2, fromHistory: 1 },
         });
-        expect(st.loadAnswers()).toEqual([
+        expect(await st.loadAnswers()).toEqual([
             {
                 reviewId: 10,
                 grade: 3,
@@ -170,26 +178,28 @@ describe("waiting answers", () => {
         ]);
     });
 
-    it("delete one answer, leaving the same review's others", () => {
-        st.saveAnswer({ reviewId: 10, grade: 3, at: 1 });
-        st.saveAnswer({ reviewId: 10, grade: 3, at: 2 });
-        st.deleteAnswer({ reviewId: 10, grade: 3, at: 1 });
-        expect(st.loadAnswers().map((a) => a.at)).toEqual([2]);
+    it("delete one answer, leaving the same review's others", async () => {
+        await st.saveAnswer({ reviewId: 10, grade: 3, at: 1 });
+        await st.saveAnswer({ reviewId: 10, grade: 3, at: 2 });
+        await st.deleteAnswer({ reviewId: 10, grade: 3, at: 1 });
+        expect((await st.loadAnswers()).map((a) => a.at)).toEqual([2]);
     });
 
-    it("drop those of the given reviews, and only those", () => {
-        st.saveAnswer({ reviewId: 10, grade: 3, at: 1 });
-        st.saveAnswer({ reviewId: 10, grade: 1, at: 2 });
-        st.saveAnswer({ reviewId: 20, grade: 3, at: 1 });
-        st.dropAnswers(new Set([30]));
-        expect(st.loadAnswers()).toHaveLength(3);
-        st.dropAnswers(new Set([10]));
-        expect(st.loadAnswers()).toEqual([{ reviewId: 20, grade: 3, at: 1 }]);
+    it("drop those of the given reviews, and only those", async () => {
+        await st.saveAnswer({ reviewId: 10, grade: 3, at: 1 });
+        await st.saveAnswer({ reviewId: 10, grade: 1, at: 2 });
+        await st.saveAnswer({ reviewId: 20, grade: 3, at: 1 });
+        await st.dropAnswers(new Set([30]));
+        expect(await st.loadAnswers()).toHaveLength(3);
+        await st.dropAnswers(new Set([10]));
+        expect(await st.loadAnswers()).toEqual([
+            { reviewId: 20, grade: 3, at: 1 },
+        ]);
     });
 });
 
 describe("answers from the old shared list", () => {
-    it("move to their own keys, then the list goes; invalid entries are dropped", () => {
+    it("move into the queue, then the list goes; invalid entries are dropped", async () => {
         world().gm.set("pendingAnswers", [
             { reviewId: 10, correct: true, at: 2 },
             {
@@ -206,9 +216,9 @@ describe("answers from the old shared list", () => {
             },
             { reviewId: "x", correct: true, at: 3 },
         ]);
-        st.adoptLegacyAnswers();
+        await st.adoptLegacyAnswers();
         expect(world().gm.has("pendingAnswers")).toBe(false);
-        expect(st.loadAnswers()).toEqual([
+        expect(await st.loadAnswers()).toEqual([
             {
                 reviewId: 20,
                 grade: 1,
@@ -225,22 +235,33 @@ describe("answers from the old shared list", () => {
         ]);
     });
 
-    it("don't duplicate an answer already under its key, and can be repeated", () => {
-        st.saveAnswer({ reviewId: 10, grade: 3, at: 2 });
+    it("don't duplicate an answer already queued, and can be repeated", async () => {
+        await st.saveAnswer({ reviewId: 10, grade: 3, at: 2 });
         world().gm.set("pendingAnswers", [
             { reviewId: 10, correct: true, at: 2 },
         ]);
-        st.adoptLegacyAnswers();
-        st.adoptLegacyAnswers();
-        expect(st.loadAnswers()).toEqual([{ reviewId: 10, grade: 3, at: 2 }]);
+        await st.adoptLegacyAnswers();
+        await st.adoptLegacyAnswers();
+        expect(await st.loadAnswers()).toEqual([
+            { reviewId: 10, grade: 3, at: 2 },
+        ]);
     });
 
-    it("do nothing without a list, and drop one that isn't a list", () => {
-        st.adoptLegacyAnswers();
+    it("do nothing without a list, and drop one that isn't a list", async () => {
+        await st.adoptLegacyAnswers();
         expect(world().gm.size).toBe(0);
         world().gm.set("pendingAnswers", "garbage");
-        st.adoptLegacyAnswers();
+        await st.adoptLegacyAnswers();
         expect(world().gm.size).toBe(0);
+    });
+
+    it("stay in the list while the queue can't be written", async () => {
+        world().gm.set("pendingAnswers", [
+            { reviewId: 10, correct: true, at: 2 },
+        ]);
+        withoutIndexedDb();
+        await expect(st.adoptLegacyAnswers()).rejects.toThrow(/IndexedDB/);
+        expect(world().gm.has("pendingAnswers")).toBe(true);
     });
 });
 
@@ -252,59 +273,92 @@ describe("send markers", () => {
         answerKey: "answer:10:4",
     };
 
-    it("are stored one key per card, and read back", () => {
-        st.saveSending(100, sending);
-        st.saveSending(200, { at: 6, grade: 3, counts: null });
-        expect(world().gm.get("sending:100")).toEqual({ v: 2, ...sending });
-        expect(st.loadSending(100)).toEqual(sending);
-        expect(st.loadSending(200)).toEqual({
+    it("are stored one per card, and read back", async () => {
+        await st.saveSending(100, sending);
+        await st.saveSending(200, { at: 6, grade: 3, counts: null });
+        expect(await db.getEntry("sending", 100)).toEqual({
+            v: 1,
+            ...sending,
+        });
+        expect(await st.loadSending(100)).toEqual(sending);
+        expect(await st.loadSending(200)).toEqual({
             at: 6,
             grade: 3,
             counts: null,
         });
     });
 
-    it("read as none for a card without one, writing nothing", () => {
-        expect(st.loadSending(100)).toBeNull();
-        expect(world().gm.size).toBe(0);
+    it("read as none for a card without one, writing nothing", async () => {
+        expect(await st.loadSending(100)).toBeNull();
+        expect(await db.allEntries("sending")).toEqual([]);
     });
 
-    it("delete an unreadable one", () => {
-        world().gm.set("sending:100", { v: 1, at: "yesterday" });
-        world().gm.set("sending:200", "garbage");
-        expect(st.loadSending(100)).toBeNull();
-        expect(st.loadSending(200)).toBeNull();
-        expect(world().gm.size).toBe(0);
+    it("delete an unreadable one", async () => {
+        await db.putEntry("sending", 100, { v: 1, at: "yesterday" });
+        await db.putEntry("sending", 200, "garbage");
+        expect(await st.loadSending(100)).toBeNull();
+        expect(await st.loadSending(200)).toBeNull();
+        expect(await db.allEntries("sending")).toEqual([]);
     });
 
-    it("adopt a version 1 one with its one grade, and drop one with several or none", () => {
-        const counts = { studied: 6, misses: 0 };
-        world().gm.set("sending:100", { v: 1, at: 5, grades: [3], counts });
-        world().gm.set("sending:200", {
-            v: 1,
-            at: 5,
-            grades: [1, 3],
-            counts,
+    it("leave one from a newer script version alone", async () => {
+        const newer = { v: 2, shape: "unknown" };
+        await db.putEntry("sending", 100, newer);
+        expect(await st.loadSending(100)).toBeNull();
+        expect(await db.getEntry("sending", 100)).toEqual(newer);
+    });
+
+    it("delete one card's marker only", async () => {
+        await st.saveSending(100, sending);
+        await st.saveSending(200, sending);
+        await st.deleteSending(100);
+        expect(await st.loadSending(100)).toBeNull();
+        expect(await st.loadSending(200)).toEqual(sending);
+    });
+});
+
+describe("when IndexedDB can't be used", () => {
+    const answer = { reviewId: 10, grade: 3 as const, at: 1 };
+    const unusable =
+        /^Can't store answers in this browser's storage \(IndexedDB\): /;
+
+    it("says so where it isn't there at all", async () => {
+        withoutIndexedDb();
+        await expect(st.saveAnswer(answer)).rejects.toThrow(unusable);
+        await expect(st.loadAnswers()).rejects.toThrow(unusable);
+        await expect(st.loadSending(100)).rejects.toThrow(unusable);
+    });
+
+    it("says so where opening it fails, and tries again next time", async () => {
+        // A newer script's database version: opening the older one is refused.
+        await new Promise((done) => {
+            const request = indexedDB.open("bunpro-fsrs", 2);
+            request.onsuccess = () => {
+                request.result.close();
+                done(undefined);
+            };
         });
-        world().gm.set("sending:300", { v: 1, at: 5, grades: [], counts });
-        expect(st.loadSending(100)).toEqual({ at: 5, grade: 3, counts });
-        expect(st.loadSending(200)).toBeNull();
-        expect(st.loadSending(300)).toBeNull();
-        expect([...world().gm.keys()]).toEqual(["sending:100"]);
+        await expect(st.saveAnswer(answer)).rejects.toThrow(unusable);
+        await new Promise((done) => {
+            const request = indexedDB.deleteDatabase("bunpro-fsrs");
+            request.onsuccess = () => done(undefined);
+        });
+        await st.saveAnswer(answer);
+        expect(await st.loadAnswers()).toEqual([answer]);
     });
 
-    it("leave one from a newer script version alone", () => {
-        const newer = { v: 3, shape: "unknown" };
-        world().gm.set("sending:100", newer);
-        expect(st.loadSending(100)).toBeNull();
-        expect(world().gm.get("sending:100")).toEqual(newer);
-    });
-
-    it("delete one card's marker only", () => {
-        st.saveSending(100, sending);
-        st.saveSending(200, sending);
-        st.deleteSending(100);
-        expect(st.loadSending(100)).toBeNull();
-        expect(st.loadSending(200)).toEqual(sending);
+    it("says so where a write fails", async () => {
+        // The same key added twice in one transaction: the second is refused, which aborts it.
+        vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
+            this: IDBObjectStore,
+            value: unknown,
+            key?: IDBValidKey,
+        ) {
+            this.add(value, key);
+            return this.add(value, key);
+        });
+        await expect(st.saveAnswer(answer)).rejects.toThrow(unusable);
+        vi.restoreAllMocks();
+        expect(await st.loadAnswers()).toEqual([]);
     });
 });

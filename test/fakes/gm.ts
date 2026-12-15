@@ -15,10 +15,6 @@ export function GM_setValue(key: string, value: unknown): void {
     world().gm.set(key, structuredClone(value));
 }
 
-export function GM_listValues(): string[] {
-    return [...world().gm.keys()];
-}
-
 export function GM_deleteValue(key: string): void {
     world().gm.delete(key);
 }

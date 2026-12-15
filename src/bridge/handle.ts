@@ -67,10 +67,10 @@ export const handleCounts = (stub: Stub, event: RecordCounts): Promise<void> =>
  * Within one hour the history lists misses before correct answers, so a miss
  * and a correct answer of the same hour may be queued in the wrong order.
  */
-export function handleFoundAnswers(
+export async function handleFoundAnswers(
     event: FoundAnswers,
     history: readonly HistoryEntry[],
-): void {
+): Promise<void> {
     const { reviewId, misses, answered, review } = event;
     // The history is newest first, and the stub lacks the newest `answered`.
     // Known gap (accepted 2026-12-15): this assumes every answer newer than
@@ -93,18 +93,21 @@ export function handleFoundAnswers(
         queued.push({ grade: 3, hour });
     }
     const t = Date.now();
-    queued.forEach(({ grade, hour }, i) => {
-        saveAnswer({
-            reviewId,
-            grade,
-            at: t + i,
-            review,
-            ...(hour === undefined ? {} : { answeredHour: hour }),
-            ...(i === queued.length - 1
-                ? { found: { answered, fromHistory: taken.length } }
-                : {}),
-        });
-    });
+    // All stored before the sync goes on: it must see them as waiting.
+    await Promise.all(
+        queued.map(({ grade, hour }, i) =>
+            saveAnswer({
+                reviewId,
+                grade,
+                at: t + i,
+                review,
+                ...(hour === undefined ? {} : { answeredHour: hour }),
+                ...(i === queued.length - 1
+                    ? { found: { answered, fromHistory: taken.length } }
+                    : {}),
+            }),
+        ),
+    );
 }
 
 /** Lowers the item one stage, which makes it due on Bunpro at once. */

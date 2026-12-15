@@ -654,7 +654,7 @@ export const countStubs = async (link: AnkiLink) =>
  */
 export async function deleteStubs(stubs: StubNote[]): Promise<void> {
     await deleteNotes(stubs.map((s) => s.noteId));
-    dropAnswers(new Set(stubs.map((s) => s.reviewId)));
+    await dropAnswers(new Set(stubs.map((s) => s.reviewId)));
 }
 
 /** Deletes every note of the linked stub note type. */

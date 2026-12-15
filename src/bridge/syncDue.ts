@@ -191,8 +191,8 @@ async function sync(
      * (and the next check sees it in step). Read afresh each time, since an
      * answer may come in while Bunpro or Anki is being asked.
      */
-    const waiting = (stub: Stub) =>
-        loadAnswers().some((p) => p.reviewId === stub.reviewId);
+    const waiting = async (stub: Stub) =>
+        (await loadAnswers()).some((p) => p.reviewId === stub.reviewId);
 
     // Asked once, and only if some stub has answers from elsewhere. Without
     // it, the totals tell what they were (as for answers older than a day).
@@ -210,7 +210,7 @@ async function sync(
     let inStep = 0;
     const tell = (notice: Notice) => report(notice.level, notice.text);
     for (const stub of stubs) {
-        if (waiting(stub)) continue;
+        if (await waiting(stub)) continue;
         const { item } = stub;
         // One item failing (a Bunpro or Anki request) doesn't stop the others.
         try {
@@ -239,7 +239,7 @@ async function sync(
                         await handleCounts(stub, step);
                         break;
                     case "found":
-                        handleFoundAnswers(step, await historyOnce());
+                        await handleFoundAnswers(step, await historyOnce());
                         break;
                     case "ankiDue":
                         await handleAnkiDue(step);

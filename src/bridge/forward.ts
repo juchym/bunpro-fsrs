@@ -5,7 +5,7 @@
  *
  * Answers go one at a time, in order, across all Bunpro tabs (a Web Lock:
  * the waiting answers are shared, so two tabs must not send the same one).
- * Each answer waits in Tampermonkey's storage from the moment it's captured
+ * Each answer waits in the queue's storage (IndexedDB) from the moment it's captured
  * (or found by syncing, or made by a lesson) until Anki has it; if Anki can't
  * take it (not running, or the card is open in Anki's reviewer), it's retried
  * with the next answer, page load or sync (every minute). A suspended or
@@ -30,6 +30,8 @@ import { pausedForAccount } from "@/bunpro/account";
 import type { BunproAnswer } from "@/bunpro/answers";
 import type { ReviewState } from "@/bunpro/items";
 
+import { QueueStorageError } from "@/queueDb";
+
 import { bridgeLesson, lessonAnswers, takeLesson } from "./autoBridge";
 import type { Answer } from "./events";
 import { followAnki } from "./repark";
@@ -47,7 +49,7 @@ import {
     type StoredAnswer,
 } from "@/storage";
 import { notify } from "@/ui/notice";
-import { plural } from "@/util";
+import { messageOf, plural } from "@/util";
 
 /** Older pending answers are dropped: Anki would date them now, not when given. */
 const PENDING_MAX_AGE_MS = 24 * 3600 * 1000;
@@ -55,14 +57,6 @@ const PENDING_MAX_AGE_MS = 24 * 3600 * 1000;
 let chain: Promise<void> = Promise.resolve();
 
 const LOCK_NAME = "bunpro-fsrs-forward";
-
-/**
- * Another tab's writes reach this tab's copy of Tampermonkey's storage a few
- * ms after the lock passes to it (measured in Zen on 2026-12-15: always stale
- * at first, fresh after 1-7 ms; with 100 ms, never stale in 79 handoffs).
- * Without the wait, a marker left by a tab closing mid-send goes unseen.
- */
-const STORAGE_SETTLE_MS = 100;
 
 /** Runs `task` while no other Bunpro tab is forwarding answers. */
 async function exclusive<T>(task: () => Promise<T>): Promise<T> {
@@ -73,7 +67,6 @@ async function exclusive<T>(task: () => Promise<T>): Promise<T> {
     try {
         return await navigator.locks.request(LOCK_NAME, async () => {
             ran = true;
-            await new Promise((done) => setTimeout(done, STORAGE_SETTLE_MS));
             return task();
         });
     } catch (error) {
@@ -91,7 +84,11 @@ function enqueue(task: () => Promise<unknown>): void {
         .then(() => exclusive(task))
         .then(
             () => undefined,
-            (error: unknown) => console.error(error),
+            (error: unknown) => {
+                if (error instanceof QueueStorageError)
+                    notify("warn", error.message);
+                else console.error(error);
+            },
         );
 }
 
@@ -118,7 +115,8 @@ export function afterAnswers<T>(task: () => Promise<T>): Promise<T> {
  * order. Stored first, so syncing (in any tab) knows the stub has an answer on
  * its way and doesn't take Bunpro's higher count for an answer given
  * elsewhere; and an answer survives the tab closing before it's sent. A lesson
- * answer is stored with the answers it stands for (lessonAnswers).
+ * answer is stored with the answers it stands for (lessonAnswers). If the
+ * queue's storage can't be written, the user is told and the answer is lost.
  */
 export function forwardAnswer(answer: BunproAnswer): void {
     if (!loadLink()) return;
@@ -127,8 +125,18 @@ export function forwardAnswer(answer: BunproAnswer): void {
     const answers: StoredAnswer[] = lesson
         ? lessonAnswers(answer.reviewId, lesson, answer.correct, answer.at)
         : [{ reviewId: answer.reviewId, grade, at: answer.at }];
-    for (const stored of answers) saveAnswer(stored);
-    enqueue(flushPending);
+    // Stored without waiting for the lock; the flush (and any sync after it
+    // in this tab) starts once it is.
+    const stored = Promise.all(answers.map(saveAnswer)).then(
+        () => true,
+        (error: unknown) => {
+            notify("warn", messageOf(error));
+            return false;
+        },
+    );
+    enqueue(async () => {
+        if (await stored) await flushPending();
+    });
 }
 
 /** What the waiting answers of one review did so far in a flush: what its notice tells. */
@@ -147,21 +155,23 @@ interface Run {
  */
 export async function flushPending(): Promise<void> {
     // A tab still running an older script version may have written the old list.
-    adoptLegacyAnswers();
+    await adoptLegacyAnswers();
     const now = Date.now();
-    const stale = loadAnswers().filter((a) => now - a.at > PENDING_MAX_AGE_MS);
+    const stale = (await loadAnswers()).filter(
+        (a) => now - a.at > PENDING_MAX_AGE_MS,
+    );
     if (stale.length > 0) {
         notify(
             "warn",
             `Dropped ${plural(stale.length, "answer")} that couldn't reach Anki within a day.`,
         );
-        for (const answer of stale) deleteAnswer(answer);
+        for (const answer of stale) await deleteAnswer(answer);
     }
     // One run per review: answers of several reviews may be interleaved in the
     // queue (found at the same moment), but each review is told and followed once.
     const runs = new Map<number, Run>();
     for (;;) {
-        const [next, ...after] = loadAnswers();
+        const [next, ...after] = await loadAnswers();
         if (!next) return;
         // The Bunpro item follows Anki, and the user is told, only after the
         // last waiting answer of the review: not after each of several.
@@ -169,7 +179,7 @@ export async function flushPending(): Promise<void> {
         const run = runs.get(next.reviewId) ?? { grades: [] };
         runs.set(next.reviewId, run);
         if (!(await forward(next, run, last))) return;
-        deleteAnswer(next);
+        await deleteAnswer(next);
         if (last) runs.delete(next.reviewId);
     }
 }
@@ -336,7 +346,7 @@ type Applied =
 async function applyToStub(
     stub: Stub,
     answer: Answer,
-    onTaken: () => void,
+    onTaken: () => Promise<void>,
 ): Promise<Applied> {
     const { grade, review } = answer;
     const forwardedAt = answer.at;
@@ -348,22 +358,22 @@ async function applyToStub(
               forwardedAt,
           };
     // Before Anki hears anything, so a send cut short can be picked up again.
-    saveSending(stub.cardId, {
+    await saveSending(stub.cardId, {
         at: Date.now(),
         grade,
         counts,
         answerKey: answerKey(answer),
     });
     if (!(await answerStub(stub.cardId, grade))) {
-        deleteSending(stub.cardId);
+        await deleteSending(stub.cardId);
         return { kind: "refused", blocked: blockedBy(stub.queue) };
     }
-    onTaken();
+    await onTaken();
     try {
         if (counts) await writeCounts(stub.noteId, counts);
         // Only now is the send settled: with the counts unwritten, syncing
         // would take the answer for one given elsewhere and send it again.
-        deleteSending(stub.cardId);
+        await deleteSending(stub.cardId);
     } catch (error) {
         console.warn("[bunpro-fsrs] couldn't record Bunpro's counts", error);
     }

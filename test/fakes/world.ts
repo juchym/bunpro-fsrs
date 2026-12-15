@@ -5,7 +5,11 @@
  * The state lives on globalThis: each test loads the script's modules afresh
  * (vi.resetModules), and the fakes must outlive that, as Tampermonkey's
  * storage and the two servers outlive a page load.
+ *
+ * IndexedDB (the queue's storage) is one in-memory factory per world, shared
+ * by every module instance as the tabs of an origin share the real one.
  */
+import { IDBFactory } from "fake-indexeddb";
 
 export const H = 3600e3;
 export const D = 86400e3;
@@ -250,6 +254,11 @@ declare global {
 }
 
 export function resetWorld(): World {
+    Object.defineProperty(globalThis, "indexedDB", {
+        value: new IDBFactory(),
+        configurable: true,
+        writable: true,
+    });
     globalThis.__world = {
         gm: new Map(),
         menu: new Map(),

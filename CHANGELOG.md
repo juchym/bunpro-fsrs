@@ -12,18 +12,23 @@
   in the same queue as answers given here, one grade at a time: if Anki is closed or
   refuses one, it's retried on the next sync or page load, and a closed tab loses nothing.
   Several answers for one item in a row (a miss and its wrap-up, a lesson's write-up,
-  misses and answer) move the Bunpro item once and give one notice, after the last. The
-  waiting answers' storage format changes (version 2); answers waiting from before are
-  read as before.
+  misses and answer) move the Bunpro item once and give one notice, after the last.
 - A bridged item can be started over from Anki: reset its stub card there (Browse → Cards →
   Reset) and the script resets the item on Bunpro (stage 0, due now). Before, a new stub
   was ignored and the item kept its old stage and schedule.
 - An answer is no longer sent to Anki twice when Anki's reply is lost, the tab closes
-  mid-send, or recording the counts fails. Each send leaves a marker in Tampermonkey's
+  mid-send, or recording the counts fails. Each send leaves a marker in the browser's
   storage until it's settled; a leftover marker is checked against Anki's review log
   (on the next send to that stub, or the next sync), which says how many answers Anki
-  took. A tab that takes over the forwarding lock waits 100 ms first, so it sees what the
-  previous tab wrote to storage.
+  took.
+- The waiting answers and the send markers now live in bunpro.jp's IndexedDB (database
+  `bunpro-fsrs`) instead of Tampermonkey's storage, which keeps a copy per tab that can lag
+  behind another tab's writes. Every tab sees the others' writes at once, so a tab taking
+  over the forwarding lock no longer waits 100 ms. Answers waiting from 0.2.4 are moved
+  over on load. The link and settings stay in Tampermonkey's storage. Clearing bunpro.jp's
+  site data now drops the waiting answers (syncing finds them again as answers given
+  elsewhere). Where the browser won't give the script IndexedDB, you get a warning and
+  answers can't be queued.
 - **Breaking:** the stub's state field is renamed from `BunproCounts` to `BridgeState` and
   holds versioned JSON (`{"v":1,...}`). Upgrading needs a manual rename in Anki: see
   "Upgrading from before 1.0" in the README. A stub whose state was written by a newer
@@ -31,8 +36,8 @@
   warning to update the script.
 - Answering in two tabs at once no longer loses an answer: each waiting answer is stored on
   its own, and answers waiting from before are moved over on load.
-- For development, the header gains two grants (`GM_listValues`, `GM_deleteValue`), so
-  reinstall the dev script after `pnpm dev`.
+- For development, the header gains a grant (`GM_deleteValue`), so reinstall the dev script
+  after `pnpm dev`.
 - Syncing is split into detecting events (pure, unit-tested on its own) and handling them;
   the events are named in `src/bridge/events.ts`. No change in behaviour.
 - `pnpm test:anki` (opt-in, not part of `pnpm verify`): runs AnkiConnect scenarios against a

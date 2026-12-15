@@ -1,8 +1,18 @@
-/** Script settings in Tampermonkey's storage. Anki stays the source of truth. */
+/**
+ * Script settings in Tampermonkey's storage (the waiting answers and send
+ * markers are in IndexedDB: queueDb.ts). Anki stays the source of truth.
+ */
 import * as z from "@/schema";
-import { GM_deleteValue, GM_getValue, GM_listValues, GM_setValue } from "$";
+import { GM_deleteValue, GM_getValue, GM_setValue } from "$";
 
 import { REVIEWABLE_TYPES } from "@/bunpro/reviews";
+import {
+    allEntries,
+    clearStore,
+    deleteEntries,
+    getEntry,
+    putEntry,
+} from "@/queueDb";
 
 /** The stored value under `key` if it matches `schema`, else `fallback`. */
 function load<S extends z.ZodMiniType, F>(
@@ -41,11 +51,15 @@ export function saveLink(link: AnkiLink, { quiet = false } = {}): void {
 }
 
 /** Unlink: forget the deck and any answers still waiting for it. */
-export function clearLink(): void {
+export async function clearLink(): Promise<void> {
     GM_setValue(LINK_KEY, null);
-    clearAnswers();
-    clearSendings();
-    window.dispatchEvent(new Event(LINK_EVENT));
+    try {
+        await clearAnswers();
+        await clearSendings();
+    } finally {
+        // The link is gone even if the queue couldn't be cleared.
+        window.dispatchEvent(new Event(LINK_EVENT));
+    }
 }
 
 /** Calls `onChange` whenever a link is saved or removed in this tab; returns the unsubscribe. */
@@ -79,9 +93,13 @@ const ReviewStateSchema = z.object({
 /** Anki's grades: Again = 1, Good = 3. */
 const GradeSchema = z.union([z.literal(1), z.literal(3)]);
 
-/** What waits in storage for an answer; `v` is the entry's format version. */
+/**
+ * What waits in the queue's storage (queueDb.ts) for an answer; `v` is the
+ * entry's format version.
+ */
+const FORMAT = 1;
 const StoredAnswerSchema = z.object({
-    v: z.literal(2),
+    v: z.literal(FORMAT),
     reviewId: z.number(),
     grade: GradeSchema,
     /** When it was captured here, or found by syncing (ms): sorts the queue. */
@@ -110,85 +128,70 @@ const StoredAnswerSchema = z.object({
 /** An answer not yet taken by Anki (see forwardAnswer). */
 export type StoredAnswer = Omit<z.infer<typeof StoredAnswerSchema>, "v">;
 
-/** The format before 2: a list of grades. Every answer heard here had exactly one. */
-const AnswerV1Schema = z.object({
-    v: z.literal(1),
-    reviewId: z.number(),
-    grades: z.array(GradeSchema),
-    at: z.number(),
-    lesson: z.optional(LessonSchema),
-});
-
-/** The answer an entry holds, whichever format version; null if it isn't a readable one. */
+/** The answer an entry holds, or null if it isn't a readable one. */
 function readAnswer(raw: unknown): StoredAnswer | null {
-    const current = StoredAnswerSchema.safeParse(raw);
-    if (current.success) {
-        const { v: _, ...answer } = current.data;
-        return answer;
-    }
-    const old = AnswerV1Schema.safeParse(raw);
-    if (!old.success) return null;
-    const { v: _, grades, ...rest } = old.data;
-    const [grade, ...more] = grades;
-    return grade === undefined || more.length > 0 ? null : { ...rest, grade };
-}
-
-/**
- * One key per answer, so a tab saving one never rewrites the others (a shared
- * list loses answers when two tabs write at once).
- */
-const ANSWER_PREFIX = "answer:";
-export const answerKey = ({
-    reviewId,
-    at,
-}: Pick<StoredAnswer, "reviewId" | "at">) =>
-    `${ANSWER_PREFIX}${reviewId}:${at}`;
-const answerKeys = () =>
-    GM_listValues().filter((key) => key.startsWith(ANSWER_PREFIX));
-
-/** Stores the answer under its own key, reading nothing. */
-export function saveAnswer(answer: StoredAnswer): void {
-    GM_setValue(answerKey(answer), { v: 2, ...answer });
+    const parsed = StoredAnswerSchema.safeParse(raw);
+    if (!parsed.success) return null;
+    const { v: _, ...answer } = parsed.data;
+    return answer;
 }
 
 /** Only the entry's format version, to tell a newer script's entry from a broken one. */
 const EntryVersionSchema = z.object({ v: z.number() });
 
-/**
- * Every waiting answer, oldest first. An entry that can't be read is deleted
- * (a version 1 entry is read if it has exactly one grade, as all answers heard
- * here do);
- * one from a newer script version (`v` above 2) is skipped and left for it.
- */
-export function loadAnswers(): StoredAnswer[] {
-    const found: [key: string, answer: StoredAnswer][] = [];
-    for (const key of answerKeys()) {
-        const raw = GM_getValue<unknown>(key, null);
-        const answer = readAnswer(raw);
-        if (!answer) {
-            const entry = EntryVersionSchema.safeParse(raw);
-            if (!entry.success || entry.data.v <= 2) GM_deleteValue(key);
-            continue;
-        }
-        found.push([key, answer]);
-    }
-    found.sort(([a, x], [b, y]) => x.at - y.at || (a < b ? -1 : 1));
-    return found.map(([, answer]) => answer);
+/** Whether a newer script version wrote the entry: not ours to read or delete. */
+function fromNewerVersion(raw: unknown): boolean {
+    const entry = EntryVersionSchema.safeParse(raw);
+    return entry.success && entry.data.v > FORMAT;
 }
 
-export function deleteAnswer(answer: StoredAnswer): void {
-    GM_deleteValue(answerKey(answer));
+/**
+ * An answer's key in the store: one entry per answer, so a tab saving one
+ * never rewrites the others.
+ */
+export const answerKey = ({
+    reviewId,
+    at,
+}: Pick<StoredAnswer, "reviewId" | "at">) => `answer:${reviewId}:${at}`;
+
+/** Stores the answer under its own key, reading nothing. */
+export const saveAnswer = (answer: StoredAnswer): Promise<void> =>
+    putEntry("answers", answerKey(answer), { v: FORMAT, ...answer });
+
+/**
+ * Every waiting answer, oldest first. An entry that can't be read is deleted;
+ * one from a newer script version is skipped and left for it.
+ */
+export async function loadAnswers(): Promise<StoredAnswer[]> {
+    const found: StoredAnswer[] = [];
+    const unreadable: IDBValidKey[] = [];
+    for (const [key, raw] of await allEntries("answers")) {
+        const answer = readAnswer(raw);
+        if (answer) found.push(answer);
+        else if (!fromNewerVersion(raw)) unreadable.push(key);
+    }
+    if (unreadable.length > 0) await deleteEntries("answers", unreadable);
+    // The store lists its entries by key, and the sort is stable: ties in
+    // `at` stay in key order.
+    return found.sort((x, y) => x.at - y.at);
 }
+
+export const deleteAnswer = (answer: StoredAnswer): Promise<void> =>
+    deleteEntries("answers", [answerKey(answer)]);
 
 /** Drops waiting answers for reviews whose stubs were deleted. */
-export function dropAnswers(reviewIds: ReadonlySet<number>): void {
-    for (const answer of loadAnswers())
-        if (reviewIds.has(answer.reviewId)) deleteAnswer(answer);
+export async function dropAnswers(
+    reviewIds: ReadonlySet<number>,
+): Promise<void> {
+    const dropped = (await loadAnswers()).filter((answer) =>
+        reviewIds.has(answer.reviewId),
+    );
+    await deleteEntries("answers", dropped.map(answerKey));
 }
 
 /** Forgets every waiting answer, and any list an older script version left. */
-export function clearAnswers(): void {
-    for (const key of answerKeys()) GM_deleteValue(key);
+export async function clearAnswers(): Promise<void> {
+    await clearStore("answers");
     GM_deleteValue(LEGACY_ANSWERS_KEY);
 }
 
@@ -206,80 +209,47 @@ const SendingCountsSchema = z.object({
 });
 
 const SendingSchema = z.object({
-    v: z.literal(2),
+    v: z.literal(FORMAT),
     /** When the send began (ms): Anki's review-log IDs are the times it took the answer. */
     at: z.number(),
     /** The grade the send gives. */
     grade: GradeSchema,
     /** The counts to write once the grade is taken; null if the send writes none. */
     counts: z.nullable(SendingCountsSchema),
-    /** The waiting answer this send came from (its storage key), if any. */
+    /** The waiting answer this send came from (its key), if any. */
     answerKey: z.optional(z.string()),
 });
 export type Sending = Omit<z.infer<typeof SendingSchema>, "v">;
 
-/** The format before 2: a list of grades. */
-const SendingV1Schema = z.object({
-    v: z.literal(1),
-    at: z.number(),
-    grades: z.array(GradeSchema),
-    counts: z.nullable(SendingCountsSchema),
-    answerKey: z.optional(z.string()),
-});
-
-/**
- * The marker an entry holds, whichever format version. A version 1 one is read
- * if it has one grade; with several (a lesson's, or a found miss's) it's
- * dropped like an unreadable one: how far such a send got can't be told from
- * the review log with one grade at a time, and it needs a tab to have closed
- * mid-send exactly as the script updated.
- */
-function readSending(raw: unknown): Sending | null {
-    const current = SendingSchema.safeParse(raw);
-    if (current.success) {
-        const { v: _, ...sending } = current.data;
-        return sending;
-    }
-    const old = SendingV1Schema.safeParse(raw);
-    if (!old.success) return null;
-    const { v: _, grades, ...rest } = old.data;
-    const [grade, ...more] = grades;
-    return grade === undefined || more.length > 0 ? null : { ...rest, grade };
-}
-
-const SENDING_PREFIX = "sending:";
-const sendingKey = (cardId: number) => `${SENDING_PREFIX}${cardId}`;
-
-export function saveSending(cardId: number, sending: Sending): void {
-    GM_setValue(sendingKey(cardId), { v: 2, ...sending });
-}
+export const saveSending = (cardId: number, sending: Sending): Promise<void> =>
+    putEntry("sending", cardId, { v: FORMAT, ...sending });
 
 /**
  * The card's marker. One that can't be read is deleted; one from a newer
- * script version (`v` above 2) is left for it, and reads as none.
+ * script version is left for it, and reads as none.
  */
-export function loadSending(cardId: number): Sending | null {
-    const key = sendingKey(cardId);
-    const raw = GM_getValue<unknown>(key, null);
-    if (raw === null) return null;
-    const sending = readSending(raw);
-    if (sending) return sending;
-    const entry = EntryVersionSchema.safeParse(raw);
-    if (!entry.success || entry.data.v <= 2) GM_deleteValue(key);
+export async function loadSending(cardId: number): Promise<Sending | null> {
+    const raw = await getEntry("sending", cardId);
+    if (raw === undefined) return null;
+    const parsed = SendingSchema.safeParse(raw);
+    if (parsed.success) {
+        const { v: _, ...sending } = parsed.data;
+        return sending;
+    }
+    if (!fromNewerVersion(raw)) await deleteSending(cardId);
     return null;
 }
 
-export function deleteSending(cardId: number): void {
-    GM_deleteValue(sendingKey(cardId));
-}
+export const deleteSending = (cardId: number): Promise<void> =>
+    deleteEntries("sending", [cardId]);
 
 /** Forgets every marker (with the link: the cards are no longer ours to send to). */
-function clearSendings(): void {
-    for (const key of GM_listValues())
-        if (key.startsWith(SENDING_PREFIX)) GM_deleteValue(key);
-}
+const clearSendings = (): Promise<void> => clearStore("sending");
 
-/** Older versions kept the waiting answers as one shared list under this key. */
+/**
+ * Version 0.2.4 and before kept the waiting answers as one shared list in
+ * Tampermonkey's storage under this key.
+ */
 const LEGACY_ANSWERS_KEY = "pendingAnswers";
 const LegacyAnswerSchema = z.object({
     reviewId: z.number(),
@@ -289,19 +259,20 @@ const LegacyAnswerSchema = z.object({
 });
 
 /**
- * Moves the answers of the old list to their own keys, then deletes the list.
+ * Moves the answers of the old list into the queue, then deletes the list.
  * Safe to repeat and to run in two tabs at once (an answer always gets the
  * same key); runs again at every flush, as a tab still running an older
- * script version may write the list until it reloads.
+ * script version may write the list until it reloads. If the queue can't be
+ * written the list stays.
  */
-export function adoptLegacyAnswers(): void {
+export async function adoptLegacyAnswers(): Promise<void> {
     const list = GM_getValue<unknown>(LEGACY_ANSWERS_KEY, null);
     if (list === null) return;
     for (const entry of Array.isArray(list) ? list : []) {
         const parsed = LegacyAnswerSchema.safeParse(entry);
         if (!parsed.success) continue;
         const { correct, ...rest } = parsed.data;
-        saveAnswer({ ...rest, grade: correct ? 3 : 1 });
+        await saveAnswer({ ...rest, grade: correct ? 3 : 1 });
     }
     GM_deleteValue(LEGACY_ANSWERS_KEY);
 }

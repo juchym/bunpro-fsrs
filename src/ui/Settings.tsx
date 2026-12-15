@@ -116,7 +116,7 @@ function Unlink({
         setError(null);
         try {
             if (deleteStubs) await deleteAllStubs(link);
-            clearLink();
+            await clearLink();
             onDone();
         } catch (e) {
             setError(String(e));

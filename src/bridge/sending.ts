@@ -2,7 +2,7 @@
  * Never sending an answer to Anki twice. Anki can take an answer and the
  * script still not know (the reply is lost, the tab closes, the counts can't
  * be written), and Bunpro gives answers no ID to check by. So a send leaves a
- * marker in storage before the answer goes out (storage.ts `Sending`),
+ * marker in the queue's storage before the answer goes out (storage.ts `Sending`),
  * and deletes it once the send is settled. A marker found later is settled by
  * Anki's review log, whose rows say whether Anki took the answer.
  */
@@ -30,18 +30,18 @@ export async function recoverSending(
     stub: Stub,
     answerKey?: string,
 ): Promise<boolean> {
-    const marker = loadSending(stub.cardId);
+    const marker = await loadSending(stub.cardId);
     // A newer script's state isn't ours to write counts into.
     if (!marker || stub.newer) return false;
     if ((await countReviewsSince(stub.cardId, marker.at)) === 0) {
         // The send never reached Anki: carry on as if it hadn't started.
-        deleteSending(stub.cardId);
+        await deleteSending(stub.cardId);
         return false;
     }
     if (marker.counts) {
         await writeCounts(stub.noteId, marker.counts);
         stub.counts = marker.counts;
     }
-    deleteSending(stub.cardId);
+    await deleteSending(stub.cardId);
     return marker.answerKey !== undefined && marker.answerKey === answerKey;
 }

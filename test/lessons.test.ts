@@ -39,7 +39,7 @@ function newLesson(gp: number) {
 }
 
 /** The lesson answer with the answers it stands for, as the capturing tab saved them. */
-function answer(
+async function answer(
     gp: number,
     correct: boolean,
     misses = 0,
@@ -47,7 +47,7 @@ function answer(
 ) {
     const lesson = { type, id: gp, title: `gp${gp}`, slug: `gp${gp}`, misses };
     for (const a of t.lessonAnswers(gp * 10, lesson, correct, NOW))
-        t.saveAnswer(a);
+        await t.saveAnswer(a);
     return t.settled();
 }
 
@@ -74,7 +74,7 @@ describe("lesson quizzes", () => {
         expect(t.takeLesson(20)).toBeUndefined();
     });
 
-    it("carries a remembered lesson with its answer", () => {
+    it("carries a remembered lesson with its answer", async () => {
         t.rememberLessons([
             {
                 reviewId: 10,
@@ -86,10 +86,15 @@ describe("lesson quizzes", () => {
         ]);
         world().ankiDown = true; // so the answers stay waiting
         t.forwardAnswer({ reviewId: 10, correct: true, at: NOW });
+        await t.settled();
         // The write-up's Again, then the answer Bunpro recorded; the first
         // carries the lesson.
         expect(
-            t.loadAnswers().map((a) => [a.grade, a.at, a.lesson?.title]),
+            (await t.loadAnswers()).map((a) => [
+                a.grade,
+                a.at,
+                a.lesson?.title,
+            ]),
         ).toEqual([
             [1, NOW - 1, "a"],
             [3, NOW, undefined],
@@ -136,7 +141,7 @@ describe("bridging a new lesson", () => {
             `counts 9501 1/0 ${NOW}`,
         ]);
         expect(world().notices.map((n) => n.kind)).toEqual(["ok"]);
-        expect(t.loadAnswers()).toEqual([]);
+        expect(await t.loadAnswers()).toEqual([]);
         const stage = expectedStage(dayStart(DAY0 + 10));
         expect(review(95).streak).toBe(stage);
         expect(notices()).toMatch(
@@ -162,7 +167,7 @@ describe("bridging a new lesson", () => {
         expect(world().anki).toEqual([]);
         expect(notices()).toBe("");
         // All its answers are dropped, as they find no stub.
-        expect(t.loadAnswers()).toEqual([]);
+        expect(await t.loadAnswers()).toEqual([]);
     });
 
     it("does nothing for a review Bunpro doesn't show as this one", async () => {
@@ -190,11 +195,11 @@ describe("bridging a new lesson", () => {
         expect(notices()).toBe(
             "gp100: Anki refused Good (card open in Anki's reviewer?). Will retry.",
         );
-        expect(t.loadAnswers().map((a) => a.grade)).toEqual([3]);
+        expect((await t.loadAnswers()).map((a) => a.grade)).toEqual([3]);
         world().answersLeft = Infinity;
         await t.settled();
         expect(answers()).toEqual(["answer 10000 1", "answer 10000 3"]);
-        expect(t.loadAnswers()).toEqual([]);
+        expect(await t.loadAnswers()).toEqual([]);
     });
 
     it("warns when the new stub can't be followed on Bunpro", async () => {
