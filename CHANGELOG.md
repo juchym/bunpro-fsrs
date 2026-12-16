@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Deleting a stub in Anki while a sync runs no longer makes that sync fail.
 - An item in the middle of its wrap-up on Bunpro (a miss given, the re-ask not passed
   yet, also if left unfinished) is no longer moved by a sync. Before, a relearning step
   longer than Anki's learn-ahead limit let a sync re-park it mid-wrap-up.

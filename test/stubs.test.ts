@@ -246,6 +246,29 @@ describe("adding one stub", () => {
     });
 });
 
+describe("a card or note deleted between finding and reading", () => {
+    it("finds no stub for a card gone by then", async () => {
+        setup([{ gp: 1, next: null }]);
+        world().before.cardsInfo = () => {
+            world().stubs.delete(100);
+        };
+        expect(await st.findStub(LINK, item(1))).toBeNull();
+    });
+
+    it("lists the bridged items of the notes still there", async () => {
+        setup([
+            { gp: 1, next: null },
+            { gp: 2, next: null },
+        ]);
+        world().before.notesInfo = () => {
+            world().stubs.delete(100);
+        };
+        expect([...(await st.bridgedItems(LINK)).keys()]).toEqual([
+            "GrammarPoint:2",
+        ]);
+    });
+});
+
 describe("the stub's state field", () => {
     const counts = (state: string) => {
         setup([{ gp: 1, next: null, rawCounts: state }]);

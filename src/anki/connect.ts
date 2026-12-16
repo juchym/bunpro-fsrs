@@ -47,6 +47,12 @@ export async function anki<T>(action: string, params: object = {}): Promise<T> {
     return body.result;
 }
 
+/** What cardsInfo and notesInfo give in place of a card or note deleted since it was found. */
+export type Gone = Record<string, never>;
+
+export const isFound = <T extends object>(info: T | Gone): info is T =>
+    Object.keys(info).length > 0;
+
 /**
  * Several actions in one request. Each AnkiConnect request costs ~50 ms, so
  * batches matter. A failed action gives null; the others still run.

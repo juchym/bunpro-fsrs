@@ -8,7 +8,14 @@
  */
 import * as z from "@/schema";
 
-import { anki, ankiMulti, ankiRpc, AnkiError } from "./connect";
+import {
+    anki,
+    ankiMulti,
+    ankiRpc,
+    AnkiError,
+    type Gone,
+    isFound,
+} from "./connect";
 import { Fsrs6 } from "./fsrs";
 import type { DeckConfig } from "./setup";
 import { STATE_FIELD } from "./stub";
@@ -269,16 +276,20 @@ export async function readStubs(cardIds: number[]): Promise<Stub[]> {
     const stubs: Stub[] = [];
     for (const cards of chunks(cardIds, 500)) {
         const info = await anki<
-            {
-                cardId: number;
-                note: number;
-                fields: NoteFields;
-                queue: number;
-                due: number;
-                interval: number;
-            }[]
+            (
+                | {
+                      cardId: number;
+                      note: number;
+                      fields: NoteFields;
+                      queue: number;
+                      due: number;
+                      interval: number;
+                  }
+                | Gone
+            )[]
         >("cardsInfo", { cards });
-        for (const card of info)
+        // A card deleted since it was found comes back empty.
+        for (const card of info.filter(isFound))
             stubs.push({
                 ...stubFields(card.fields),
                 noteId: card.note,
@@ -668,11 +679,11 @@ export async function bridgedItems(
 ): Promise<Map<string, StubNote>> {
     const stubs = new Map<string, StubNote>();
     for (const notes of chunks(await stubNoteIds(link), 500)) {
-        const info = await anki<{ noteId: number; fields: NoteFields }[]>(
-            "notesInfo",
-            { notes },
-        );
-        for (const note of info) {
+        const info = await anki<
+            ({ noteId: number; fields: NoteFields } | Gone)[]
+        >("notesInfo", { notes });
+        // A note deleted since it was found comes back empty.
+        for (const note of info.filter(isFound)) {
             const { item, reviewId } = stubFields(note.fields);
             if (item)
                 stubs.set(itemKey(item), {

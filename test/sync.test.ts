@@ -46,6 +46,21 @@ describe("rule 1: due in Anki → due on Bunpro", () => {
         expect(world().refreshes).toBe(1);
     });
 
+    it("syncs the other stubs when one is deleted in Anki meanwhile", async () => {
+        setup([
+            { gp: 1, isDue: true, next: NOW + D },
+            { gp: 2, isDue: true, next: NOW + D },
+        ]);
+        const gone = world().stubs.keys().next().value;
+        world().before.cardsInfo = () => {
+            world().stubs.delete(gone ?? 0);
+        };
+        const out = await t.quick();
+        expect(review(2).streak).toBe(4);
+        expect(texts(out)).toContain("Made 1 item due");
+        expect(world().notices).toEqual([]);
+    });
+
     it("leaves an item due in both", async () => {
         setup([{ gp: 2, isDue: true, next: NOW - H }]);
         await t.quick();

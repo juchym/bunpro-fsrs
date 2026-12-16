@@ -44,6 +44,15 @@ describe("checking a deck", () => {
         });
     });
 
+    it("ignores a note deleted since it was found", async () => {
+        stubs(1, 2);
+        world().before.notesInfo = () => {
+            world().stubs.delete(100);
+        };
+        const check = await l.checkDeck(DECK);
+        expect(check).toMatchObject({ stubCount: 1, found: 1, problems: [] });
+    });
+
     it("refuses stubs of several note types", async () => {
         stubs(1, 2);
         world().noteTypes["Bunpro stub 2"] = {

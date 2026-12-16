@@ -2,7 +2,7 @@
  * Setup, path 2 ("Link existing"): the user picks a deck, the script checks it
  * holds bridge stubs for the signed-in Bunpro account, and links it.
  */
-import { anki, ankiMulti, AnkiError } from "./connect";
+import { anki, ankiMulti, AnkiError, type Gone, isFound } from "./connect";
 import { checkAccess } from "./setup";
 import { STUB_FIELDS, UPGRADE_HINT } from "./stub";
 import { stubFields } from "./stubs";
@@ -71,10 +71,12 @@ export async function checkDeck(deck: {
     const noteIds = await anki<number[]>("findNotes", {
         query: `did:${deck.id}`,
     });
-    const notes =
+    const info =
         noteIds.length > 0
-            ? await anki<NoteInfo[]>("notesInfo", { notes: noteIds })
+            ? await anki<(NoteInfo | Gone)[]>("notesInfo", { notes: noteIds })
             : [];
+    // A note deleted since it was found comes back empty.
+    const notes = info.filter(isFound);
     const byType = new Map<string, NoteInfo[]>();
     for (const note of notes) {
         const list = byType.get(note.modelName) ?? [];
