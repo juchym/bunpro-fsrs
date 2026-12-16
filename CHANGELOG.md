@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- An answer is no longer held back while Anki has a deck's study screen open ("not at
+  top of queue"): it's sent again at once, which Anki accepts.
 - Bridged items are parked at a stage close to Anki's interval instead of the lowest
   stage that reaches Anki's date, so Bunpro's stage reflects the item again (and Bunpro's
   own schedule stays close if the bridge stops). They're still never shown before Anki

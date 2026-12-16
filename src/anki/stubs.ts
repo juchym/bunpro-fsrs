@@ -540,10 +540,29 @@ export async function answerStub(
     cardId: number,
     ease: 1 | 3,
 ): Promise<boolean> {
-    const [ok] = await anki<boolean[]>("answerCards", {
-        answers: [{ cardId, ease }],
-    });
+    const [ok] = await answerCards(cardId, ease);
     return ok === true;
+}
+
+/**
+ * With a deck's study screen open, Anki accepts an answer only for the card
+ * at the front of its study queues, and fails any other with "not at top of
+ * queue" (rslib scheduler/queue/mod.rs). A failed operation clears the
+ * queues (rslib collection/transact.rs) and rolls the answer back, so the
+ * same answer sent again at once is taken.
+ */
+async function answerCards(cardId: number, ease: 1 | 3) {
+    const answers = [{ cardId, ease }];
+    try {
+        return await anki<boolean[]>("answerCards", { answers });
+    } catch (error) {
+        if (
+            !(error instanceof AnkiError) ||
+            !error.message.includes("not at top of queue")
+        )
+            throw error;
+        return await anki<boolean[]>("answerCards", { answers });
+    }
 }
 
 /**

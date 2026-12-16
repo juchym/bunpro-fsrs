@@ -117,6 +117,8 @@ export interface World {
     answersLeft: number;
     /** The next this many answerCards requests are done, but their replies are lost (a timeout). */
     lostReplies: number;
+    /** The next this many answerCards requests fail "not at top of queue" (Anki's study queues). */
+    queueMisses: number;
     /** Anki's review log: a row per answer taken, its ID the time (ms) Anki took it. */
     reviewLog: { cardId: number; id: number; ease: number }[];
     /** No review card tells Anki's day number: `prop:due=` finds none. */
@@ -284,6 +286,7 @@ export function resetWorld(): World {
         refuse: new Set(),
         answersLeft: Infinity,
         lostReplies: 0,
+        queueMisses: 0,
         reviewLog: [],
         dayUnknown: false,
         dayCardOffset: 0,
@@ -992,6 +995,10 @@ function v6(action: string, p: AnkiParams): unknown {
                 };
             });
         case "answerCards": {
+            if (w.queueMisses > 0) {
+                w.queueMisses--;
+                throw new Error("not at top of queue");
+            }
             const { cardId, ease } = only(p.answers);
             const s = w.stubs.get(cardId);
             if (!s || w.refuse.has(cardId) || s.queue < 0 || w.answersLeft <= 0)

@@ -500,6 +500,40 @@ describe("unusual cases", () => {
         expect(await t.loadAnswers()).toEqual([]);
     });
 
+    it("sends an answer again at once when Anki says it's not at top of queue", async () => {
+        setup([due(85)]);
+        world().queueMisses = 1;
+        t.forwardAnswer({ reviewId: 850, correct: true, at: NOW });
+        await t.settled();
+        expect(answers()).toEqual(["answer 8500 3"]);
+        expect(world().notices.map((n) => n.kind)).toEqual(["ok"]);
+        expect(await t.loadAnswers()).toEqual([]);
+    });
+
+    it("keeps an answer Anki says twice is not at top of queue", async () => {
+        setup([due(86)]);
+        world().queueMisses = 99; // every try, the retries too
+        t.forwardAnswer({ reviewId: 860, correct: true, at: NOW });
+        await t.settled(); // the retry
+        expect(world().notices.at(0)?.text).toBe(
+            "Answer not sent to Anki yet: AnkiConnect answerCards: not at top of queue It will be retried.",
+        );
+        expect(answers()).toEqual([]);
+        expect(await t.loadAnswers()).toHaveLength(1);
+    });
+
+    it("doesn't send an answer again for other Anki errors", async () => {
+        setup([due(87)]);
+        let requests = 0;
+        world().before.answerCards = () => {
+            requests++;
+            throw new Error("collection is locked");
+        };
+        t.forwardAnswer({ reviewId: 870, correct: true, at: NOW });
+        await t.settled();
+        expect(requests).toBe(1);
+    });
+
     it("keeps an answer when Anki's reply makes no sense, and sends it on the retry", async () => {
         setup([due(84)]);
         world().before.cardsInfo = () => null;
