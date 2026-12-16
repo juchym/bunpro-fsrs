@@ -221,8 +221,18 @@ describe("reviews", () => {
                 recurringMastered: true,
                 updatedAt: null,
                 startedAt: null,
+                pendingMisses: 0,
             },
         ]);
+    });
+
+    it("reads the misses Bunpro hasn't closed with a wrap-up", async () => {
+        world().hydrateExtra.push(record({ review_misses: 2 }));
+        const { fetchReviewsFor } = await items();
+        const [review] = await fetchReviewsFor([
+            { type: "GrammarPoint", id: 7 },
+        ]);
+        expect(review?.pendingMisses).toBe(2);
     });
 
     it("skips other types, items not asked for, and removed reviews", async () => {

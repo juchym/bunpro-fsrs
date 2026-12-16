@@ -135,6 +135,16 @@ export function detect(input: DetectInput): Plan {
     }
     if (countsDiffer) steps.push({ kind: "counts", counts });
 
+    // Mid-wrap-up on Bunpro (a miss given, the re-ask not passed yet; also
+    // if the user left it unfinished): the user is answering it, and moving
+    // it now would break Bunpro's re-ask. It's due on Bunpro anyway; once the
+    // wrap-up is passed the answer reaches Anki, and the next check follows
+    // Anki again.
+    if (review.pendingMisses > 0) {
+        steps.push({ kind: "inStep" });
+        return { kind: "steps", steps };
+    }
+
     const wanted = wantedAt(stub, today);
     const next =
         review.nextReview === null ? null : Date.parse(review.nextReview);

@@ -12,7 +12,7 @@
  * which crosses the boundary in every userscript manager.
  */
 import * as z from "@/schema";
-import { type ReadReview, readReview, ReviewRecord } from "./items";
+import { readReview, ReviewRecord, type ReviewState } from "./items";
 import { pageHead } from "@/util";
 
 const EVENT = "bunpro-fsrs:answer";
@@ -128,7 +128,7 @@ export function watchLessons(onLessons: (items: LessonItem[]) => void): void {
  * (each one opens a review session on the account).
  */
 export function watchPendingReviews(
-    onReviews: (reviews: ReadReview[]) => void,
+    onReviews: (reviews: ReviewState[]) => void,
 ): void {
     listen(PENDING_EVENT, z.array(ReviewRecord), "pending reviews", (records) =>
         onReviews(records.flatMap((record) => readReview(record) ?? [])),

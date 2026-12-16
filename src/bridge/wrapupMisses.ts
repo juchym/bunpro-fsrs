@@ -17,7 +17,7 @@
  * queued, and a later sync finds one Again for the attempt from the history.
  */
 import { findStubByReviewId, reviewEases, trailingAgains } from "@/anki/stubs";
-import type { ReadReview } from "@/bunpro/items";
+import type { ReviewState } from "@/bunpro/items";
 import { type AnkiLink, loadAnswers, loadLink, saveAnswer } from "@/storage";
 
 import { flushPending } from "./forward";
@@ -28,21 +28,22 @@ import { flushPending } from "./forward";
  * lock (forward.ts enqueue).
  */
 export async function queueWrapupMisses(
-    reviews: ReadReview[],
+    reviews: ReviewState[],
     seen: number,
 ): Promise<void> {
     const link = loadLink();
     if (!link) return;
-    for (const read of reviews) await queueUnheard(link, read, seen);
+    for (const review of reviews) await queueUnheard(link, review, seen);
     await flushPending();
 }
 
 /** Stores one Again for each of the review's misses that Anki hasn't heard. */
 async function queueUnheard(
     link: AnkiLink,
-    { review, misses }: ReadReview,
+    review: ReviewState,
     seen: number,
 ): Promise<void> {
+    const misses = review.pendingMisses;
     if (misses <= 0) return;
     const stub = await findStubByReviewId(link, review.id);
     if (!stub || stub.newer) return;

@@ -33,6 +33,7 @@ const review = (state: Partial<ReviewState> = {}): ReviewState => ({
     recurringMastered: false,
     updatedAt: null,
     startedAt: null,
+    pendingMisses: 0,
     ...state,
 });
 
@@ -159,6 +160,50 @@ describe("due status", () => {
                 text: "Stub (couldn't read its due date in Anki)",
             },
         ]);
+    });
+});
+
+describe("an item mid-wrap-up on Bunpro", () => {
+    const open = { pendingMisses: 1 };
+    const past = iso(NOW - HOUR);
+    it("is left alone though due on Bunpro and not in Anki", () => {
+        expect(kinds(input({}, { ...open, nextReview: past }))).toEqual([
+            "inStep",
+        ]);
+    });
+    it("is left alone though it would be released soon", () => {
+        const nextReview = iso(NOW + HOUR);
+        expect(kinds(input({}, { ...open, nextReview }))).toEqual(["inStep"]);
+    });
+    it("is left alone though due in Anki and not on Bunpro", () => {
+        const nextReview = iso(NOW + HOUR);
+        expect(
+            kinds(input({ dueInAnki: true }, { ...open, nextReview })),
+        ).toEqual(["inStep"]);
+    });
+    it("is left alone at stage 0 or without a date", () => {
+        expect(
+            kinds(input({ dueInAnki: true }, { ...open, streak: 0 })),
+        ).toEqual(["inStep"]);
+        expect(
+            kinds(input({ today: null }, { ...open, nextReview: past })),
+        ).toEqual(["inStep"]);
+    });
+    it("still has its counts recorded", () => {
+        const stub = { ...input().stub, counts: null };
+        expect(kinds(input({ stub }, { ...open, nextReview: past }))).toEqual([
+            "counts",
+            "inStep",
+        ]);
+    });
+    it("still has answers given elsewhere found", () => {
+        expect(
+            kinds(input({}, { ...open, timesStudied: 5, accuracy: 80 })),
+        ).toEqual(["found"]);
+    });
+    it("is not a reason to skip the new-in-Anki branch", () => {
+        const stub = { ...input().stub, queue: 0 };
+        expect(kinds(input({ stub }, open))).toEqual(["ankiNew"]);
     });
 });
 

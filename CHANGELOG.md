@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- An item in the middle of its wrap-up on Bunpro (a miss given, the re-ask not passed
+  yet, also if left unfinished) is no longer moved by a sync. Before, a relearning step
+  longer than Anki's learn-ahead limit let a sync re-park it mid-wrap-up.
 - Answers given after resetting an item on Bunpro (before a sync) now reach Anki. Before,
   Bunpro's lower counts were just adopted and those answers were lost. A reset on Bunpro
   is reported once; Anki keeps its schedule (reset the stub in Anki to start over).

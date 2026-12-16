@@ -86,6 +86,12 @@ export interface ReviewState {
      * stage by hand don't (checked live 2026-12-16).
      */
     startedAt: number | null;
+    /**
+     * `review_misses`: wrong answers Bunpro hasn't closed with a passed
+     * wrap-up yet (not a lifetime count). It stays when the session is left,
+     * so above 0 the item is mid-wrap-up, finished or not.
+     */
+    pendingMisses: number;
 }
 
 /** A review record as Bunpro sends it (`data` of hydrate, `quiz_index`'s lists). */
@@ -108,37 +114,28 @@ export const ReviewRecord = z.object({
 
 const HydrateResponse = z.object({ data: z.array(ReviewRecord) });
 
-/** A review with its wrong answers Bunpro hasn't closed with a passed wrap-up yet. */
-export interface ReadReview {
-    review: ReviewState;
-    /** `review_misses`: 0 once the wrap-up is passed. */
-    misses: number;
-}
-
 /** The record's review, or null if it isn't one of a reviewable type or isn't in the user's reviews. */
 export function readReview(
     record: z.infer<typeof ReviewRecord>,
-): ReadReview | null {
+): ReviewState | null {
     const a = record.attributes;
     if (!isReviewableType(a.reviewable_type)) return null;
     // "Remove from reviews" keeps the record with complete: false
     // (stage 0, no next review); Bunpro's own counts skip those too.
     if (a.complete === false) return null;
     return {
-        review: {
-            id: Number(record.id),
-            item: { type: a.reviewable_type, id: a.reviewable_id },
-            streak: a.streak,
-            nextReview: a.next_review,
-            timesStudied: a.times_studied ?? 0,
-            accuracy: a.accuracy ?? 100,
-            recurringMastered: a.is_recurring_mastered ?? false,
-            updatedAt: a.updated_at ? Date.parse(a.updated_at) : null,
-            startedAt: a.started_studying_at
-                ? Date.parse(a.started_studying_at)
-                : null,
-        },
-        misses: a.review_misses ?? 0,
+        id: Number(record.id),
+        item: { type: a.reviewable_type, id: a.reviewable_id },
+        streak: a.streak,
+        nextReview: a.next_review,
+        timesStudied: a.times_studied ?? 0,
+        accuracy: a.accuracy ?? 100,
+        recurringMastered: a.is_recurring_mastered ?? false,
+        updatedAt: a.updated_at ? Date.parse(a.updated_at) : null,
+        startedAt: a.started_studying_at
+            ? Date.parse(a.started_studying_at)
+            : null,
+        pendingMisses: a.review_misses ?? 0,
     };
 }
 
@@ -175,9 +172,8 @@ export async function fetchReviewsFor(
         }
         const wanted = new Set(chunk.map(itemKey));
         for (const record of parsed.data.data) {
-            const read = readReview(record);
-            if (read && wanted.has(itemKey(read.review.item)))
-                out.push(read.review);
+            const review = readReview(record);
+            if (review && wanted.has(itemKey(review.item))) out.push(review);
         }
     }
     return out;

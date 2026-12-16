@@ -91,6 +91,8 @@ const ReviewStateSchema = z.object({
     updatedAt: z.nullable(z.number()),
     // Answers stored before this field existed lack it (readAnswer gives null).
     startedAt: z.optional(z.nullable(z.number())),
+    // Likewise (readAnswer gives 0).
+    pendingMisses: z.optional(z.number()),
 });
 
 /** Anki's grades: Again = 1, Good = 3. */
@@ -144,7 +146,11 @@ function readAnswer(raw: unknown): StoredAnswer | null {
     return review
         ? {
               ...answer,
-              review: { ...review, startedAt: review.startedAt ?? null },
+              review: {
+                  ...review,
+                  startedAt: review.startedAt ?? null,
+                  pendingMisses: review.pendingMisses ?? 0,
+              },
           }
         : answer;
 }

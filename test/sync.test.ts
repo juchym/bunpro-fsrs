@@ -177,6 +177,30 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
         expect(nextOf(8)).toBeGreaterThanOrEqual(step * 1000);
     });
 
+    describe("mid-wrap-up on Bunpro", () => {
+        // A live miss left the stub relearning with a step Anki doesn't
+        // want yet, while the item is still due on Bunpro.
+        const step = Math.floor(NOW / 1000) + 3600;
+        const relearning = { queue: 1, due: step, next: NOW - H };
+
+        it("leaves an item with misses Bunpro hasn't closed, then follows Anki once the wrap-up is passed", async () => {
+            setup([{ gp: 9, ...relearning, misses: 1 }]);
+            await t.full();
+            expect(world().bunpro).toEqual([]);
+            expect(world().refreshes).toBe(0);
+            review(9).misses = 0;
+            await t.full();
+            expect(nextOf(9)).toBeGreaterThanOrEqual(step * 1000);
+        });
+
+        it("leaves an item due in Anki but not on Bunpro", async () => {
+            setup([{ gp: 10, isDue: true, next: NOW + D, misses: 2 }]);
+            await t.quick();
+            expect(world().bunpro).toEqual([]);
+            expect(review(10).streak).toBe(5);
+        });
+    });
+
     it("isn't applied by quick checks", async () => {
         setup([{ gp: 10, due: DAY0 + 3, next: NOW - H }]);
         await t.quick();

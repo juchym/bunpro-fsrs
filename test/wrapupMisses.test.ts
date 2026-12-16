@@ -47,18 +47,16 @@ const record = (
     misses: number,
     updatedAt: number | null = MISSED,
 ) => ({
-    misses,
-    review: {
-        id: gp * 10,
-        item: { type: "GrammarPoint" as const, id: gp },
-        streak: 5,
-        nextReview: new Date(NOW + D).toISOString(),
-        timesStudied: 10,
-        accuracy: 90,
-        recurringMastered: false,
-        updatedAt,
-        startedAt: null,
-    },
+    id: gp * 10,
+    item: { type: "GrammarPoint" as const, id: gp },
+    streak: 5,
+    nextReview: new Date(NOW + D).toISOString(),
+    timesStudied: 10,
+    accuracy: 90,
+    recurringMastered: false,
+    updatedAt,
+    startedAt: null,
+    pendingMisses: misses,
 });
 
 /** The page loads: the records are queued with the forwarding chain. */

@@ -292,19 +292,17 @@ describe("the reviews of a review page", () => {
         new Response(
             url.includes("/reviews/quiz_index") ? JSON.stringify(index) : "{}",
         );
-    const state = (id: number, misses: number) => ({
-        misses,
-        review: {
-            id,
-            item: { type: "Vocab", id: 1030 },
-            streak: 5,
-            nextReview: "2026-12-16T07:47:47.138Z",
-            timesStudied: 2,
-            accuracy: 50,
-            recurringMastered: false,
-            updatedAt: Date.parse("2026-12-16T07:49:41.789Z"),
-            startedAt: null,
-        },
+    const state = (id: number, pendingMisses: number) => ({
+        id,
+        item: { type: "Vocab", id: 1030 },
+        streak: 5,
+        nextReview: "2026-12-16T07:47:47.138Z",
+        timesStudied: 2,
+        accuracy: 50,
+        recurringMastered: false,
+        updatedAt: Date.parse("2026-12-16T07:49:41.789Z"),
+        startedAt: null,
+        pendingMisses,
     });
 
     it("reports the waiting and mid-attempt records of quiz_index, with or without a query", async () => {

@@ -63,6 +63,7 @@ function reviewOf(gp: number, state: Partial<ReviewState> = {}): ReviewState {
         recurringMastered: false,
         updatedAt: null,
         startedAt: null,
+        pendingMisses: 0,
         ...state,
     };
 }

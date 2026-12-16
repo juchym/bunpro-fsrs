@@ -44,6 +44,8 @@ interface Review {
     updated?: number | undefined;
     /** started_studying_at in ms; absent → not sent. Reset and master set it. */
     started?: number | undefined;
+    /** review_misses: wrong answers not yet closed by a passed wrap-up; absent → not sent. */
+    misses?: number | undefined;
 }
 
 interface Stub {
@@ -444,6 +446,8 @@ export interface ItemSpec {
     acc?: number;
     updated?: number;
     started?: number;
+    /** review_misses; default: not sent. */
+    misses?: number;
     queue?: number;
     due?: number;
     isDue?: boolean;
@@ -476,6 +480,7 @@ export function setup(items: ItemSpec[]): void {
             acc,
             updated: x.updated,
             started: x.started,
+            misses: x.misses,
         });
         const own = `${studied}/${Math.floor(studied * (1 - acc / 100) + 1e-9)}`;
         w.stubs.set(x.gp * 100, {
@@ -723,6 +728,9 @@ export function bunpro(
                                   ).toISOString(),
                               }
                             : {}),
+                        ...(r.misses === undefined
+                            ? {}
+                            : { review_misses: r.misses }),
                     },
                 },
             ];

@@ -158,6 +158,7 @@ describe("waiting answers", () => {
             recurringMastered: false,
             updatedAt: 7,
             startedAt: 5,
+            pendingMisses: 2,
         };
         await st.saveAnswer({
             reviewId: 10,
@@ -201,7 +202,37 @@ describe("waiting answers", () => {
                 reviewId: 10,
                 grade: 3,
                 at: 1,
-                review: { ...old, startedAt: null },
+                review: { ...old, startedAt: null, pendingMisses: 0 },
+            },
+        ]);
+    });
+
+    it("read answers stored before the review had pending misses", async () => {
+        const { pendingMisses: _, ...old } = {
+            id: 10,
+            item: { type: "Vocab", id: 1 },
+            streak: 3,
+            nextReview: null,
+            timesStudied: 5,
+            accuracy: 80,
+            recurringMastered: false,
+            updatedAt: 7,
+            startedAt: null,
+            pendingMisses: 2,
+        };
+        await db.putEntry("answers", "answer:10:1", {
+            v: 1,
+            reviewId: 10,
+            grade: 3,
+            at: 1,
+            review: old,
+        });
+        expect(await st.loadAnswers()).toEqual([
+            {
+                reviewId: 10,
+                grade: 3,
+                at: 1,
+                review: { ...old, pendingMisses: 0 },
             },
         ]);
     });

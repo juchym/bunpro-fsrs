@@ -97,6 +97,9 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
   each, so finishing the wrap-up here then sends its Good. Misses elsewhere reach
   Anki only once a review page opens here (or, after the wrap-up is passed, as one
   Again from the history), and Anki has to be reachable then.
+- **Items mid-wrap-up are left alone.** While Bunpro counts misses for an item that
+  haven't been closed by a passed wrap-up (also if you left the wrap-up unfinished), syncing
+  doesn't move it; it follows Anki again once the wrap-up is passed.
 - **Timing.** An item due in Anki is due on Bunpro within a minute while a bunpro.jp tab
   is open (background tabs may check less often); until then, other devices show
   Bunpro's own schedule. The hourly full check also moves items Bunpro would bring back
@@ -108,10 +111,8 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
   intervals past 176 days park at stage 11 and move again when Bunpro brings them back,
   so Master+ doesn't apply, except to an item already at Master when bridged.
 - **Rare cases that can go wrong:** the tab closing or Anki failing right after Anki
-  takes an answer sends it again; a relearning step longer than Anki's learn-ahead limit
-  (20 min by default, 10 in the created preset) lets a sync move the item mid-wrap-up;
-  answers still waiting when Bunpro gives the item a new review id (not seen in
-  practice) are dropped.
+  takes an answer sends it again; answers still waiting when Bunpro gives the item a new
+  review id (not seen in practice) are dropped.
 
 ## Upgrading from before 1.0
 
