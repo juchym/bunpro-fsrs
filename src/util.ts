@@ -21,6 +21,15 @@ export const pageRoot = (): HTMLElement | null => document.documentElement;
 export const plural = (n: number, one: string, many = `${one}s`) =>
     `${n} ${n === 1 ? one : many}`;
 
+/** How many entries a notice lists before it says "and N more". */
+const LISTED = 3;
+
+/** The first few entries; a longer list says how many more and where to find them. */
+export const shortList = (items: string[], separator: string) =>
+    items.length <= LISTED
+        ? items.join(separator)
+        : `${items.slice(0, LISTED).join(separator)} and ${items.length - LISTED} more; all in the console`;
+
 /** An error's message, for notices; anything else thrown as text. */
 export const messageOf = (error: unknown): string =>
     error instanceof Error ? error.message : String(error);

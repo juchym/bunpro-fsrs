@@ -1960,3 +1960,92 @@ describe("rule 4: new in Anki → reset on Bunpro", () => {
         expect(world().bunpro).toEqual([]);
     });
 });
+
+describe("long notices", () => {
+    const gps = (n: number) => Array.from({ length: n }, (_, i) => 90 + i);
+    const consoleNotes = () => {
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+        // The notice itself is logged by the UI, so keep only the full lists.
+        return () =>
+            info.mock.calls
+                .map((c) => String(c[0]))
+                .filter((line) => !line.includes("all in the console"));
+    };
+
+    it("shortens the made-due list to three and logs the full one", async () => {
+        location.pathname = "/grammar_points/x";
+        setup(gps(5).map((gp) => ({ gp, isDue: true, next: NOW + D })));
+        const logged = consoleNotes();
+        const out = await t.quick();
+        location.pathname = "/dashboard";
+        expect(texts(out)).toBe(
+            "Made 5 items due on Bunpro, as in Anki (gp90, gp91, gp92 and 2 more; all in the console).",
+        );
+        expect(logged()).toEqual([
+            "[bunpro-fsrs] Made 5 items due on Bunpro, as in Anki (gp90, gp91, gp92, gp93, gp94).",
+        ]);
+    });
+
+    it("keeps the hint after a shortened made-due list", async () => {
+        location.pathname = "/reviews";
+        setup(gps(4).map((gp) => ({ gp, isDue: true, next: NOW + D })));
+        const out = await t.quick();
+        location.pathname = "/dashboard";
+        expect(texts(out)).toBe(
+            "Made 4 items due on Bunpro, as in Anki (gp90, gp91, gp92 and 1 more; all in the console). Reload to include them in this session.",
+        );
+    });
+
+    it("shortens the moved list and logs the full one", async () => {
+        setup(gps(4).map((gp) => ({ gp, due: DAY0 + 3, next: NOW - H })));
+        const logged = consoleNotes();
+        const out = await t.full();
+        expect(texts(out)).toMatch(
+            /^Moved 4 items on Bunpro to follow Anki \(gp90 → [^;]+; gp91 → [^;]+; gp92 → [^;]+ and 1 more; all in the console\)\.$/,
+        );
+        const [line, ...rest] = logged();
+        expect(rest).toEqual([]);
+        expect(line).toMatch(
+            /^\[bunpro-fsrs\] Moved 4 items .*; gp93 → [^;]+\)\.$/,
+        );
+    });
+
+    it("shortens the reset list and logs the full one", async () => {
+        const forgotten = { queue: 0, due: 1, streak: 6, next: NOW + 9 * D };
+        setup(gps(4).map((gp) => ({ gp, ...forgotten })));
+        const logged = consoleNotes();
+        const out = await t.quick();
+        expect(texts(out)).toBe(
+            "4 items new in Anki, so reset on Bunpro (stage 0, due now): gp90, gp91, gp92 and 1 more; all in the console.",
+        );
+        expect(logged()).toEqual([
+            "[bunpro-fsrs] 4 items new in Anki, so reset on Bunpro (stage 0, due now): gp90, gp91, gp92, gp93.",
+        ]);
+    });
+
+    it("shortens the problems and logs the full list", async () => {
+        setup(gps(4).map((gp) => ({ gp, due: DAY0 + 3, next: NOW - H })));
+        world().dayUnknown = true;
+        const logged = consoleNotes();
+        const out = await t.full();
+        const problem = "(couldn't read its due date in Anki)";
+        expect(texts(out)).toBe(
+            `Not synced: gp90 ${problem}; gp91 ${problem}; gp92 ${problem} and 1 more; all in the console`,
+        );
+        expect(logged()).toEqual([
+            `[bunpro-fsrs] Not synced: ${gps(4)
+                .map((gp) => `gp${gp} ${problem}`)
+                .join("; ")}`,
+        ]);
+    });
+
+    it("logs nothing extra for three entries", async () => {
+        setup(gps(3).map((gp) => ({ gp, due: DAY0 + 3, next: NOW - H })));
+        world().dayUnknown = true;
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+        const out = await t.full();
+        expect(texts(out)).toContain("gp92");
+        expect(texts(out)).not.toContain("more");
+        expect(info).not.toHaveBeenCalled();
+    });
+});

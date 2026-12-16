@@ -71,7 +71,7 @@ import {
 } from "./handle";
 import { recoverSending } from "./sending";
 import { queueUnheard } from "./wrapupMisses";
-import { messageOf, plural } from "@/util";
+import { messageOf, plural, shortList } from "@/util";
 
 const NO_FIELD = "noCountsField";
 /** Quick checks, in every open Bunpro tab. */
@@ -321,20 +321,35 @@ async function sync(
               : "";
         report(
             "ok",
-            `Made ${plural(made.length, "item")} due on Bunpro, as in Anki (${made.join(", ")}).${hint}`,
+            listed(
+                made,
+                ", ",
+                (list) =>
+                    `Made ${plural(made.length, "item")} due on Bunpro, as in Anki (${list}).${hint}`,
+            ),
         );
     }
     if (moved.length > 0)
         report(
             "ok",
-            `Moved ${plural(moved.length, "item")} on Bunpro to follow Anki (${moved.join("; ")}).`,
+            listed(
+                moved,
+                "; ",
+                (list) =>
+                    `Moved ${plural(moved.length, "item")} on Bunpro to follow Anki (${list}).`,
+            ),
         );
     if (reset.length > 0)
         report(
             "ok",
             reset.length === 1
                 ? `${reset[0]}: new in Anki, so it was reset on Bunpro (stage 0, due now).`
-                : `${plural(reset.length, "item")} new in Anki, so reset on Bunpro (stage 0, due now): ${reset.join(", ")}.`,
+                : listed(
+                      reset,
+                      ", ",
+                      (list) =>
+                          `${plural(reset.length, "item")} new in Anki, so reset on Bunpro (stage 0, due now): ${list}.`,
+                  ),
         );
     // Automatic runs report each problem once; a manual run lists them all.
     const warned = new Set(reportedProblems.load());
@@ -342,7 +357,14 @@ async function sync(
         ? problems
         : problems.filter((p) => !warned.has(p.key));
     if (shown.length > 0)
-        report("warn", `Not synced: ${shown.map((p) => p.text).join("; ")}`);
+        report(
+            "warn",
+            listed(
+                shown.map((p) => p.text),
+                "; ",
+                (list) => `Not synced: ${list}`,
+            ),
+        );
     // Only the current problems: a fixed one is reported again if it recurs.
     reportedProblems.save(problems.map((p) => p.key));
     if (
@@ -356,6 +378,21 @@ async function sync(
             "ok",
             `Nothing to change: Bunpro matches Anki for ${inStep === 1 ? "the bridged item" : `all ${inStep} bridged items`}.`,
         );
+}
+
+/**
+ * A notice listing items. A long list is shortened in the notice, and the full
+ * text goes to the console.
+ */
+function listed(
+    items: string[],
+    separator: string,
+    text: (list: string) => string,
+): string {
+    const short = text(shortList(items, separator));
+    const full = text(items.join(separator));
+    if (short !== full) console.info(`[bunpro-fsrs] ${full}`);
+    return short;
 }
 
 /**

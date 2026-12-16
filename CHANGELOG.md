@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Long sync notices show the first three items and say how many more; the full list
+  is in the browser console.
 - An answer is no longer held back while Anki has a deck's study screen open ("not at
   top of queue"): it's sent again at once, which Anki accepts.
 - Bridged items are parked at a stage close to Anki's interval instead of the lowest
