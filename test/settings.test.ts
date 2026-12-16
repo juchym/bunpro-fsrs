@@ -329,6 +329,33 @@ describe("linked", () => {
         });
     });
 
+    it("shows the experiments, all on, and saves a toggle", async () => {
+        await open();
+        const labels = [
+            "Recover answers from unfinished wrap-ups (exact times of misses are lost)",
+            "Recover answers from the last session (exact times and repeated misses are lost)",
+            "Recover answers from the last 24 hours (exact times and repeated misses are lost)",
+            "Recover older answers (exact times, number and order are lost)",
+        ];
+        const boxes = labels.map((label) =>
+            screen.getByLabelText<HTMLInputElement>(label),
+        );
+        expect(boxes.map((box) => box.checked)).toEqual([
+            true,
+            true,
+            true,
+            true,
+        ]);
+        expect(text()).toContain("Experiments");
+        fireEvent.click(boxes[2] as HTMLInputElement);
+        expect(storage.loadExperiments()).toEqual({
+            wrapups: true,
+            lastSession: true,
+            last24h: false,
+            older: true,
+        });
+    });
+
     it.each([
         [30e3, "30 s ago"],
         [5 * 60e3, "5 min ago"],

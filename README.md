@@ -80,13 +80,16 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
     browser if most of your answers would be late.
 
 - **Answers from elsewhere are sent as given** if they're in Bunpro's history, which
-  covers the last 24 hours (or, if there was nothing in them, the last session). Each
+  covers the last 24 hours and the last session. Each
   reaches Anki as its own answer: a miss as Again, then Good for its wrap-up, as in the
   browser. Within one hour the history lists misses before correct answers, so a miss
   and a correct answer from the same hour may reach Anki in the wrong order. Older
   answers aren't in the history: their misses are estimated as answers × (1 −
   accuracy), exact up to 100 answers to an item and now and then wrong past that, and
   they reach Anki as one answer (Again, then Good if any was a miss; Good otherwise).
+  Each way of recovering answers (unfinished wrap-ups, the last session, the last 24
+  hours, older answers) has a switch under Experiments in Settings, all on. Turning one
+  off means those answers aren't sent to Anki; Anki keeps its schedule.
 - **Resetting an item on Bunpro doesn't reset it in Anki.** Anki keeps the schedule and
   Bunpro follows it; to start over, reset the stub in Anki. Answers given after the
   reset on Bunpro (before a sync) still reach Anki, and the reset is reported once.

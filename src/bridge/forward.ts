@@ -313,7 +313,9 @@ async function tell(stub: Stub, last: StoredAnswer, run: Run): Promise<void> {
             `${stub.name}: ${misses === 1 ? "a miss" : `${misses} misses`} from another device (still in wrap-up) sent to Anki (Again${misses === 1 ? "" : ` ×${misses}`}). ${followed}`,
         );
     } else if (last.found) {
-        const { answered, fromHistory } = last.found;
+        const { fromHistory, skipped = 0 } = last.found;
+        // What was left out (a switch is off) isn't told as sent.
+        const answered = last.found.answered - skipped;
         // Answers Bunpro's history doesn't reach are known by the totals only.
         const older = answered - fromHistory;
         const collapsed = older > 1;
@@ -328,7 +330,7 @@ async function tell(stub: Stub, last: StoredAnswer, run: Run): Promise<void> {
                 : ` (${told(run.grades)})${collapsed ? `; the oldest ${older} of them as one, their order is unknown` : ""}`;
         notify(
             collapsed || followFailed ? "warn" : "ok",
-            `${stub.name}: ${answered === 1 ? "an answer" : `${answered} answers`} from another device sent to Anki${how}. ${followed}`,
+            `${stub.name}: ${answered === 1 ? "an answer" : `${answered} answers`} from another device sent to Anki${how}${skipped > 0 ? `; ${skipped} not sent (turned off in Experiments)` : ""}. ${followed}`,
         );
     } else {
         notify(followFailed ? "warn" : "ok", `${stub.name}: ${followed}`);

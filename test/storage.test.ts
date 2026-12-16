@@ -25,6 +25,29 @@ beforeEach(async () => {
 const withoutIndexedDb = () =>
     Object.defineProperty(globalThis, "indexedDB", { value: undefined });
 
+describe("the experiments", () => {
+    const ALL_ON = {
+        wrapups: true,
+        lastSession: true,
+        last24h: true,
+        older: true,
+    };
+
+    it("are all on by default", () => {
+        expect(st.loadExperiments()).toEqual(ALL_ON);
+    });
+
+    it("load back as saved", () => {
+        st.saveExperiments({ ...ALL_ON, last24h: false });
+        expect(st.loadExperiments()).toEqual({ ...ALL_ON, last24h: false });
+    });
+
+    it("are all on when what's stored is malformed", () => {
+        world().gm.set("experiments", { wrapups: "no" });
+        expect(st.loadExperiments()).toEqual(ALL_ON);
+    });
+});
+
 describe("the link", () => {
     it("tells every listener when it changes, unless asked not to", async () => {
         const heard: string[] = [];

@@ -8,6 +8,7 @@ const entry = (hour: number, correct = true): HistoryEntry => ({
     reviewId: 10,
     hour,
     correct,
+    sources: { lastSession: true, last24h: true },
 });
 
 describe("the history entries Anki has no answer for", () => {

@@ -10,6 +10,7 @@ import {
     watchPendingReviews,
 } from "./bunpro/answers";
 import { watchLessonMisses } from "./bunpro/lessonMisses";
+import { loadExperiments } from "./storage";
 import { watchItemPages } from "./ui/bridgeMount";
 import { openSettings } from "./ui/dialog";
 
@@ -19,6 +20,8 @@ function start() {
     watchAnswers(forwardAnswer);
     watchPendingReviews((reviews) => {
         const seen = Date.now();
+        // Read now, not at start: another tab may have changed it.
+        if (!loadExperiments().wrapups) return;
         enqueue(() => queueWrapupMisses(reviews, seen));
     });
     GM_registerMenuCommand("Settings", openSettings);

@@ -21,9 +21,12 @@ import {
     type AnkiLink,
     type AutoBridge,
     clearLink,
+    type Experiments,
     loadAutoBridge,
+    loadExperiments,
     loadLink,
     saveAutoBridge,
+    saveExperiments,
     saveLink,
 } from "@/storage";
 
@@ -75,6 +78,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
                         <SyncCheck />
                         <Caveats />
                         <AutoBridgeSettings />
+                        <ExperimentSettings />
                         <Buttons>
                             <button onClick={() => setUnlinking(true)}>
                                 Unlink…
@@ -245,6 +249,51 @@ function AutoBridgeSettings() {
             <p class="hint">
                 For lessons from now on. Bridge earlier items from their page or
                 deck.
+            </p>
+        </div>
+    );
+}
+
+const EXPERIMENTS: readonly (readonly [keyof Experiments, string])[] = [
+    [
+        "wrapups",
+        "Recover answers from unfinished wrap-ups (exact times of misses are lost)",
+    ],
+    [
+        "lastSession",
+        "Recover answers from the last session (exact times and repeated misses are lost)",
+    ],
+    [
+        "last24h",
+        "Recover answers from the last 24 hours (exact times and repeated misses are lost)",
+    ],
+    ["older", "Recover older answers (exact times, number and order are lost)"],
+];
+
+/** Switches for each way of recovering answers given elsewhere. */
+function ExperimentSettings() {
+    const [value, setValue] = useState<Experiments>(loadExperiments);
+    const toggle = (key: keyof Experiments) => {
+        const next = { ...value, [key]: !value[key] };
+        saveExperiments(next);
+        setValue(next);
+    };
+    return (
+        <div class="auto-bridge">
+            <p>Experiments</p>
+            {EXPERIMENTS.map(([key, label]) => (
+                <label class="check" key={key}>
+                    <input
+                        type="checkbox"
+                        checked={value[key]}
+                        onChange={() => toggle(key)}
+                    />{" "}
+                    {label}
+                </label>
+            ))}
+            <p class="hint">
+                Answers given on another device or in the app. Turning one off
+                means those answers don't reach Anki; Anki keeps its schedule.
             </p>
         </div>
     );

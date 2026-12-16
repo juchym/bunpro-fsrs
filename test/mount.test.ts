@@ -275,11 +275,18 @@ describe("start-up", () => {
         expect(world().notices).toEqual([]); // automatic: quiet when unlinked
     });
 
-    it("queues the misses the review page lists", async () => {
+    /**
+     * The review page lists item 70 (stub 7000) with one miss in wrap-up,
+     * after the script started and, if `wrapups` is false, after that switch
+     * was turned off (in another tab, say).
+     */
+    const pageListsMiss = async (wrapups: boolean) => {
         setup([{ gp: 70, studied: 10, acc: 90, counts: "10/1", next: null }]);
         world().reviewLog.push({ cardId: 7000, id: 1, ease: 3 });
-        (await import("@/storage")).saveLink(LINK, { quiet: true });
+        const storage = await import("@/storage");
+        storage.saveLink(LINK, { quiet: true });
         await import("@/main");
+        storage.saveExperiments({ ...storage.loadExperiments(), wrapups });
         const record = {
             id: "700",
             attributes: {
@@ -297,7 +304,17 @@ describe("start-up", () => {
                 detail: JSON.stringify([record]),
             }),
         );
+    };
+
+    it("queues the misses the review page lists", async () => {
+        await pageListsMiss(true);
         await vi.waitFor(() => expect(world().anki).toContain("answer 7000 1"));
+    });
+
+    it("queues nothing from the page's list with the wrap-up switch off", async () => {
+        await pageListsMiss(false);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(world().anki.filter((a) => a.startsWith("answer"))).toEqual([]);
     });
 
     it("waits for the page when it starts early", async () => {

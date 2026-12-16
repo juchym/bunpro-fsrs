@@ -11,7 +11,9 @@
  * here: that answer is stored at once, and must not count, nor be sent before
  * the misses. So nothing is flushed first: the misses heard are the Agains
  * at the end of Anki's log and of the answers waiting from before `seen`; the
- * ones queued are dated at the last miss, so they sort before any later answer.
+ * ones queued are dated just before `seen`, so they sort before any later answer.
+ *
+ * Switched off in Experiments (storage.ts), the callers don't queue them.
  *
  * Known gap: if Anki can't be reached when the page loads, these misses aren't
  * queued, and a later sync finds one Again for the attempt from the history.
@@ -66,15 +68,24 @@ export async function queueUnheard(
     ]);
     const unheard = misses - heard;
     if (unheard <= 0) return;
-    // Bunpro changes nothing else during the wrap-up, so `updatedAt` is the
-    // last miss; the older ones are placed a ms apart before it.
-    const last = review.updatedAt ?? Date.now();
+    // `updatedAt` changes with anything that touches the review, so it can't
+    // date the misses: they are placed a ms apart, the last just before `seen`,
+    // skipping a time that a waiting answer of the review already has (its
+    // key is made of the time, and saving would replace it).
+    const taken = new Set(
+        (await loadAnswers())
+            .filter((a) => a.reviewId === review.id)
+            .map((a) => a.at),
+    );
+    const times: number[] = [];
+    for (let at = seen - 1; times.length < unheard; at--)
+        if (!taken.has(at)) times.unshift(at);
     await Promise.all(
-        Array.from({ length: unheard }, (_, i) =>
+        times.map((at, i) =>
             saveAnswer({
                 reviewId: review.id,
                 grade: 1,
-                at: last - (unheard - 1 - i),
+                at,
                 review,
                 ...(i === unheard - 1 ? { wrapup: { misses: unheard } } : {}),
             }),

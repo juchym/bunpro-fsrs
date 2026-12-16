@@ -83,22 +83,58 @@ describe("misses given elsewhere, still in wrap-up", () => {
         expect(await t.loadAnswers()).toEqual([]);
     });
 
-    it("dates them a ms apart, the newest at the record's updated_at", async () => {
+    it("dates them a ms apart, the newest just before the time the list was seen", async () => {
         waiting(71, 3);
         world().refuse.add(7100);
         await pageLoads(record(71, 3));
         expect(await t.loadAnswers()).toMatchObject([
-            { at: MISSED - 2, grade: 1 },
-            { at: MISSED - 1, grade: 1 },
-            { at: MISSED, grade: 1, wrapup: { misses: 3 } },
+            { at: NOW - 3, grade: 1 },
+            { at: NOW - 2, grade: 1 },
+            { at: NOW - 1, grade: 1, wrapup: { misses: 3 } },
         ]);
     });
 
-    it("dates them from now when the record has no updated_at", async () => {
+    it("dates them the same when the record changed after the list was seen", async () => {
         waiting(72, 3);
         world().refuse.add(7200);
-        await pageLoads(record(72, 1, null));
-        expect(await t.loadAnswers()).toMatchObject([{ at: NOW }]);
+        await pageLoads(record(72, 2, NOW + 5000));
+        expect(await t.loadAnswers()).toMatchObject([
+            { at: NOW - 2 },
+            { at: NOW - 1 },
+        ]);
+    });
+
+    it("dates them the same when the record has no updated_at", async () => {
+        waiting(76, 3);
+        world().refuse.add(7600);
+        await pageLoads(record(76, 2, null));
+        expect(await t.loadAnswers()).toMatchObject([
+            { at: NOW - 2 },
+            { at: NOW - 1 },
+        ]);
+    });
+
+    it("leaves the times taken by a waiting answer of the review alone", async () => {
+        waiting(77, 3);
+        world().refuse.add(7700);
+        // A Good (so no Again is heard) waiting at the first time they'd take.
+        await t.saveAnswer({ reviewId: 770, grade: 3, at: NOW - 1 });
+        await pageLoads(record(77, 2));
+        expect(await t.loadAnswers()).toMatchObject([
+            { at: NOW - 3, grade: 1 },
+            { at: NOW - 2, grade: 1 },
+            { at: NOW - 1, grade: 3 },
+        ]);
+    });
+
+    it("doesn't leave times free for another review's waiting answer", async () => {
+        waiting(79, 3);
+        world().refuse.add(7900);
+        await t.saveAnswer({ reviewId: 791, grade: 3, at: NOW - 1 });
+        await pageLoads(record(79, 1));
+        expect(
+            (await t.loadAnswers()).filter((a) => a.reviewId === 790),
+        ).toMatchObject([{ at: NOW - 1 }]);
     });
 
     it("tells one miss as a miss", async () => {

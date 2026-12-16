@@ -7,8 +7,9 @@
  * 3. Every Bunpro answer reaches Anki: answers the stub never got (given on
  *    another device or browser) show as higher Bunpro counts; they're queued
  *    like answers given here and sent to Anki first, late (Anki dates them
- *    now). Bunpro's history of the last 24 hours gives each answer as it was
- *    given; older ones are inferred from the counts.
+ *    now). Bunpro's history (the last 24 hours and the last session) gives
+ *    each answer as it was given; older ones are inferred from the counts.
+ *    Each of these sources can be switched off in Experiments (storage.ts).
  * 4. New in Anki (its card was reset) → reset on Bunpro too (stage 0, due now).
  *
  * These are the events in events.ts. For each stub, this reads both sides,
@@ -47,6 +48,7 @@ import {
     lastSyncRunAt,
     loadLink,
     loadAnswers,
+    loadExperiments,
     reportedProblems,
 } from "@/storage";
 import { notify } from "@/ui/notice";
@@ -248,13 +250,17 @@ async function sync(
                         break;
                     case "found":
                         await handleFoundAnswers(
+                            stub,
                             step,
                             await historyOnce(),
                             await reviewRows(stub.cardId),
                         );
                         break;
                     case "unheardMisses":
-                        await queueUnheard(stub, step.review, now);
+                        // Left alone either way (inStep follows); only the
+                        // Agains aren't queued when the switch is off.
+                        if (loadExperiments().wrapups)
+                            await queueUnheard(stub, step.review, now);
                         break;
                     case "bunproReset":
                         tell(

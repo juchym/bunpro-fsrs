@@ -463,7 +463,8 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
             ]);
             expect(world().notices.map((n) => n.kind)).toEqual(["ok"]);
             expect(world().bunpro).toEqual(["set 200 7"]);
-            expect(world().historyFetches).toBe(1);
+            // Both routes, once.
+            expect(world().historyFetches).toBe(2);
         });
 
         it("times each answer by Bunpro's hour, the inferred one just before the oldest", async () => {
@@ -699,8 +700,8 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 expect(world().bunpro).toEqual([]);
             });
 
-            it("dates them at the last change, a ms apart", async () => {
-                inWrapup(SETTLE_MS, 3);
+            it("dates them a ms apart before the sync, whatever the last change", async () => {
+                inWrapup(10 * SETTLE_MS, 3);
                 world().refuse.add(2000);
                 await t.full();
                 expect(
@@ -709,9 +710,18 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                         grade,
                     })),
                 ).toEqual([
-                    { at: NOW - SETTLE_MS - 1, grade: 1 },
-                    { at: NOW - SETTLE_MS, grade: 1 },
+                    { at: NOW - 2, grade: 1 },
+                    { at: NOW - 1, grade: 1 },
                 ]);
+            });
+
+            it("queues no Agains with the wrap-up switch off, and still leaves the item", async () => {
+                t.saveExperiments({ ...t.loadExperiments(), wrapups: false });
+                inWrapup(SETTLE_MS, 3);
+                await t.full();
+                expect(answers()).toEqual([]);
+                expect(await t.loadAnswers()).toEqual([]);
+                expect(world().bunpro).toEqual([]);
             });
 
             it("waits until the item has been unchanged for a while", async () => {
@@ -752,6 +762,120 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
             });
         });
 
+        describe("with Experiments switched off", () => {
+            const off = (
+                ...keys: (keyof ReturnType<typeof t.loadExperiments>)[]
+            ) =>
+                t.saveExperiments({
+                    ...t.loadExperiments(),
+                    ...Object.fromEntries(keys.map((key) => [key, false])),
+                });
+            /** The last 24 hours: Good 3 h ago, a miss 2 h ago, Good 1 h ago (the last session's). */
+            const threeAnswers = () => {
+                elsewhere(20, 13, 2);
+                answeredElsewhere(20, 3, true);
+                answeredElsewhere(20, 2, false);
+                answeredElsewhere(20, 1, true);
+            };
+
+            it("leaves out the answers only the last 24 hours list, without taking them for older ones", async () => {
+                threeAnswers();
+                off("last24h");
+                await t.full();
+                expect(answers()).toEqual(["answer 2000 3"]);
+                expect(notices()).toEqual([
+                    expect.stringContaining(
+                        "gp20: an answer from another device sent to Anki (Good); 2 not sent (turned off in Experiments). ",
+                    ),
+                ]);
+            });
+
+            it("leaves out the answers only the last session lists", async () => {
+                elsewhere(20, 12, 1);
+                answeredElsewhere(20, 1, true);
+                // A later session, older than 24 hours: only the last session has it.
+                answeredElsewhere(20, 30, true, Number.MAX_SAFE_INTEGER);
+                off("lastSession");
+                await t.full();
+                expect(answers()).toEqual(["answer 2000 3"]);
+                expect(notices()).toEqual([
+                    expect.stringContaining(
+                        "gp20: an answer from another device sent to Anki (Good); 1 not sent (turned off in Experiments). ",
+                    ),
+                ]);
+            });
+
+            it.each(["lastSession", "last24h"] as const)(
+                "sends an answer of both lists with only %s off",
+                async (key) => {
+                    elsewhere(20, 11, 1);
+                    answeredElsewhere(20, 1, true);
+                    off(key);
+                    await t.full();
+                    expect(answers()).toEqual(["answer 2000 3"]);
+                    expect(world().notices.map((n) => n.kind)).toEqual(["ok"]);
+                },
+            );
+
+            it("leaves out the older answers the history doesn't reach", async () => {
+                elsewhere(20, 13, 2);
+                answeredElsewhere(20, 1, true);
+                off("older");
+                await t.full();
+                expect(answers()).toEqual(["answer 2000 3"]);
+                expect(notices()).toEqual([
+                    expect.stringContaining(
+                        "gp20: an answer from another device sent to Anki (Good); 2 not sent (turned off in Experiments). ",
+                    ),
+                ]);
+            });
+
+            it("notes no skipped count when everything is sent", async () => {
+                elsewhere(20, 11, 1);
+                answeredElsewhere(20, 1, true);
+                world().refuse.add(2000);
+                await t.full();
+                expect((await t.loadAnswers())[0]?.found).toEqual({
+                    answered: 1,
+                    fromHistory: 1,
+                });
+            });
+
+            it("copes with an attempt left open when nothing is queued", async () => {
+                elsewhere(20, 11, 1);
+                answeredElsewhere(20, 1, true);
+                world().reviewLog.push({
+                    cardId: 2000,
+                    id: NOW - 100,
+                    ease: 1,
+                });
+                off("lastSession", "last24h");
+                await t.full();
+                expect(answers()).toEqual([]);
+                expect(world().anki).toEqual(["counts 2001 11/1"]);
+            });
+
+            it("sends nothing, tells nothing and records the counts when all are off", async () => {
+                const info = vi
+                    .spyOn(console, "info")
+                    .mockImplementation(() => {});
+                threeAnswers();
+                off("lastSession", "last24h", "older");
+                await t.full();
+                expect(answers()).toEqual([]);
+                expect(await t.loadAnswers()).toEqual([]);
+                expect(world().anki).toEqual(["counts 2001 13/2"]);
+                expect(world().notices).toEqual([]);
+                expect(info).toHaveBeenCalledWith(
+                    expect.stringContaining("gp20: 3 answers"),
+                );
+                // Found once: the counts match Bunpro's now.
+                world().anki.length = 0;
+                await t.full();
+                expect(world().anki).toEqual([]);
+            });
+        });
+
         it("doesn't warn for one older answer inferred", async () => {
             elsewhere(20, 12, 1);
             answeredElsewhere(20, 1, true);
@@ -779,10 +903,11 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
             expect(answers()).toEqual(["answer 2000 3", "answer 2000 3"]);
         });
 
-        it("reads the last session when the last 24 hours have only self-study answers", async () => {
+        it("reads a last session older than the last 24 hours, whatever they have", async () => {
             elsewhere(20, 11, 2);
             selfStudyAnswer(5, 1, true);
-            answeredElsewhere(20, 30, true);
+            // A later session than the one of the self-study answer.
+            answeredElsewhere(20, 30, true, Number.MAX_SAFE_INTEGER);
             await t.full();
             expect(answers()).toEqual(["answer 2000 3"]);
             expect(world().historyFetches).toBe(2);
@@ -829,7 +954,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
             answeredElsewhere(21, 1, true);
             await t.full();
             expect(answers()).toEqual(["answer 2000 3", "answer 2100 3"]);
-            expect(world().historyFetches).toBe(1);
+            expect(world().historyFetches).toBe(2);
         });
 
         it("doesn't ask when no stub has answers elsewhere", async () => {
@@ -845,9 +970,14 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
             ],
             ["isn't history", () => (world().historyReply = { oops: 1 })],
             [
+                "has no session ids",
+                () => (world().historyReply = { history_objects: [] }),
+            ],
+            [
                 "has an entry without a type",
                 () =>
                     (world().historyReply = {
+                        review_sessions: { data: [] },
                         history_objects: [
                             {
                                 id: 200,
@@ -861,6 +991,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 "has a time it can't read",
                 () =>
                     (world().historyReply = {
+                        review_sessions: { data: [] },
                         history_objects: [
                             {
                                 id: 200,
@@ -875,6 +1006,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 "has a time that isn't one",
                 () =>
                     (world().historyReply = {
+                        review_sessions: { data: [] },
                         history_objects: [
                             {
                                 id: 200,
@@ -1253,6 +1385,23 @@ describe("an item reset on Bunpro", () => {
         expect(answers()).toEqual(["answer 10000 3"]);
         expect(world().anki).toContain("counts 10001 1/0");
         expect(reported(out)).toBe(true);
+    });
+
+    it("leaves out answers given since with their Experiments switches off, and records the counts", async () => {
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+        t.saveExperiments({
+            wrapups: true,
+            lastSession: false,
+            last24h: false,
+            older: true,
+        });
+        reset(106, 1, 100);
+        answeredElsewhere(106, 1, true);
+        const out = await t.full();
+        expect(answers()).toEqual([]);
+        expect(world().anki).toEqual(["counts 10601 1/0"]);
+        expect(reported(out)).toBe(true);
+        expect(info).toHaveBeenCalled();
     });
 
     it("sends a miss since the reset as Again, then Good", async () => {

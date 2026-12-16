@@ -179,6 +179,8 @@ interface HistoryRecord {
     type: string;
     /** Order of giving it. */
     seq: number;
+    /** Bunpro's session it was given in; later sessions have higher numbers. */
+    session: number;
 }
 
 /** fsrs-rs FSRS6_DEFAULT_PARAMETERS: a preset's FSRS-6 parameters. */
@@ -331,20 +333,24 @@ export const world = () => globalThis.__world;
 
 /**
  * An answer given elsewhere to the review of `gp`, `hoursAgo` hours before
- * now (a miss is one entry with its wrap-up, as Bunpro lists it).
+ * now (a miss is one entry with its wrap-up, as Bunpro lists it). `session`
+ * is Bunpro's session of it; by default each hour is a session of its own.
  */
 export function answeredElsewhere(
     gp: number,
     hoursAgo: number,
     correct: boolean,
+    session?: number,
 ): void {
     const w = world();
+    const hour = Math.floor(Date.now() / H) * H - hoursAgo * H;
     w.history.push({
         reviewId: gp * 10,
-        hour: Math.floor(Date.now() / H) * H - hoursAgo * H,
+        hour,
         correct,
         type: "review",
         seq: w.history.length,
+        session: session ?? hour,
     });
 }
 
@@ -371,12 +377,14 @@ export function selfStudyAnswer(
     correct: boolean,
 ): void {
     const w = world();
+    const hour = Math.floor(Date.now() / H) * H - hoursAgo * H;
     w.history.push({
         reviewId: id,
-        hour: Math.floor(Date.now() / H) * H - hoursAgo * H,
+        hour,
         correct,
         type: "self_study_review",
         seq: w.history.length,
+        session: hour,
     });
 }
 
@@ -390,13 +398,14 @@ function bunproHistory(route: string): [number, unknown] {
     w.historyFetches++;
     if (w.historyReply !== undefined) return [200, w.historyReply];
     const recent = (r: HistoryRecord) => Date.now() - r.hour < 24 * H;
-    // Only read when the last 24 hours are empty, so the session is an older one.
-    const newest = Math.max(
-        ...w.history.filter((r) => !recent(r)).map((r) => r.hour),
-    );
+    const newest = Math.max(...w.history.map((r) => r.session));
     const shown = w.history.filter((r) =>
-        route === "last_24_hours" ? recent(r) : r.hour === newest,
+        route === "last_24_hours" ? recent(r) : r.session === newest,
     );
+    // As Bunpro lists them: ids as strings, each session once.
+    const sessions = [...new Set(shown.map((r) => r.session))].map((id) => ({
+        id: String(id),
+    }));
     const stamp = (hour: number) =>
         `${new Date(hour).toISOString().slice(0, 13).replace("T", " ")}:00:00 +0000`;
     return [
@@ -410,7 +419,7 @@ function bunproHistory(route: string): [number, unknown] {
                 study_question: {},
                 reviewable: {},
             })),
-            review_sessions: [],
+            review_sessions: { data: sessions },
             next_review: null,
         },
     ];

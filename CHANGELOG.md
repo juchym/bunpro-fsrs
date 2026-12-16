@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Experiments in Settings: four switches, all on, for the ways answers given elsewhere
+  are recovered (unfinished wrap-ups, the last session, the last 24 hours, older
+  answers). One off means the answers it recovers aren't sent to Anki; Anki keeps its
+  schedule, and the notice says how many weren't sent.
+- The last session is now read alongside the last 24 hours (before, only if they were
+  empty), so each answer's source is known.
+- Misses given elsewhere during a wrap-up are no longer dated by the review's last
+  change (it moves with anything that touches the review) but just before the moment
+  they were found.
 - Notices in the bottom-left corner stay until closed (a close button on each, and
   "Dismiss all" when there are several) instead of vanishing after a few seconds. A
   notice that is already shown isn't added again.

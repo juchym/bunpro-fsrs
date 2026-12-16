@@ -121,10 +121,15 @@ const StoredAnswerSchema = z.object({
     lesson: z.optional(LessonSchema),
     /**
      * For the last answer of a group found by syncing: how many Bunpro
-     * answers it stands for, and how many of those came from its history.
+     * answers it stands for, how many of those came from its history, and
+     * how many weren't queued as their Experiments switch is off (if any).
      */
     found: z.optional(
-        z.object({ answered: z.number(), fromHistory: z.number() }),
+        z.object({
+            answered: z.number(),
+            fromHistory: z.number(),
+            skipped: z.optional(z.number()),
+        }),
     ),
     /**
      * For the last of the misses given elsewhere that the review page's
@@ -312,6 +317,33 @@ export const loadAutoBridge = (): AutoBridge =>
 
 export function saveAutoBridge(value: AutoBridge): void {
     GM_setValue(AUTO_BRIDGE_KEY, value);
+}
+
+/**
+ * Switches for recovering answers given elsewhere, each of which loses some
+ * of what was given (see handle.ts handleFoundAnswers, wrapupMisses.ts). All
+ * on by default; one off means the answers it recovers aren't sent to Anki.
+ */
+const ExperimentsSchema = z.object({
+    wrapups: z.boolean(),
+    lastSession: z.boolean(),
+    last24h: z.boolean(),
+    older: z.boolean(),
+});
+export type Experiments = z.infer<typeof ExperimentsSchema>;
+
+const EXPERIMENTS_KEY = "experiments";
+
+export const loadExperiments = (): Experiments =>
+    load(EXPERIMENTS_KEY, ExperimentsSchema, {
+        wrapups: true,
+        lastSession: true,
+        last24h: true,
+        older: true,
+    });
+
+export function saveExperiments(value: Experiments): void {
+    GM_setValue(EXPERIMENTS_KEY, value);
 }
 
 /**
