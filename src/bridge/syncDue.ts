@@ -34,8 +34,8 @@ import { STATE_FIELD, UPGRADE_HINT } from "@/anki/stub";
 import {
     ankiDay,
     cardsWithReviews,
-    openMisses,
     readStubs,
+    reviewRows,
     type Stub,
 } from "@/anki/stubs";
 import { accountMismatch, pausedForAccount } from "@/bunpro/account";
@@ -67,6 +67,7 @@ import {
     type Notice,
 } from "./handle";
 import { recoverSending } from "./sending";
+import { queueUnheard } from "./wrapupMisses";
 import { messageOf, plural } from "@/util";
 
 const NO_FIELD = "noCountsField";
@@ -249,12 +250,20 @@ async function sync(
                         await handleFoundAnswers(
                             step,
                             await historyOnce(),
-                            await openMisses(stub.cardId),
+                            await reviewRows(stub.cardId),
                         );
+                        break;
+                    case "unheardMisses":
+                        await queueUnheard(stub, step.review, now);
                         break;
                     case "bunproReset":
                         tell(
-                            await handleReset(stub, step, await historyOnce()),
+                            await handleReset(
+                                stub,
+                                step,
+                                await historyOnce(),
+                                await reviewRows(stub.cardId),
+                            ),
                         );
                         break;
                     case "ankiDue":

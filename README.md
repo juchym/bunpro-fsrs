@@ -95,8 +95,9 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
   in wrap-up: when a review page opens here, the script reads the misses Bunpro counts
   for the item from the page's own list and sends the Agains Anki doesn't have, one
   each, so finishing the wrap-up here then sends its Good. Misses elsewhere reach
-  Anki only once a review page opens here (or, after the wrap-up is passed, as one
-  Again from the history), and Anki has to be reachable then.
+  Anki within a few minutes while a bunpro.jp tab is open (a sync waits until the item
+  has been unchanged for 2 minutes), or when a review page opens; Anki has to be
+  reachable then. After the wrap-up is passed they come as one Again from the history.
 - **Items mid-wrap-up are left alone.** While Bunpro counts misses for an item that
   haven't been closed by a passed wrap-up (also if you left the wrap-up unfinished), syncing
   doesn't move it; it follows Anki again once the wrap-up is passed.

@@ -139,8 +139,10 @@ export function detect(input: DetectInput): Plan {
     // if the user left it unfinished): the user is answering it, and moving
     // it now would break Bunpro's re-ask. It's due on Bunpro anyway; once the
     // wrap-up is passed the answer reaches Anki, and the next check follows
-    // Anki again.
+    // Anki again. Its misses reach Anki meanwhile, once settled: a miss given
+    // here is counted by Bunpro a moment before it is queued here.
     if (review.pendingMisses > 0) {
+        if (!settling) steps.push({ kind: "unheardMisses", review });
         steps.push({ kind: "inStep" });
         return { kind: "steps", steps };
     }

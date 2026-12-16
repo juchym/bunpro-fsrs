@@ -4,8 +4,9 @@
  */
 import { anki } from "@/anki/connect";
 import {
-    ankiAnswersSince,
+    answersSince,
     countsOf,
+    type ReviewRow,
     type Stub,
     writeCounts,
 } from "@/anki/stubs";
@@ -23,6 +24,7 @@ import type {
     RecordCounts,
     ReviewReplaced,
 } from "./events";
+import { unpairedEntries } from "./pairing";
 import { formatDay, repark } from "./repark";
 
 /** Something to tell the user now. */
@@ -64,35 +66,32 @@ export const handleCounts = (stub: Stub, event: RecordCounts): Promise<void> =>
  * Each carries Bunpro's state, so the counts written are Bunpro's exact ones;
  * the last one tells how many answers they stand for.
  *
- * The newest of them are in Bunpro's history, each as given. Older ones
+ * The newest of them are in Bunpro's history, each as given: the entries
+ * Anki's log has no answer for (pairing.ts) are the ones the stub lacks, which
+ * may not be the newest if the item was also answered here. Older ones
  * aren't, and are told by the totals alone, as one answer (missed if more
  * misses were counted than the history has), placed first as the oldest: a
  * few ms before the oldest history answer (or before now, if none was taken).
  * Within one hour the history lists misses before correct answers, so a miss
  * and a correct answer of the same hour may be queued in the wrong order.
  *
- * `openMisses`: the Agains Anki already has for the attempt open when the stub
- * last got an answer (a miss heard here, or sent from the review page's
- * list). The oldest found answer closes that attempt, so if it is an Again it
- * is dropped: Anki has it.
+ * `rows` are the card's review-log rows. Their Agains at the end are the ones
+ * Anki already has for the attempt open when the stub last got an answer (a
+ * miss heard here, or sent from the review page's list). The oldest found
+ * answer closes that attempt, so if it is an Again it is dropped: Anki has it.
  */
 export async function handleFoundAnswers(
     event: FoundAnswers,
     history: readonly HistoryEntry[],
-    openMisses: number,
+    rows: readonly ReviewRow[],
 ): Promise<void> {
     const { reviewId, misses, answered, review } = event;
-    // The history is newest first, and the stub lacks the newest `answered`.
-    // Known gap (accepted 2026-12-15): this assumes every answer newer than
-    // the gap's start is one the stub lacks. If the item was also answered
-    // in this browser since the last sync, that answer is already in Anki
-    // and raised the counts, so the gap stays the same, but the newest
-    // history entry is the browser's: its grade is sent again, and the other
-    // device's never. Hours are rounded, so nothing tells them apart. It
-    // needs one item answered in two places between syncs.
-    const taken = history
-        .filter((entry) => entry.reviewId === reviewId)
-        .slice(0, answered);
+    // The history is newest first; the stub lacks `answered` of the entries
+    // Anki has no answer for.
+    const taken = unpairedEntries(
+        history.filter((entry) => entry.reviewId === reviewId),
+        rows,
+    ).slice(0, answered);
     const takenMisses = taken.filter((entry) => !entry.correct).length;
     const queued: { grade: 1 | 3; hour?: number }[] = [];
     if (taken.length < answered && misses > takenMisses)
@@ -102,7 +101,8 @@ export async function handleFoundAnswers(
         if (!correct) queued.push({ grade: 1, hour });
         queued.push({ grade: 3, hour });
     }
-    if (openMisses > 0 && queued[0]?.grade === 1) queued.shift();
+    const { open } = answersSince(rows, 0);
+    if (open > 0 && queued[0]?.grade === 1) queued.shift();
     // Inferred answers are older than every history entry: they take the ms
     // just before the oldest taken hour (or before now), in their order.
     const inferred = queued.filter(({ hour }) => hour === undefined).length;
@@ -127,7 +127,7 @@ export async function handleFoundAnswers(
 
 /**
  * Answers given on Bunpro since it reset the item, which Anki hasn't heard.
- * Bunpro's counts are of the answers since the reset. Anki's review log tells
+ * Bunpro's counts are of the answers since the reset. Anki's review log (`rows`) tells
  * which of them it has (heard live in a browser): each closed answer ends in
  * a Good, a miss in an Again before it. The rest are queued as found answers;
  * with none left, the counts are only recorded. Only the rows since the reset
@@ -139,13 +139,11 @@ export async function handleReset(
     stub: Stub,
     event: BunproReset,
     history: readonly HistoryEntry[],
+    rows: readonly ReviewRow[],
 ): Promise<Notice> {
     const { review } = event;
     const counts = countsOf(review);
-    const { goods, missedGoods, open } = await ankiAnswersSince(
-        stub.cardId,
-        event.startedAt,
-    );
+    const { goods, missedGoods } = answersSince(rows, event.startedAt);
     const answered = counts.studied - goods;
     if (answered > 0)
         await handleFoundAnswers(
@@ -157,7 +155,7 @@ export async function handleReset(
                 review,
             },
             history,
-            open,
+            rows.filter((row) => row.id >= event.startedAt),
         );
     else await writeCounts(stub.noteId, counts);
     return {

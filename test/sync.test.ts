@@ -19,6 +19,8 @@ import {
     stub,
     world,
 } from "./fakes/world";
+import { SETTLE_MS } from "@/bridge/detect";
+
 import { load, texts } from "./load";
 
 let t: Awaited<ReturnType<typeof load>>;
@@ -199,7 +201,7 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
         const relearning = { queue: 1, due: step, next: NOW - H };
 
         it("leaves an item with misses Bunpro hasn't closed, then follows Anki once the wrap-up is passed", async () => {
-            setup([{ gp: 9, ...relearning, misses: 1 }]);
+            setup([{ gp: 9, ...relearning, misses: 1, updated: NOW }]);
             await t.full();
             expect(world().bunpro).toEqual([]);
             expect(world().refreshes).toBe(0);
@@ -490,6 +492,55 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 expect(waiting[i]).not.toHaveProperty("found");
         });
 
+        describe("with an answer given here as well", () => {
+            /** The stub recorded one answer given here (11/1); Bunpro has 12/2. */
+            const alsoHere = (gp: number) => {
+                setup([
+                    {
+                        gp,
+                        studied: 12,
+                        acc: 83,
+                        counts: "11/1",
+                        due: DAY0 + 3,
+                        next: NOW + 3 * D,
+                    },
+                ]);
+                // The live Good, taken in the hour it was given.
+                world().reviewLog.push({ cardId: gp * 100, id: NOW, ease: 3 });
+                world().refuse.add(gp * 100);
+            };
+            const hour = Math.floor(NOW / H) * H;
+
+            it("sends the miss given elsewhere, dated at its own hour", async () => {
+                alsoHere(20);
+                answeredElsewhere(20, 0, true);
+                answeredElsewhere(20, 2, false);
+                await t.full();
+                expect(
+                    (await t.loadAnswers()).map(({ at, grade }) => ({
+                        at,
+                        grade,
+                    })),
+                ).toEqual([
+                    { at: hour - 2 * H, grade: 1 },
+                    { at: hour - 2 * H + 1, grade: 3 },
+                ]);
+            });
+
+            it("sends a pass given elsewhere, not the one given here again", async () => {
+                alsoHere(20);
+                answeredElsewhere(20, 0, true);
+                answeredElsewhere(20, 2, true);
+                await t.full();
+                expect(
+                    (await t.loadAnswers()).map(({ at, grade }) => ({
+                        at,
+                        grade,
+                    })),
+                ).toEqual([{ at: hour - 2 * H, grade: 3 }]);
+            });
+        });
+
         it("takes only the newest answers the stub lacks, of its own review", async () => {
             elsewhere(20, 11, 1);
             answeredElsewhere(20, 3, false);
@@ -612,6 +663,90 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 elsewhere(20, 11, 1);
                 answeredElsewhere(20, 1, true);
                 logged(1);
+                await t.full();
+                expect(answers()).toEqual(["answer 2000 3"]);
+            });
+        });
+
+        describe("misses given elsewhere, still in wrap-up", () => {
+            /** An item with 2 misses in wrap-up, last changed `ago` ms ago; the stub's log ends in `eases`. */
+            const inWrapup = (ago: number, ...eases: number[]) => {
+                setup([
+                    {
+                        gp: 20,
+                        misses: 2,
+                        updated: NOW - ago,
+                        due: DAY0 + 3,
+                        next: NOW - H,
+                    },
+                ]);
+                eases.forEach((ease, i) =>
+                    world().reviewLog.push({
+                        cardId: 2000,
+                        id: NOW - 100 + i,
+                        ease,
+                    }),
+                );
+            };
+            const wrapupNotices = () =>
+                world().notices.filter((n) => n.text.includes("wrap-up"));
+
+            it("sends an Again for each, tells once, and leaves the item", async () => {
+                inWrapup(SETTLE_MS, 3);
+                await t.full();
+                expect(answers()).toEqual(["answer 2000 1", "answer 2000 1"]);
+                expect(wrapupNotices()).toHaveLength(1);
+                expect(world().bunpro).toEqual([]);
+            });
+
+            it("dates them at the last change, a ms apart", async () => {
+                inWrapup(SETTLE_MS, 3);
+                world().refuse.add(2000);
+                await t.full();
+                expect(
+                    (await t.loadAnswers()).map(({ at, grade }) => ({
+                        at,
+                        grade,
+                    })),
+                ).toEqual([
+                    { at: NOW - SETTLE_MS - 1, grade: 1 },
+                    { at: NOW - SETTLE_MS, grade: 1 },
+                ]);
+            });
+
+            it("waits until the item has been unchanged for a while", async () => {
+                inWrapup(SETTLE_MS - 1, 3);
+                await t.full();
+                expect(answers()).toEqual([]);
+                review(20).updated = NOW - SETTLE_MS;
+                await t.full();
+                expect(answers()).toEqual(["answer 2000 1", "answer 2000 1"]);
+            });
+
+            it("sends nothing for misses Anki heard live", async () => {
+                inWrapup(SETTLE_MS, 3, 1, 1);
+                await t.full();
+                expect(answers()).toEqual([]);
+            });
+
+            it("doesn't send them again at the next sync", async () => {
+                inWrapup(SETTLE_MS, 3);
+                await t.full();
+                await t.full();
+                expect(answers()).toEqual(["answer 2000 1", "answer 2000 1"]);
+            });
+
+            it("sends only the Good for a wrap-up passed elsewhere afterwards", async () => {
+                inWrapup(SETTLE_MS, 3);
+                await t.full();
+                Object.assign(review(20), {
+                    misses: 0,
+                    studied: 11,
+                    acc: 81,
+                    updated: NOW - SETTLE_MS,
+                });
+                answeredElsewhere(20, 1, false);
+                world().anki.length = 0;
                 await t.full();
                 expect(answers()).toEqual(["answer 2000 3"]);
             });
@@ -1193,6 +1328,15 @@ describe("an item reset on Bunpro", () => {
         world().reviewLog.push({ cardId: 10900, id: STARTED - 1, ease: 1 });
         await t.full();
         expect(answers()).toEqual(["answer 10900 1", "answer 10900 3"]);
+    });
+
+    it("drops the Again of a miss heard here since the reset, as its wrap-up was passed elsewhere", async () => {
+        reset(113, 1, 0);
+        answeredElsewhere(113, 1, false);
+        world().reviewLog.push({ cardId: 11300, id: STARTED + 1, ease: 1 });
+        await t.full();
+        expect(answers()).toEqual(["answer 11300 3"]);
+        expect(world().anki).toContain("counts 11301 1/1");
     });
 
     it("works out a miss since the reset from the counts when the history lacks it", async () => {

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- A miss given on another device is no longer lost when the item was also answered here
+  before the next sync. Before, the sync took the newest answer in Bunpro's history for
+  the one it lacked, which was the one given here, and sent its grade again. Now the
+  history is matched against Anki's review log.
+- Misses given elsewhere during a wrap-up now reach Anki at the next sync (once the item
+  has been unchanged for 2 minutes), not only when a review page opens here.
 - Deleting a stub in Anki while a sync runs no longer makes that sync fail.
 - An item in the middle of its wrap-up on Bunpro (a miss given, the re-ask not passed
   yet, also if left unfinished) is no longer moved by a sync. Before, a relearning step

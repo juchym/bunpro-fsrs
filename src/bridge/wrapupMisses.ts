@@ -16,9 +16,14 @@
  * Known gap: if Anki can't be reached when the page loads, these misses aren't
  * queued, and a later sync finds one Again for the attempt from the history.
  */
-import { findStubByReviewId, reviewEases, trailingAgains } from "@/anki/stubs";
+import {
+    findStubByReviewId,
+    reviewEases,
+    trailingAgains,
+    type Stub,
+} from "@/anki/stubs";
 import type { ReviewState } from "@/bunpro/items";
-import { type AnkiLink, loadAnswers, loadLink, saveAnswer } from "@/storage";
+import { loadAnswers, loadLink, saveAnswer } from "@/storage";
 
 import { flushPending } from "./forward";
 
@@ -33,20 +38,24 @@ export async function queueWrapupMisses(
 ): Promise<void> {
     const link = loadLink();
     if (!link) return;
-    for (const review of reviews) await queueUnheard(link, review, seen);
+    for (const review of reviews) {
+        if (review.pendingMisses <= 0) continue;
+        const stub = await findStubByReviewId(link, review.id);
+        if (stub && !stub.newer) await queueUnheard(stub, review, seen);
+    }
     await flushPending();
 }
 
-/** Stores one Again for each of the review's misses that Anki hasn't heard. */
-async function queueUnheard(
-    link: AnkiLink,
+/**
+ * Stores one Again for each of the review's misses that Anki hasn't heard.
+ * Syncing uses it too, for the items it finds in wrap-up.
+ */
+export async function queueUnheard(
+    stub: Stub,
     review: ReviewState,
     seen: number,
 ): Promise<void> {
     const misses = review.pendingMisses;
-    if (misses <= 0) return;
-    const stub = await findStubByReviewId(link, review.id);
-    if (!stub || stub.newer) return;
     // Waiting answers are sent after Anki's log rows, in the order of `at`.
     const waiting = (await loadAnswers())
         .filter((a) => a.reviewId === review.id && a.at < seen)

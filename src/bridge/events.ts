@@ -95,8 +95,24 @@ export interface AnkiNew {
     review: ReviewState;
 }
 
+/**
+ * Misses given elsewhere that are still in wrap-up (`review.pendingMisses`),
+ * settled: Anki gets an Again for each it hasn't heard (wrapupMisses.ts).
+ * Part of event 1, found at a sync instead of when a review page opens.
+ */
+interface UnheardMisses {
+    kind: "unheardMisses";
+    review: ReviewState;
+}
+
 type BridgeEvent =
-    ReviewReplaced | FoundAnswers | BunproReset | AnkiDue | BunproDue | AnkiNew;
+    | ReviewReplaced
+    | FoundAnswers
+    | UnheardMisses
+    | BunproReset
+    | AnkiDue
+    | BunproDue
+    | AnkiNew;
 
 /** Something to tell the user about; `key` names it so it's reported once. */
 export interface Problem {

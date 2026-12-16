@@ -619,18 +619,6 @@ describe("Anki's review log", () => {
                 open: 0,
             });
         });
-
-        it("reads them from the card's log", async () => {
-            setup([{ gp: 1, next: null }]);
-            log(100, NOW - 1, 3);
-            log(100, NOW, 1);
-            log(100, NOW + 1, 3);
-            expect(await st.ankiAnswersSince(100, NOW)).toEqual({
-                goods: 1,
-                missedGoods: 1,
-                open: 0,
-            });
-        });
     });
 
     describe("the misses of the open attempt", () => {

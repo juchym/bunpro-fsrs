@@ -164,7 +164,8 @@ describe("due status", () => {
 });
 
 describe("an item mid-wrap-up on Bunpro", () => {
-    const open = { pendingMisses: 1 };
+    // Changed just now, so its misses aren't looked at yet (see below).
+    const open = { pendingMisses: 1, updatedAt: NOW };
     const past = iso(NOW - HOUR);
     it("is left alone though due on Bunpro and not in Anki", () => {
         expect(kinds(input({}, { ...open, nextReview: past }))).toEqual([
@@ -198,8 +199,38 @@ describe("an item mid-wrap-up on Bunpro", () => {
     });
     it("still has answers given elsewhere found", () => {
         expect(
-            kinds(input({}, { ...open, timesStudied: 5, accuracy: 80 })),
+            kinds(
+                input(
+                    {},
+                    {
+                        ...open,
+                        updatedAt: NOW - SETTLE_MS,
+                        timesStudied: 5,
+                        accuracy: 80,
+                    },
+                ),
+            ),
         ).toEqual(["found"]);
+    });
+    it("has its misses queued once it has been unchanged for a while", () => {
+        const settled = { ...open, updatedAt: NOW - SETTLE_MS };
+        expect(kinds(input({}, settled))).toEqual(["unheardMisses", "inStep"]);
+        expect(kinds(input({}, { ...settled, updatedAt: null }))).toEqual([
+            "unheardMisses",
+            "inStep",
+        ]);
+    });
+    it("has them queued after the counts are recorded, and the item still left alone", () => {
+        const stub = { ...input().stub, counts: null };
+        expect(kinds(input({ stub }, { ...open, updatedAt: null }))).toEqual([
+            "counts",
+            "unheardMisses",
+            "inStep",
+        ]);
+    });
+    it("has none queued while it is still changing", () => {
+        const recent = { ...open, updatedAt: NOW - SETTLE_MS + 1 };
+        expect(kinds(input({}, recent))).toEqual(["inStep"]);
     });
     it("is not a reason to skip the new-in-Anki branch", () => {
         const stub = { ...input().stub, queue: 0 };

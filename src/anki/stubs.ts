@@ -565,6 +565,12 @@ export async function countReviewsSince(
         .filter((review) => review.id >= at && review.ease > 0).length;
 }
 
+/** One row of a card's review log: `id` is when Anki took the answer (ms). */
+export interface ReviewRow {
+    id: number;
+    ease: number;
+}
+
 /** The eases of the card's review-log rows, oldest first (by row ID). */
 export async function reviewEases(cardId: number): Promise<number[]> {
     return (await reviewRows(cardId))
@@ -593,7 +599,7 @@ export function trailingAgains(eases: readonly number[]): number {
  * as answers; the rows may come in any order.
  */
 export function answersSince(
-    rows: readonly { id: number; ease: number }[],
+    rows: readonly ReviewRow[],
     since: number,
 ): { goods: number; missedGoods: number; open: number } {
     const eases = rows
@@ -610,18 +616,13 @@ export function answersSince(
     return { goods, missedGoods, open: trailingAgains(eases) };
 }
 
-/** The review-log rows of the card (AnkiConnect `getReviewsOfCards`). */
-const reviewRows = async (cardId: number) =>
+/** The review-log rows of the card (AnkiConnect `getReviewsOfCards`), in no set order. */
+export const reviewRows = async (cardId: number): Promise<ReviewRow[]> =>
     Object.values(
-        await anki<Record<string, { id: number; ease: number }[]>>(
-            "getReviewsOfCards",
-            { cards: [cardId] },
-        ),
+        await anki<Record<string, ReviewRow[]>>("getReviewsOfCards", {
+            cards: [cardId],
+        }),
     ).flat();
-
-/** The answers Anki has for the card since `since` (ms), see answersSince. */
-export const ankiAnswersSince = async (cardId: number, since: number) =>
-    answersSince(await reviewRows(cardId), since);
 
 /** The Agains Anki has for the attempt Bunpro hasn't closed yet. */
 export const openMisses = async (cardId: number): Promise<number> =>
