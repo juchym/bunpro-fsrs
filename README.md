@@ -147,7 +147,7 @@ Before 1.0 the stub note type's state field was called `BunproCounts`; it is now
    would not reach Anki.
 2. Close your Bunpro tabs, and Anki's Browser and editor.
 3. In Anki, Tools → Manage Note Types → the stub type → Fields: rename `BunproCounts` to
-   `BridgeState`. At the next sync, choose Upload when Anki asks for a one-way full sync.
+   `BridgeState`. A rename alone doesn't need a one-way full sync: AnkiWeb syncs it as usual.
 4. Update the script in every browser you use it in.
 
 ## Development
