@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Notices in the bottom-left corner stay until closed (a close button on each, and
+  "Dismiss all" when there are several) instead of vanishing after a few seconds. A
+  notice that is already shown isn't added again.
 - A miss given on another device is no longer lost when the item was also answered here
   before the next sync. Before, the sync took the newest answer in Bunpro's history for
   the one it lacked, which was the one given here, and sent its grade again. Now the

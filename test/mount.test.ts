@@ -81,33 +81,79 @@ describe("shadow roots", () => {
 });
 
 describe("notices", () => {
-    it("show in the corner and go after 4 s, or 10 s for a warning", async () => {
-        vi.useFakeTimers({ toFake: ["Date", "setTimeout"], now: NOW });
+    const load = async () => {
         const info = vi.spyOn(console, "info").mockImplementation(() => {});
         const { notify } =
             await vi.importActual<typeof import("@/ui/notice")>("@/ui/notice");
+        return { notify, info };
+    };
+    const root = () =>
+        document.getElementById("bunpro-fsrs-notices")?.shadowRoot;
+    const shown = () =>
+        [...(root()?.querySelectorAll(".notice") ?? [])].map(
+            (n) => `${n.className}: ${n.querySelector(".text")?.textContent}`,
+        );
+    const click = (selector: string, index = 0) =>
+        root()?.querySelectorAll<HTMLElement>(selector)[index]?.click();
+
+    it("show in the corner and stay until closed", async () => {
+        vi.useFakeTimers({ toFake: ["Date", "setTimeout"], now: NOW });
+        const { notify, info } = await load();
         notify("ok", "Synced");
         notify("warn", "Anki is closed");
         expect(info).toHaveBeenCalledWith("[bunpro-fsrs] Synced");
-        const shown = () =>
-            [
-                ...(document
-                    .getElementById("bunpro-fsrs-notices")
-                    ?.shadowRoot?.querySelectorAll(".notice") ?? []),
-            ].map((n) => `${n.className}: ${n.textContent}`);
         expect(shown()).toEqual([
             "notice ok: Synced",
             "notice warn: Anki is closed",
         ]);
-        vi.advanceTimersByTime(4000);
+        vi.advanceTimersByTime(60_000);
+        expect(shown()).toHaveLength(2);
+        const close = root()?.querySelector(".close");
+        expect(close?.getAttribute("aria-label")).toBe("Dismiss");
+        expect(close?.getAttribute("title")).toBe("Dismiss");
+
+        click(".close");
         expect(shown()).toEqual(["notice warn: Anki is closed"]);
-        vi.advanceTimersByTime(6000);
+        click(".close");
         expect(shown()).toEqual([]);
 
         // Bunpro replaced the page: a new corner.
         document.getElementById("bunpro-fsrs-notices")?.remove();
         notify("ok", "Again");
         expect(shown()).toEqual(["notice ok: Again"]);
+    });
+
+    it("show a repeat of a notice once, until it is closed", async () => {
+        const { notify } = await load();
+        notify("ok", "Synced");
+        notify("ok", "Synced");
+        expect(shown()).toEqual(["notice ok: Synced"]);
+        notify("warn", "Synced");
+        expect(shown()).toEqual(["notice ok: Synced", "notice warn: Synced"]);
+        click(".close");
+        expect(shown()).toEqual(["notice warn: Synced"]);
+        notify("ok", "Synced");
+        expect(shown()).toEqual(["notice warn: Synced", "notice ok: Synced"]);
+    });
+
+    it("offer Dismiss all from two notices on", async () => {
+        const { notify } = await load();
+        notify("ok", "One");
+        expect(root()?.querySelector(".dismiss-all")).toBeNull();
+        notify("ok", "Two");
+        notify("warn", "Three");
+        expect(root()?.querySelectorAll(".dismiss-all")).toHaveLength(1);
+
+        click(".close", 0);
+        expect(root()?.querySelector(".dismiss-all")).not.toBeNull();
+        click(".close", 0);
+        expect(root()?.querySelector(".dismiss-all")).toBeNull();
+        expect(shown()).toEqual(["notice warn: Three"]);
+
+        notify("ok", "Four");
+        click(".dismiss-all");
+        expect(shown()).toEqual([]);
+        expect(root()?.querySelector(".dismiss-all")).toBeNull();
     });
 
     it("only log before the page has a body", async () => {
