@@ -1,0 +1,457 @@
+{
+  "anki": "26.11",
+  "default": [
+    {
+      "name": "good once",
+      "answers": [
+        {
+          "day": 0,
+          "grade": 3
+        }
+      ],
+      "stability": 2.30649995803833,
+      "difficulty": 2.1181039810180664
+    },
+    {
+      "name": "again once",
+      "answers": [
+        {
+          "day": 0,
+          "grade": 1
+        }
+      ],
+      "stability": 0.21199999749660492,
+      "difficulty": 6.413300037384033
+    },
+    {
+      "name": "lesson (again, good same day)",
+      "answers": [
+        {
+          "day": 0,
+          "grade": 1
+        },
+        {
+          "day": 0,
+          "grade": 3
+        }
+      ],
+      "stability": 0.24668918550014496,
+      "difficulty": 6.4021148681640625
+    },
+    {
+      "name": "lesson then goods",
+      "answers": [
+        {
+          "day": 0,
+          "grade": 1
+        },
+        {
+          "day": 0,
+          "grade": 3
+        },
+        {
+          "day": 1,
+          "grade": 3
+        },
+        {
+          "day": 4,
+          "grade": 3
+        },
+        {
+          "day": 12,
+          "grade": 3
+        }
+      ],
+      "stability": 21.917715072631836,
+      "difficulty": 6.368627071380615
+    },
+    {
+      "name": "lesson, lapse with same-day wrap-up",
+      "answers": [
+        {
+          "day": 0,
+          "grade": 1
+        },
+        {
+          "day": 0,
+          "grade": 3
+        },
+        {
+          "day": 1,
+          "grade": 3
+        },
+        {
+          "day": 6,
+          "grade": 1
+        },
+        {
+          "day": 6,
+          "grade": 3
+        },
+        {
+          "day": 8,
+          "grade": 3
+        }
+      ],
+      "stability": 2.3121488094329834,
+      "difficulty": 8.77182674407959
+    },
+    {
+      "name": "two lesson misses",
+      "answers": [
+        {
+          "day": 0,
+          "grade": 1
+        },
+        {
+          "day": 0,
+          "grade": 1
+        },
+        {
+          "day": 0,
+          "grade": 1
+        },
+        {
+          "day": 0,
+          "grade": 3
+        },
+        {
+          "day": 2,
+          "grade": 3
+        }
+      ],
+      "stability": 0.343292236328125,
+      "difficulty": 9.564154624938965
+    },
+    {
+      "name": "long gaps",
+      "answers": [
+        {
+          "day": 0,
+          "grade": 3
+        },
+        {
+          "day": 30,
+          "grade": 3
+        },
+        {
+          "day": 230,
+          "grade": 3
+        }
+      ],
+      "stability": 293.2615966796875,
+      "difficulty": 2.1043312549591064
+    },
+    {
+      "name": "same-day goods",
+      "answers": [
+        {
+          "day": 0,
+          "grade": 3
+        },
+        {
+          "day": 0,
+          "grade": 3
+        },
+        {
+          "day": 0,
+          "grade": 3
+        }
+      ],
+      "stability": 2.30649995803833,
+      "difficulty": 2.1043312549591064
+    },
+    {
+      "name": "late lapse, two wrap-up misses",
+      "answers": [
+        {
+          "day": 0,
+          "grade": 3
+        },
+        {
+          "day": 10,
+          "grade": 3
+        },
+        {
+          "day": 70,
+          "grade": 1
+        },
+        {
+          "day": 70,
+          "grade": 1
+        },
+        {
+          "day": 70,
+          "grade": 3
+        }
+      ],
+      "stability": 0.9024233222007751,
+      "difficulty": 9.114175796508789
+    },
+    {
+      "name": "spike history",
+      "answers": [
+        {
+          "day": 0,
+          "grade": 1
+        },
+        {
+          "day": 0,
+          "grade": 3
+        },
+        {
+          "day": 3,
+          "grade": 3
+        },
+        {
+          "day": 10,
+          "grade": 3
+        },
+        {
+          "day": 18,
+          "grade": 1
+        },
+        {
+          "day": 18,
+          "grade": 3
+        },
+        {
+          "day": 21,
+          "grade": 3
+        }
+      ],
+      "stability": 4.214888572692871,
+      "difficulty": 8.768165588378906
+    }
+  ],
+  "custom": {
+    "params": [
+      0.4, 1.8, 4.5, 15.0, 7.0, 0.6, 2.0, 0.01, 1.5, 0.2, 1.1, 1.8, 0.08, 0.3,
+      1.9, 0.5, 2.2, 0.4, 0.15, 0.1, 0.3
+    ],
+    "cases": [
+      {
+        "name": "good once",
+        "answers": [
+          {
+            "day": 0,
+            "grade": 3
+          }
+        ],
+        "stability": 4.5,
+        "difficulty": 4.679883003234863
+      },
+      {
+        "name": "again once",
+        "answers": [
+          {
+            "day": 0,
+            "grade": 1
+          }
+        ],
+        "stability": 0.4000000059604645,
+        "difficulty": 7.0
+      },
+      {
+        "name": "lesson (again, good same day)",
+        "answers": [
+          {
+            "day": 0,
+            "grade": 1
+          },
+          {
+            "day": 0,
+            "grade": 3
+          }
+        ],
+        "stability": 0.4654914438724518,
+        "difficulty": 6.949503421783447
+      },
+      {
+        "name": "lesson then goods",
+        "answers": [
+          {
+            "day": 0,
+            "grade": 1
+          },
+          {
+            "day": 0,
+            "grade": 3
+          },
+          {
+            "day": 1,
+            "grade": 3
+          },
+          {
+            "day": 4,
+            "grade": 3
+          },
+          {
+            "day": 12,
+            "grade": 3
+          }
+        ],
+        "stability": 19.169179916381836,
+        "difficulty": 6.801023960113525
+      },
+      {
+        "name": "lesson, lapse with same-day wrap-up",
+        "answers": [
+          {
+            "day": 0,
+            "grade": 1
+          },
+          {
+            "day": 0,
+            "grade": 3
+          },
+          {
+            "day": 1,
+            "grade": 3
+          },
+          {
+            "day": 6,
+            "grade": 1
+          },
+          {
+            "day": 6,
+            "grade": 3
+          },
+          {
+            "day": 8,
+            "grade": 3
+          }
+        ],
+        "stability": 3.6273086071014404,
+        "difficulty": 8.089583396911621
+      },
+      {
+        "name": "two lesson misses",
+        "answers": [
+          {
+            "day": 0,
+            "grade": 1
+          },
+          {
+            "day": 0,
+            "grade": 1
+          },
+          {
+            "day": 0,
+            "grade": 1
+          },
+          {
+            "day": 0,
+            "grade": 3
+          },
+          {
+            "day": 2,
+            "grade": 3
+          }
+        ],
+        "stability": 1.4235045909881592,
+        "difficulty": 8.828083992004395
+      },
+      {
+        "name": "long gaps",
+        "answers": [
+          {
+            "day": 0,
+            "grade": 3
+          },
+          {
+            "day": 30,
+            "grade": 3
+          },
+          {
+            "day": 230,
+            "grade": 3
+          }
+        ],
+        "stability": 254.3450164794922,
+        "difficulty": 4.625565528869629
+      },
+      {
+        "name": "same-day goods",
+        "answers": [
+          {
+            "day": 0,
+            "grade": 3
+          },
+          {
+            "day": 0,
+            "grade": 3
+          },
+          {
+            "day": 0,
+            "grade": 3
+          }
+        ],
+        "stability": 4.5,
+        "difficulty": 4.625565528869629
+      },
+      {
+        "name": "late lapse, two wrap-up misses",
+        "answers": [
+          {
+            "day": 0,
+            "grade": 3
+          },
+          {
+            "day": 10,
+            "grade": 3
+          },
+          {
+            "day": 70,
+            "grade": 1
+          },
+          {
+            "day": 70,
+            "grade": 1
+          },
+          {
+            "day": 70,
+            "grade": 3
+          }
+        ],
+        "stability": 1.6023818254470825,
+        "difficulty": 8.194564819335938
+      },
+      {
+        "name": "spike history",
+        "answers": [
+          {
+            "day": 0,
+            "grade": 1
+          },
+          {
+            "day": 0,
+            "grade": 3
+          },
+          {
+            "day": 3,
+            "grade": 3
+          },
+          {
+            "day": 10,
+            "grade": 3
+          },
+          {
+            "day": 18,
+            "grade": 1
+          },
+          {
+            "day": 18,
+            "grade": 3
+          },
+          {
+            "day": 21,
+            "grade": 3
+          }
+        ],
+        "stability": 5.8702921867370605,
+        "difficulty": 8.062905311584473
+      }
+    ]
+  }
+}
