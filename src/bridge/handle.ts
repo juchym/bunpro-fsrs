@@ -167,8 +167,9 @@ export async function handleFoundAnswers(
                   }
                 : { sent: 0, left: olderCount, grades: olderGrades, missed };
         const entries = leftOf(source);
+        const given = sent.filter((entry) => sourceOf(entry) === source);
         return {
-            sent: sent.filter((entry) => sourceOf(entry) === source).length,
+            sent: given.length,
             left: entries.length,
             grades:
                 entries.length > 0
@@ -176,6 +177,10 @@ export async function handleFoundAnswers(
                           .reverse()
                           .flatMap(({ correct }) => (correct ? [3] : [1, 3]))
                     : sentGrades(source),
+            // Not derived from the grades: Anki may already have an Again.
+            reviews: [...(given.length > 0 ? given : entries)]
+                .reverse()
+                .map(({ correct }) => correct),
         };
     };
     const oldest = taken.at(-1)?.hour ?? Date.now();

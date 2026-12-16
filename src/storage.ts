@@ -111,6 +111,11 @@ const FoundPartSchema = z.object({
     left: z.number(),
     /** The answers sent (or that would be, if its switch is off) as grades, in order: a miss is Again, then Good. */
     grades: z.array(GradeSchema),
+    /**
+     * For the reviews of a history list: whether each was answered correctly,
+     * oldest first (lacking in answers stored before it was added).
+     */
+    reviews: z.optional(z.array(z.boolean())),
     /** For the older reviews: how many were misses (lacking in answers stored before it was added). */
     missed: z.optional(z.number()),
 });

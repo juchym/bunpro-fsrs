@@ -75,11 +75,10 @@ describe("misses given elsewhere, still in wrap-up", () => {
             "counts 7001 10/1",
         ]);
         expect(notices()).toEqual([
-            expect.stringMatching(
-                /^gp70: 2 misses from another device \(still in wrap-up\) sent to Anki \(Again ×2\); exact times unknown\. Again → relearning/,
-            ),
+            "gp70: Recovered 2 misses still in wrap-up on another device; their exact times unknown. Sent 2 answers not yet in Anki (Again, Again).",
+            expect.stringMatching(/^gp70: Again → relearning/),
         ]);
-        expect(world().notices.map((n) => n.kind)).toEqual(["ok"]);
+        expect(world().notices.map((n) => n.kind)).toEqual(["ok", "ok"]);
         expect(await t.loadAnswers()).toEqual([]);
     });
 
@@ -141,9 +140,8 @@ describe("misses given elsewhere, still in wrap-up", () => {
         waiting(73, 3);
         await pageLoads(record(73, 1));
         expect(notices()).toEqual([
-            expect.stringContaining(
-                "gp73: a miss from another device (still in wrap-up) sent to Anki (Again); exact times unknown. ",
-            ),
+            "gp73: Recovered 1 miss still in wrap-up on another device; its exact time unknown. Sent 1 answer not yet in Anki (Again).",
+            expect.stringMatching(/^gp73: Again → /),
         ]);
     });
 
@@ -155,8 +153,12 @@ describe("misses given elsewhere, still in wrap-up", () => {
         await pageLoads(record(74, 1));
         expect(world().notices).toEqual([
             {
+                kind: "ok",
+                text: "gp74: Recovered 1 miss still in wrap-up on another device; its exact time unknown. Sent 1 answer not yet in Anki (Again).",
+            },
+            {
                 kind: "warn",
-                text: "gp74: a miss from another device (still in wrap-up) sent to Anki (Again); exact times unknown. Again sent to Anki, but couldn't follow it on Bunpro: AnkiError: AnkiConnect cards.get: no such card",
+                text: "gp74: Again sent to Anki, but couldn't follow it on Bunpro: AnkiError: AnkiConnect cards.get: no such card",
             },
         ]);
     });

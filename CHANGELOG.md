@@ -4,11 +4,12 @@
 
 - Answers given elsewhere are told in one notice for each source they were recovered
   from (the last 24 hours, the last session, older than 24 hours): the reviews
-  recovered from Bunpro, the answers sent to Anki with their grades, and what that
-  source loses. Reviews older than 24 hours say how many were misses ("about" that many
-  past 100 reviews of an item) and that their times, order and number of repeated
-  misses are unknown. A source whose Experiments switch is off is told as detected and
-  ignored. The notice for misses still in a wrap-up says their exact times are unknown.
+  recovered from Bunpro (Correct or Missed), what that source loses (exact times,
+  repeated misses), and the answers sent to Anki with their grades. Reviews older than
+  24 hours say how many were Missed, and past 100 reviews of an item that the count
+  may not be accurate. A source whose Experiments switch is off is told as detected
+  and ignored. The notice for misses still in a wrap-up says their exact times are
+  unknown. How the Bunpro item followed Anki is a notice of its own after these.
   The fourth Experiments switch is now called "Recover answers older than 24 hours".
 - Long sync notices show the first three items and say how many more; the full list
   is in the browser console.

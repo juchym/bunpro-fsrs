@@ -83,26 +83,28 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
     browser if most of your answers would be late.
 
 - **Answers from elsewhere are sent as given** if they're in Bunpro's history, which
-  covers the last 24 hours and the last session. Notices count what is recovered from
-  Bunpro in _reviews_ (one step of an item's review count, a miss and its wrap-up pass
-  included) and what is sent to Anki in _answers_ (one grade each). Each review in the
+  covers the last 24 hours and the last session. Notices call what is recovered from
+  Bunpro _reviews_, Correct or Missed (one step of an item's review count, a miss and
+  its wrap-up pass included), and what is sent to Anki _answers_ (one grade each: Again,
+  Good). Each review in the
   history reaches Anki as its own answers: a miss as Again, then Good for its wrap-up,
   as in the browser. Within one hour the history lists misses before correct answers,
   so a miss and a correct answer from the same hour may reach Anki in the wrong order.
   Older reviews aren't in the history: they are recovered from Bunpro's review
   statistics (the item's totals), and reach Anki as one review (Again, then Good if any
   was a miss; Good otherwise). Their misses are worked out as reviews × (1 − accuracy),
-  exact up to 100 reviews of an item; past that the notice says "about" (or "probably
-  none"). Reviews older than 24 hours from a session that isn't your last one are
+  exact up to 100 reviews of an item; past that the notice says the Missed count may
+  not be accurate. Reviews older than 24 hours from a session that isn't your last one are
   recovered this way too, even if that session ended within the 24 hours.
 - **One notice per source.** What is recovered from elsewhere is told by where it came
-  from (the last 24 hours, the last session, older than 24 hours): the reviews, the
-  answers sent to Anki with their grades, and what that source loses. The history
-  sources lose exact times and repeated misses. Reviews older than 24 hours say how
-  many were misses (about that many past 100 reviews of an item), and that their times,
-  order and number of repeated misses are unknown. A source whose switch is off is told
-  as "detected", with what it would have sent, and "Ignored". Misses still in a
-  wrap-up say their exact times are unknown.
+  from (the last 24 hours, the last session, older than 24 hours): the reviews found
+  (Correct or Missed; counts when there are more than three), what that source loses
+  (exact times and repeated misses; for older reviews also their order), and, as its
+  own sentence, the answers sent to Anki with their grades, "not yet in Anki". Past 100
+  reviews of an item the older notice adds that its Missed count may not be accurate. A
+  source whose switch is off is told as "Detected" with "Ignored". Misses still in a
+  wrap-up say their exact times are unknown. How the Bunpro item followed Anki is a
+  separate notice after these.
 - **Each way of recovering answers has a switch under Experiments in Settings, all
   on:** "Recover answers from unfinished wrap-ups", "…from the last session", "…from the
   last 24 hours" and "Recover answers older than 24 hours". Turning one off means those answers aren't
