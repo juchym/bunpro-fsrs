@@ -82,24 +82,55 @@ export interface ReviewState {
     updatedAt: number | null;
 }
 
-const HydrateResponse = z.object({
-    data: z.array(
-        z.object({
-            id: z.string(),
-            attributes: z.object({
-                reviewable_type: z.string(),
-                reviewable_id: z.number(),
-                streak: z.number(),
-                next_review: z.nullable(z.string()),
-                times_studied: z.nullish(z.number()),
-                accuracy: z.nullish(z.number()),
-                is_recurring_mastered: z.nullish(z.boolean()),
-                complete: z.nullish(z.boolean()),
-                updated_at: z.nullish(z.string()),
-            }),
-        }),
-    ),
+/** A review record as Bunpro sends it (`data` of hydrate, `quiz_index`'s lists). */
+export const ReviewRecord = z.object({
+    id: z.string(),
+    attributes: z.object({
+        reviewable_type: z.string(),
+        reviewable_id: z.number(),
+        streak: z.number(),
+        next_review: z.nullable(z.string()),
+        times_studied: z.nullish(z.number()),
+        accuracy: z.nullish(z.number()),
+        is_recurring_mastered: z.nullish(z.boolean()),
+        complete: z.nullish(z.boolean()),
+        updated_at: z.nullish(z.string()),
+        review_misses: z.nullish(z.number()),
+    }),
 });
+
+const HydrateResponse = z.object({ data: z.array(ReviewRecord) });
+
+/** A review with its wrong answers Bunpro hasn't closed with a passed wrap-up yet. */
+export interface ReadReview {
+    review: ReviewState;
+    /** `review_misses`: 0 once the wrap-up is passed. */
+    misses: number;
+}
+
+/** The record's review, or null if it isn't one of a reviewable type or isn't in the user's reviews. */
+export function readReview(
+    record: z.infer<typeof ReviewRecord>,
+): ReadReview | null {
+    const a = record.attributes;
+    if (!isReviewableType(a.reviewable_type)) return null;
+    // "Remove from reviews" keeps the record with complete: false
+    // (stage 0, no next review); Bunpro's own counts skip those too.
+    if (a.complete === false) return null;
+    return {
+        review: {
+            id: Number(record.id),
+            item: { type: a.reviewable_type, id: a.reviewable_id },
+            streak: a.streak,
+            nextReview: a.next_review,
+            timesStudied: a.times_studied ?? 0,
+            accuracy: a.accuracy ?? 100,
+            recurringMastered: a.is_recurring_mastered ?? false,
+            updatedAt: a.updated_at ? Date.parse(a.updated_at) : null,
+        },
+        misses: a.review_misses ?? 0,
+    };
+}
 
 /** The user's review of an item, or null if it isn't in their reviews. */
 export async function fetchReview(item: Item): Promise<ReviewState | null> {
@@ -134,23 +165,9 @@ export async function fetchReviewsFor(
         }
         const wanted = new Set(chunk.map(itemKey));
         for (const record of parsed.data.data) {
-            const a = record.attributes;
-            if (!isReviewableType(a.reviewable_type)) continue;
-            const item = { type: a.reviewable_type, id: a.reviewable_id };
-            if (!wanted.has(itemKey(item))) continue;
-            // "Remove from reviews" keeps the record with complete: false
-            // (stage 0, no next review); Bunpro's own counts skip those too.
-            if (a.complete === false) continue;
-            out.push({
-                id: Number(record.id),
-                item,
-                streak: a.streak,
-                nextReview: a.next_review,
-                timesStudied: a.times_studied ?? 0,
-                accuracy: a.accuracy ?? 100,
-                recurringMastered: a.is_recurring_mastered ?? false,
-                updatedAt: a.updated_at ? Date.parse(a.updated_at) : null,
-            });
+            const read = readReview(record);
+            if (read && wanted.has(itemKey(read.review.item)))
+                out.push(read.review);
         }
     }
     return out;

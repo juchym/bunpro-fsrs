@@ -121,6 +121,11 @@ const StoredAnswerSchema = z.object({
     found: z.optional(
         z.object({ answered: z.number(), fromHistory: z.number() }),
     ),
+    /**
+     * For the last of the misses given elsewhere that the review page's
+     * quiz_index showed still in wrap-up: how many Agains they are.
+     */
+    wrapup: z.optional(z.object({ misses: z.number() })),
 });
 /** An answer not yet taken by Anki (see forwardAnswer). */
 export type StoredAnswer = Omit<z.infer<typeof StoredAnswerSchema>, "v">;

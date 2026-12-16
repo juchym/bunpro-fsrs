@@ -1,0 +1,73 @@
+/**
+ * Misses given elsewhere that are still in wrap-up. Bunpro counts every wrong
+ * answer an item waits for its wrap-up with (`review_misses`); the review page
+ * lists those items when it opens (answers.ts watchPendingReviews). Each miss
+ * Anki doesn't have yet is queued as an Again, so FSRS hears every one: a
+ * wrap-up passed here would otherwise reach Anki as Good only, and later syncing
+ * can't tell, as the counts the browser writes already match Bunpro's.
+ *
+ * The count is as of the moment the page's list was seen (`seen`). The task
+ * may wait for the lock for a long time, and meanwhile the user may answer
+ * here: that answer is stored at once, and must not count, nor be sent before
+ * the misses. So nothing is flushed first: the misses heard are the Agains
+ * at the end of Anki's log and of the answers waiting from before `seen`; the
+ * ones queued are dated at the last miss, so they sort before any later answer.
+ *
+ * Known gap: if Anki can't be reached when the page loads, these misses aren't
+ * queued, and a later sync finds one Again for the attempt from the history.
+ */
+import { findStubByReviewId, reviewEases, trailingAgains } from "@/anki/stubs";
+import type { ReadReview } from "@/bunpro/items";
+import { type AnkiLink, loadAnswers, loadLink, saveAnswer } from "@/storage";
+
+import { flushPending } from "./forward";
+
+/**
+ * Queues the Agains Anki lacks for these reviews, and sends the waiting
+ * answers. `seen` is when the page's list arrived (ms). Call it under the
+ * lock (forward.ts enqueue).
+ */
+export async function queueWrapupMisses(
+    reviews: ReadReview[],
+    seen: number,
+): Promise<void> {
+    const link = loadLink();
+    if (!link) return;
+    for (const read of reviews) await queueUnheard(link, read, seen);
+    await flushPending();
+}
+
+/** Stores one Again for each of the review's misses that Anki hasn't heard. */
+async function queueUnheard(
+    link: AnkiLink,
+    { review, misses }: ReadReview,
+    seen: number,
+): Promise<void> {
+    if (misses <= 0) return;
+    const stub = await findStubByReviewId(link, review.id);
+    if (!stub || stub.newer) return;
+    // Waiting answers are sent after Anki's log rows, in the order of `at`.
+    const waiting = (await loadAnswers())
+        .filter((a) => a.reviewId === review.id && a.at < seen)
+        .map((a) => a.grade);
+    const heard = trailingAgains([
+        ...(await reviewEases(stub.cardId)),
+        ...waiting,
+    ]);
+    const unheard = misses - heard;
+    if (unheard <= 0) return;
+    // Bunpro changes nothing else during the wrap-up, so `updatedAt` is the
+    // last miss; the older ones are placed a ms apart before it.
+    const last = review.updatedAt ?? Date.now();
+    await Promise.all(
+        Array.from({ length: unheard }, (_, i) =>
+            saveAnswer({
+                reviewId: review.id,
+                grade: 1,
+                at: last - (unheard - 1 - i),
+                review,
+                ...(i === unheard - 1 ? { wrapup: { misses: unheard } } : {}),
+            }),
+        ),
+    );
+}

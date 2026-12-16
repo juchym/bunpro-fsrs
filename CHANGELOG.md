@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Misses given on another device that are still in wrap-up now reach Anki when a review
+  page opens here, one Again each, so FSRS hears every miss (before, finishing the
+  wrap-up in the browser sent Anki only the Good). A miss heard here and finished
+  elsewhere no longer reaches Anki twice.
 - Waiting answers are no longer dropped after a day. Before, they were dropped and then
   found again by syncing as answers given elsewhere, with a less exact grade and a false
   warning. Now they wait until Anki takes them. An answer that can't be sent for one item

@@ -511,6 +511,72 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
             expect(answers()).toEqual(["answer 2000 3"]);
         });
 
+        describe("with misses Anki already has for the open attempt", () => {
+            /** The stub's log, oldest first: Anki took these eases. */
+            const logged = (...eases: number[]) =>
+                eases.forEach((ease, i) =>
+                    world().reviewLog.push({
+                        cardId: 2000,
+                        id: NOW - 100 + i,
+                        ease,
+                    }),
+                );
+
+            it("drops the Again of the attempt a miss heard here left open", async () => {
+                elsewhere(20, 11, 2);
+                answeredElsewhere(20, 1, false);
+                logged(3, 1);
+                await t.full();
+                expect(answers()).toEqual(["answer 2000 3"]);
+                expect(notices()).toEqual([
+                    expect.stringContaining(
+                        "gp20: an answer from another device sent to Anki (Good).",
+                    ),
+                ]);
+            });
+
+            it("drops only the oldest attempt's Again of several", async () => {
+                elsewhere(20, 12, 3);
+                answeredElsewhere(20, 3, false);
+                answeredElsewhere(20, 1, false);
+                logged(1);
+                await t.full();
+                expect(answers()).toEqual([
+                    "answer 2000 3",
+                    "answer 2000 1",
+                    "answer 2000 3",
+                ]);
+                expect(notices()).toEqual([
+                    expect.stringContaining(
+                        "gp20: 2 answers from another device sent to Anki (Good; Again, Good).",
+                    ),
+                ]);
+            });
+
+            it("drops the inferred Again too, when there is no history", async () => {
+                elsewhere(20, 11, 2);
+                logged(1);
+                await t.full();
+                expect(answers()).toEqual(["answer 2000 3"]);
+            });
+
+            it("keeps every Again when the log ends with a Good", async () => {
+                elsewhere(20, 11, 2);
+                answeredElsewhere(20, 1, false);
+                logged(1, 3);
+                await t.full();
+                expect(answers()).toEqual(["answer 2000 1", "answer 2000 3"]);
+            });
+
+            it("keeps a Good that comes first", async () => {
+                elsewhere(20, 11, 1);
+                answeredElsewhere(20, 1, true);
+                logged(1);
+                await t.full();
+                expect(answers()).toEqual(["answer 2000 3"]);
+            });
+        });
+
         it("doesn't warn for one older answer inferred", async () => {
             elsewhere(20, 12, 1);
             answeredElsewhere(20, 1, true);

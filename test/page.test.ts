@@ -3,6 +3,7 @@
  * the fetch hook it injects (run here in a sandbox with a fake page fetch), and
  * lesson-quiz misses from the quiz's metadata element.
  */
+import { setMaxListeners } from "node:events";
 import vm from "node:vm";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetWorld } from "./fakes/world";
 
 const NOW = new Date(2026, 11, 13, 10, 0).getTime();
+// Every page() adds its listeners to the one document.
+setMaxListeners(0, document);
 const API = "https://api.bunpro.jp/api/frontend";
 
 beforeEach(() => {
@@ -43,7 +46,9 @@ async function page(
     const answers = await import("@/bunpro/answers");
     const heard: unknown[] = [];
     const lessons: unknown[] = [];
+    const pending: unknown[] = [];
     answers.watchAnswers((a) => heard.push(a));
+    answers.watchPendingReviews((reviews) => pending.push(reviews));
     answers.watchLessons((items) => lessons.push(items));
     Reflect.deleteProperty(document, "createElement");
     Reflect.deleteProperty(document, "documentElement");
@@ -68,6 +73,7 @@ async function page(
         win,
         heard,
         lessons,
+        pending,
         answers,
         run: (): void => {
             vm.runInContext(code, context);
@@ -253,6 +259,131 @@ describe("lesson quizzes", () => {
         expect(error).toHaveBeenCalledWith(
             "[bunpro-fsrs] lesson hook",
             expect.any(SyntaxError),
+        );
+    });
+});
+
+describe("the reviews of a review page", () => {
+    const record = (id: string, extra: Record<string, unknown> = {}) => ({
+        data: {
+            id,
+            attributes: {
+                id: Number(id),
+                reviewable_type: "Vocab",
+                reviewable_id: 1030,
+                streak: 5,
+                next_review: "2026-12-16T07:47:47.138Z",
+                complete: true,
+                times_studied: 2,
+                accuracy: 50,
+                review_misses: 2,
+                updated_at: "2026-12-16T07:49:41.789Z",
+                ...extra,
+            },
+        },
+        included: [{ type: "vocab", attributes: { title: "銀行" } }],
+    });
+    const index = {
+        review_session_id: 1,
+        pending_wrapup: [record("10")],
+        pending_attempt: [record("11", { review_misses: 0 })],
+    };
+    const reply = (url: string) =>
+        new Response(
+            url.includes("/reviews/quiz_index") ? JSON.stringify(index) : "{}",
+        );
+    const state = (id: number, misses: number) => ({
+        misses,
+        review: {
+            id,
+            item: { type: "Vocab", id: 1030 },
+            streak: 5,
+            nextReview: "2026-12-16T07:47:47.138Z",
+            timesStudied: 2,
+            accuracy: 50,
+            recurringMastered: false,
+            updatedAt: Date.parse("2026-12-16T07:49:41.789Z"),
+        },
+    });
+
+    it("reports the waiting and mid-attempt records of quiz_index, with or without a query", async () => {
+        const { win, pending } = await page(reply);
+        await win.fetch(`${API}/reviews/quiz_index`);
+        await win.fetch(`${API}/reviews/quiz_index?only_review=Vocab`);
+        await settle();
+        const both = [state(10, 2), state(11, 0)];
+        expect(pending).toEqual([both, both]);
+    });
+
+    it("reports only the records, and skips ones that aren't a review", async () => {
+        const other = record("12", { reviewable_type: "Sentence" });
+        const { win, pending } = await page(
+            () =>
+                new Response(
+                    JSON.stringify({
+                        pending_wrapup: [other, { included: [] }],
+                        pending_attempt: [record("13", { complete: false })],
+                    }),
+                ),
+        );
+        await win.fetch(`${API}/reviews/quiz_index`);
+        await settle();
+        expect(pending).toEqual([[]]);
+    });
+
+    it("ignores other requests and failed replies", async () => {
+        const { win, pending } = await page(reply);
+        await win.fetch(`${API}/reviews/quiz_index`, { method: "POST" });
+        await win.fetch(`${API}/reviews/123/update`);
+        await win.fetch(`${API}/ghost_reviews/quiz_index`);
+        await win.fetch(`${API}/learn/quiz`);
+        await win.fetch(`${API}/reviews/quiz_index/more`);
+        await settle();
+        expect(pending).toEqual([]);
+        const failed = await page(
+            () => new Response(JSON.stringify(index), { status: 500 }),
+        );
+        await failed.win.fetch(`${API}/reviews/quiz_index`);
+        await settle();
+        expect(failed.pending).toEqual([]);
+    });
+
+    it("reports none for a reply without the lists", async () => {
+        const { win, pending } = await page(() => new Response("null"));
+        await win.fetch(`${API}/reviews/quiz_index`);
+        await settle();
+        expect(pending).toEqual([[]]);
+    });
+
+    it("logs a reply it can't read and passes the response through", async () => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const { win, pending } = await page(() => new Response("not json"));
+        const response = await win.fetch(`${API}/reviews/quiz_index`);
+        await settle();
+        expect(await response.text()).toBe("not json");
+        expect(pending).toEqual([]);
+        expect(error).toHaveBeenCalledWith(
+            "[bunpro-fsrs] pending reviews hook",
+            expect.any(SyntaxError),
+        );
+    });
+
+    it("logs records it can't read", async () => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const { win, pending } = await page(
+            () =>
+                new Response(
+                    JSON.stringify({
+                        pending_wrapup: [record("14", { streak: "x" })],
+                    }),
+                ),
+        );
+        await win.fetch(`${API}/reviews/quiz_index`);
+        await settle();
+        expect(pending).toEqual([]);
+        expect(error).toHaveBeenCalledWith(
+            "[bunpro-fsrs] could not read pending reviews",
+            expect.anything(),
         );
     });
 });

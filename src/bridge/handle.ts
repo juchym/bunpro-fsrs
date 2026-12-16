@@ -64,10 +64,16 @@ export const handleCounts = (stub: Stub, event: RecordCounts): Promise<void> =>
  * few ms before the oldest history answer (or before now, if none was taken).
  * Within one hour the history lists misses before correct answers, so a miss
  * and a correct answer of the same hour may be queued in the wrong order.
+ *
+ * `openMisses`: the Agains Anki already has for the attempt open when the stub
+ * last got an answer (a miss heard here, or sent from the review page's
+ * list). The oldest found answer closes that attempt, so if it is an Again it
+ * is dropped: Anki has it.
  */
 export async function handleFoundAnswers(
     event: FoundAnswers,
     history: readonly HistoryEntry[],
+    openMisses: number,
 ): Promise<void> {
     const { reviewId, misses, answered, review } = event;
     // The history is newest first, and the stub lacks the newest `answered`.
@@ -90,6 +96,7 @@ export async function handleFoundAnswers(
         if (!correct) queued.push({ grade: 1, hour });
         queued.push({ grade: 3, hour });
     }
+    if (openMisses > 0 && queued[0]?.grade === 1) queued.shift();
     // Inferred answers are older than every history entry: they take the ms
     // just before the oldest taken hour (or before now), in their order.
     const inferred = queued.filter(({ hour }) => hour === undefined).length;

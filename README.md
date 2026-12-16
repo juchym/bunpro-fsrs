@@ -87,6 +87,13 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
   answers aren't in the history: their misses are estimated as answers × (1 −
   accuracy), exact up to 100 answers to an item and now and then wrong past that, and
   they reach Anki as one answer (Again, then Good if any was a miss; Good otherwise).
+- **Each miss is its own Again.** Missing a wrap-up re-ask several times in the
+  browser reaches Anki as several Agains. So do misses given elsewhere that are still
+  in wrap-up: when a review page opens here, the script reads the misses Bunpro counts
+  for the item from the page's own list and sends the Agains Anki doesn't have, one
+  each, so finishing the wrap-up here then sends its Good. Misses elsewhere reach
+  Anki only once a review page opens here (or, after the wrap-up is passed, as one
+  Again from the history), and Anki has to be reachable then.
 - **Timing.** An item due in Anki is due on Bunpro within a minute while a bunpro.jp tab
   is open (background tabs may check less often); until then, other devices show
   Bunpro's own schedule. The hourly full check also moves items Bunpro would bring back
@@ -97,9 +104,6 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
   little for bridged items. They never reach Master (FSRS doesn't retire cards):
   intervals past 176 days park at stage 11 and move again when Bunpro brings them back,
   so Master+ doesn't apply, except to an item already at Master when bridged.
-- **Not supported yet:** missing an item elsewhere and finishing its wrap-up in the
-  browser (Anki gets only the Good); missing a wrap-up re-ask several times in the
-  browser (may reach Anki as several Agains).
 - **Rare cases that can go wrong:** the tab closing or Anki failing right after Anki
   takes an answer sends it again; a relearning step longer than Anki's learn-ahead limit
   (20 min by default, 10 in the created preset) lets a sync move the item mid-wrap-up;

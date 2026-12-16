@@ -12,10 +12,12 @@
  * which crosses the boundary in every userscript manager.
  */
 import * as z from "@/schema";
+import { type ReadReview, readReview, ReviewRecord } from "./items";
 import { pageHead } from "@/util";
 
 const EVENT = "bunpro-fsrs:answer";
 const LESSON_EVENT = "bunpro-fsrs:lessons";
+const PENDING_EVENT = "bunpro-fsrs:pending-reviews";
 const REFRESH_EVENT = "bunpro-fsrs:refresh-due";
 /** Bunpro re-fetches its due counts on focus at most once per 5 s (SWR's focusThrottleInterval). */
 const FOCUS_THROTTLE_MS = 5000;
@@ -29,6 +31,7 @@ const PAGE_HOOK = `(() => {
     const pageFetch = window.fetch;
     const ANSWER = /^https:\\/\\/api\\.bunpro\\.jp\\/api\\/frontend\\/reviews\\/(\\d+)\\/update(?:\\?|$)/;
     const LESSON = /^https:\\/\\/api\\.bunpro\\.jp\\/api\\/frontend\\/learn\\/quiz(?:\\?|$)/;
+    const PENDING = /^https:\\/\\/api\\.bunpro\\.jp\\/api\\/frontend\\/reviews\\/quiz_index(?:\\?|$)/;
     // Lesson quiz items: review ID, item and its title and slug.
     const reportLessons = async (response) => {
         const data = await response.clone().json();
@@ -47,6 +50,18 @@ const PAGE_HOOK = `(() => {
         }
         document.dispatchEvent(new CustomEvent(${JSON.stringify(LESSON_EVENT)}, { detail: JSON.stringify(items) }));
     };
+    // The reviews Bunpro's app loads when a review page opens (its own request,
+    // read as it passes): the records only, nothing else of the reply.
+    const reportPending = async (response) => {
+        const data = await response.clone().json();
+        const reviews = [];
+        for (const list of [data && data.pending_wrapup, data && data.pending_attempt]) {
+            for (const entry of list || []) {
+                if (entry.data) reviews.push({ id: entry.data.id, attributes: entry.data.attributes });
+            }
+        }
+        document.dispatchEvent(new CustomEvent(${JSON.stringify(PENDING_EVENT)}, { detail: JSON.stringify(reviews) }));
+    };
     window.fetch = async function (input, init) {
         const response = await pageFetch.apply(this, arguments);
         try {
@@ -54,6 +69,9 @@ const PAGE_HOOK = `(() => {
             const method = (init && init.method) || (input instanceof Request ? input.method : "GET");
             if (LESSON.test(url) && response.ok && method.toUpperCase() === "POST") {
                 reportLessons(response).catch((error) => console.error("[bunpro-fsrs] lesson hook", error));
+            }
+            if (PENDING.test(url) && response.ok && method.toUpperCase() === "GET") {
+                reportPending(response).catch((error) => console.error("[bunpro-fsrs] pending reviews hook", error));
             }
             const match = ANSWER.exec(url);
             if (match && response.ok && method.toUpperCase() === "POST" && init && typeof init.body === "string") {
@@ -101,6 +119,20 @@ export type LessonItem = z.infer<typeof LessonItems>[number];
  */
 export function watchLessons(onLessons: (items: LessonItem[]) => void): void {
     listen(LESSON_EVENT, LessonItems, "lesson items", onLessons);
+}
+
+/**
+ * The reviews Bunpro's app loads when a review page opens (`GET
+ * /reviews/quiz_index`), reported by the page hook: those waiting for their
+ * wrap-up and those mid-attempt. The script never sends that request itself
+ * (each one opens a review session on the account).
+ */
+export function watchPendingReviews(
+    onReviews: (reviews: ReadReview[]) => void,
+): void {
+    listen(PENDING_EVENT, z.array(ReviewRecord), "pending reviews", (records) =>
+        onReviews(records.flatMap((record) => readReview(record) ?? [])),
+    );
 }
 
 /** Handles the page hook's `event`: its detail is JSON matching `schema`. */

@@ -522,6 +522,39 @@ describe("Anki's review log", () => {
     it("counts none for a card Anki doesn't have", async () => {
         expect(await st.countReviewsSince(999, 0)).toBe(0);
     });
+
+    describe("the misses of the open attempt", () => {
+        const eases = (...rows: number[]) => {
+            setup([{ gp: 1, next: null }]);
+            // Unsorted, as the rows may come.
+            rows.forEach((ease, i) => log(100, NOW + i, ease));
+            world().reviewLog.reverse();
+        };
+
+        it("counts the Agains at the end, newest first by ID", async () => {
+            eases(3, 1, 3, 1, 1);
+            expect(await st.openMisses(100)).toBe(2);
+        });
+
+        it("counts none after a Good", async () => {
+            eases(1, 3);
+            expect(await st.openMisses(100)).toBe(0);
+        });
+
+        it("stops at a reset or reschedule", async () => {
+            eases(1, 0, 1, 1);
+            expect(await st.openMisses(100)).toBe(2);
+        });
+
+        it("counts every row of a card that only has Agains", async () => {
+            eases(1, 1, 1);
+            expect(await st.openMisses(100)).toBe(3);
+        });
+
+        it("counts none for a card without rows", async () => {
+            expect(await st.openMisses(999)).toBe(0);
+        });
+    });
 });
 
 describe("a stub's scheduling", () => {

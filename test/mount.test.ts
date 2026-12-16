@@ -229,6 +229,31 @@ describe("start-up", () => {
         expect(world().notices).toEqual([]); // automatic: quiet when unlinked
     });
 
+    it("queues the misses the review page lists", async () => {
+        setup([{ gp: 70, studied: 10, acc: 90, counts: "10/1", next: null }]);
+        world().reviewLog.push({ cardId: 7000, id: 1, ease: 3 });
+        (await import("@/storage")).saveLink(LINK, { quiet: true });
+        await import("@/main");
+        const record = {
+            id: "700",
+            attributes: {
+                reviewable_type: "GrammarPoint",
+                reviewable_id: 70,
+                streak: 5,
+                next_review: null,
+                times_studied: 10,
+                accuracy: 90,
+                review_misses: 1,
+            },
+        };
+        document.dispatchEvent(
+            new CustomEvent("bunpro-fsrs:pending-reviews", {
+                detail: JSON.stringify([record]),
+            }),
+        );
+        await vi.waitFor(() => expect(world().anki).toContain("answer 7000 1"));
+    });
+
     it("waits for the page when it starts early", async () => {
         vi.useFakeTimers({
             toFake: ["Date", "setTimeout", "setInterval"],

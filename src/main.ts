@@ -1,9 +1,14 @@
 import { GM, GM_registerMenuCommand } from "$";
 
-import { forwardAnswer } from "./bridge/forward";
+import { enqueue, forwardAnswer } from "./bridge/forward";
 import { syncDue, watchSyncDue } from "./bridge/syncDue";
+import { queueWrapupMisses } from "./bridge/wrapupMisses";
 import { rememberLessons } from "./bridge/autoBridge";
-import { watchAnswers, watchLessons } from "./bunpro/answers";
+import {
+    watchAnswers,
+    watchLessons,
+    watchPendingReviews,
+} from "./bunpro/answers";
 import { watchLessonMisses } from "./bunpro/lessonMisses";
 import { watchItemPages } from "./ui/bridgeMount";
 import { openSettings } from "./ui/dialog";
@@ -12,6 +17,10 @@ function start() {
     watchLessons(rememberLessons);
     watchLessonMisses();
     watchAnswers(forwardAnswer);
+    watchPendingReviews((reviews) => {
+        const seen = Date.now();
+        enqueue(() => queueWrapupMisses(reviews, seen));
+    });
     GM_registerMenuCommand("Settings", openSettings);
     GM_registerMenuCommand(
         "Sync with Anki now",

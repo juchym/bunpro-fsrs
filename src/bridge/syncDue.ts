@@ -31,7 +31,13 @@
  */
 import { anki } from "@/anki/connect";
 import { STATE_FIELD, UPGRADE_HINT } from "@/anki/stub";
-import { ankiDay, cardsWithReviews, readStubs, type Stub } from "@/anki/stubs";
+import {
+    ankiDay,
+    cardsWithReviews,
+    openMisses,
+    readStubs,
+    type Stub,
+} from "@/anki/stubs";
 import { accountMismatch, pausedForAccount } from "@/bunpro/account";
 import { fetchHistory, type HistoryEntry } from "@/bunpro/history";
 import { fetchReviewsFor, type ItemRef, itemKey } from "@/bunpro/items";
@@ -239,7 +245,11 @@ async function sync(
                         await handleCounts(stub, step);
                         break;
                     case "found":
-                        await handleFoundAnswers(step, await historyOnce());
+                        await handleFoundAnswers(
+                            step,
+                            await historyOnce(),
+                            await openMisses(stub.cardId),
+                        );
                         break;
                     case "ankiDue":
                         await handleAnkiDue(step);

@@ -554,6 +554,34 @@ export async function countReviewsSince(
         .filter((review) => review.id >= at && review.ease > 0).length;
 }
 
+/** The eases of the card's review-log rows, oldest first (by row ID). */
+export async function reviewEases(cardId: number): Promise<number[]> {
+    const reviews = await anki<Record<string, { id: number; ease: number }[]>>(
+        "getReviewsOfCards",
+        { cards: [cardId] },
+    );
+    return Object.values(reviews)
+        .flat()
+        .sort((a, b) => a.id - b.id)
+        .map((row) => row.ease);
+}
+
+/**
+ * The Agains at the end of `eases` (oldest first), up to the first other one
+ * (ease 0, a reset or reschedule, starts over). Every closed attempt ends
+ * with Good: a passed wrap-up, a found [Again, Good], a lesson's final answer.
+ * So these are the misses of the attempt Bunpro hasn't closed yet.
+ */
+export function trailingAgains(eases: readonly number[]): number {
+    let agains = 0;
+    for (let i = eases.length - 1; i >= 0 && eases[i] === 1; i--) agains++;
+    return agains;
+}
+
+/** The Agains Anki has for the attempt Bunpro hasn't closed yet. */
+export const openMisses = async (cardId: number): Promise<number> =>
+    trailingAgains(await reviewEases(cardId));
+
 /**
  * Which of the cards have any review-log row at all, ease 0 included (Anki logs
  * a manual reschedule, setDueDate, that way). A card added but never scheduled

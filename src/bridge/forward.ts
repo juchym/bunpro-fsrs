@@ -76,7 +76,7 @@ async function exclusive<T>(task: () => Promise<T>): Promise<T> {
 }
 
 /** Runs `task` after the ones before it, under the lock. */
-function enqueue(task: () => Promise<unknown>): void {
+export function enqueue(task: () => Promise<unknown>): void {
     chain = chain
         .then(() => exclusive(task))
         .then(
@@ -144,6 +144,8 @@ interface Run {
     lesson?: Lesson;
     /** Bunpro's state when the stub was made: the counts of the lesson's answers. */
     review?: ReviewState;
+    /** The misses given elsewhere that were queued from the review page's list. */
+    wrapup?: { misses: number };
 }
 
 /**
@@ -255,6 +257,7 @@ async function forward(
                 return "hold";
             }
         }
+        if (stored.wrapup) run.wrapup = stored.wrapup;
         run.grades.push(stored.grade);
         if (last) await tell(stub, stored, run);
         return "done";
@@ -301,6 +304,12 @@ async function tell(stub: Stub, last: StoredAnswer, run: Run): Promise<void> {
         notify(
             followFailed ? "warn" : "ok",
             `${stub.name}: new lesson bridged, ${followed}`,
+        );
+    } else if (run.wrapup) {
+        const { misses } = run.wrapup;
+        notify(
+            followFailed ? "warn" : "ok",
+            `${stub.name}: ${misses === 1 ? "a miss" : `${misses} misses`} from another device (still in wrap-up) sent to Anki (Again${misses === 1 ? "" : ` ×${misses}`}). ${followed}`,
         );
     } else if (last.found) {
         const { answered, fromHistory } = last.found;
