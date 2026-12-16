@@ -5,6 +5,7 @@
 import * as z from "@/schema";
 import { GM_deleteValue, GM_getValue, GM_setValue } from "$";
 
+import type { ReviewState } from "@/bunpro/items";
 import { REVIEWABLE_TYPES } from "@/bunpro/reviews";
 import {
     allEntries,
@@ -88,6 +89,8 @@ const ReviewStateSchema = z.object({
     accuracy: z.number(),
     recurringMastered: z.boolean(),
     updatedAt: z.nullable(z.number()),
+    // Answers stored before this field existed lack it (readAnswer gives null).
+    startedAt: z.optional(z.nullable(z.number())),
 });
 
 /** Anki's grades: Again = 1, Good = 3. */
@@ -128,14 +131,22 @@ const StoredAnswerSchema = z.object({
     wrapup: z.optional(z.object({ misses: z.number() })),
 });
 /** An answer not yet taken by Anki (see forwardAnswer). */
-export type StoredAnswer = Omit<z.infer<typeof StoredAnswerSchema>, "v">;
+export type StoredAnswer = Omit<
+    z.infer<typeof StoredAnswerSchema>,
+    "v" | "review"
+> & { review?: ReviewState };
 
 /** The answer an entry holds, or null if it isn't a readable one. */
 function readAnswer(raw: unknown): StoredAnswer | null {
     const parsed = StoredAnswerSchema.safeParse(raw);
     if (!parsed.success) return null;
-    const { v: _, ...answer } = parsed.data;
-    return answer;
+    const { v: _, review, ...answer } = parsed.data;
+    return review
+        ? {
+              ...answer,
+              review: { ...review, startedAt: review.startedAt ?? null },
+          }
+        : answer;
 }
 
 /** Only the entry's format version, to tell a newer script's entry from a broken one. */

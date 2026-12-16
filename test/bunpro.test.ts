@@ -220,6 +220,7 @@ describe("reviews", () => {
                 accuracy: 100,
                 recurringMastered: true,
                 updatedAt: null,
+                startedAt: null,
             },
         ]);
     });

@@ -23,6 +23,7 @@ import {
     blockedBy,
     countsOf,
     findStubByReviewId,
+    openMisses,
     type Stub,
     writeCounts,
 } from "@/anki/stubs";
@@ -339,6 +340,23 @@ type Applied =
     { kind: "refused"; blocked: string | null } | { kind: "applied" };
 
 /**
+ * The counts after a live answer, when Bunpro's state isn't known. Bunpro
+ * counts a miss only with its wrap-up (nothing changes before): then one
+ * answer, and one wrong answer however many misses came first. So an Again
+ * changes nothing, and a Good adds one answer, a wrong one if Anki holds Agains
+ * for the attempt (read before the Good is sent). Null if the stub has no
+ * counts.
+ */
+async function liveCounts(stub: Stub, grade: 1 | 3): Promise<Stub["counts"]> {
+    if (!stub.counts || grade === 1) return stub.counts;
+    const missed = (await openMisses(stub.cardId)) > 0;
+    return {
+        studied: stub.counts.studied + 1,
+        misses: stub.counts.misses + (missed ? 1 : 0),
+    };
+}
+
+/**
  * Gives the stub the answer's grade (Again = 1, Good = 3) and records the
  * counts it brings Bunpro to. Throws only before Anki has taken the answer:
  * once it has, nothing may send it again (a marker records the send until its
@@ -346,9 +364,8 @@ type Applied =
  *
  * - `onTaken`: called as soon as Anki has taken the answer.
  * - Bunpro's `review`, if known: its counts are exact. Otherwise the stub's
- *   counts go up by the answer; if that's more than Bunpro has (a miss counts
- *   only with its wrap-up), syncing adopts Bunpro's. Never less, so syncing
- *   can't take it for an answer given elsewhere.
+ *   counts follow Bunpro's own counting (see liveCounts), so they are never
+ *   ahead of Bunpro's: syncing would take that for a reset on Bunpro.
  */
 async function applyToStub(
     stub: Stub,
@@ -356,12 +373,7 @@ async function applyToStub(
     onTaken: () => Promise<void>,
 ): Promise<Applied> {
     const { grade, review } = answer;
-    const counts = review
-        ? countsOf(review)
-        : stub.counts && {
-              studied: stub.counts.studied + 1,
-              misses: stub.counts.misses + (grade === 1 ? 1 : 0),
-          };
+    const counts = review ? countsOf(review) : await liveCounts(stub, grade);
     // Before Anki hears anything, so a send cut short can be picked up again.
     await saveSending(stub.cardId, {
         at: Date.now(),

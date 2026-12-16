@@ -62,6 +62,7 @@ function reviewOf(gp: number, state: Partial<ReviewState> = {}): ReviewState {
         accuracy: 90,
         recurringMastered: false,
         updatedAt: null,
+        startedAt: null,
         ...state,
     };
 }
@@ -521,6 +522,91 @@ describe("Anki's review log", () => {
 
     it("counts none for a card Anki doesn't have", async () => {
         expect(await st.countReviewsSince(999, 0)).toBe(0);
+    });
+
+    describe("the answers since a moment", () => {
+        const rows = (...eases: number[]) =>
+            eases.map((ease, i) => ({ id: 100 + i, ease }));
+
+        it("counts Goods, and those directly after an Again as missed", () => {
+            expect(st.answersSince(rows(3, 1, 3, 3, 1, 1, 3), 0)).toEqual({
+                goods: 4,
+                missedGoods: 2,
+                open: 0,
+            });
+        });
+
+        it("ignores rows before the moment, even an Again just before it", () => {
+            expect(st.answersSince(rows(3, 1, 3, 3), 102)).toEqual({
+                goods: 2,
+                missedGoods: 0,
+                open: 0,
+            });
+        });
+
+        it("takes rows from the moment itself, in order of ID", () => {
+            const unsorted = [
+                { id: 100, ease: 1 },
+                { id: 99, ease: 3 },
+                { id: 101, ease: 3 },
+            ];
+            expect(st.answersSince(unsorted, 100)).toEqual({
+                goods: 1,
+                missedGoods: 1,
+                open: 0,
+            });
+        });
+
+        it("doesn't count ease 0 rows as Goods, or as the Again before one", () => {
+            expect(st.answersSince(rows(0, 3, 1, 0, 3), 0)).toEqual({
+                goods: 2,
+                missedGoods: 0,
+                open: 0,
+            });
+        });
+
+        it("tells the Agains open at the end, from the rows since only", () => {
+            expect(st.answersSince(rows(1, 1, 3, 1, 1), 103)).toEqual({
+                goods: 0,
+                missedGoods: 0,
+                open: 2,
+            });
+            expect(st.answersSince(rows(1, 1, 3, 1, 1), 100)).toMatchObject({
+                open: 2,
+            });
+        });
+
+        it("orders the rows by ID before reading them", () => {
+            expect(
+                st.answersSince(
+                    [
+                        { id: 30, ease: 3 },
+                        { id: 20, ease: 1 },
+                    ],
+                    10,
+                ),
+            ).toEqual({ goods: 1, missedGoods: 1, open: 0 });
+        });
+
+        it("counts none without rows", () => {
+            expect(st.answersSince([], 0)).toEqual({
+                goods: 0,
+                missedGoods: 0,
+                open: 0,
+            });
+        });
+
+        it("reads them from the card's log", async () => {
+            setup([{ gp: 1, next: null }]);
+            log(100, NOW - 1, 3);
+            log(100, NOW, 1);
+            log(100, NOW + 1, 3);
+            expect(await st.ankiAnswersSince(100, NOW)).toEqual({
+                goods: 1,
+                missedGoods: 1,
+                open: 0,
+            });
+        });
     });
 
     describe("the misses of the open attempt", () => {

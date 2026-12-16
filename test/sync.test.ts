@@ -12,6 +12,7 @@ import {
     dayStart,
     expectedStage,
     nextOf,
+    resetOnBunpro,
     resetWorld,
     review,
     setup,
@@ -1008,7 +1009,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         expect(world().anki).toEqual([]);
     });
 
-    it("adopts lower Bunpro counts (a miss not counted yet)", async () => {
+    it("adopts lower Bunpro counts when it gives no time of a reset", async () => {
         setup([
             {
                 gp: 31,
@@ -1019,9 +1020,182 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 next: NOW + 3 * D,
             },
         ]);
-        await t.full();
+        const out = await t.full();
         expect(answers()).toEqual([]);
         expect(world().anki).toEqual(["counts 3101 5/0"]);
+        expect(texts(out)).not.toContain("reset on Bunpro");
+    });
+
+    it("finds nothing after answers given here, a miss included, with Bunpro's matching counts", async () => {
+        setup([
+            {
+                gp: 32,
+                studied: 5,
+                acc: 100,
+                counts: "5/0",
+                isDue: true,
+                next: NOW - H,
+            },
+        ]);
+        // Again, Again, Good: Bunpro counts one answer, one miss, at the wrap-up.
+        [false, false, true].forEach((correct, i) =>
+            t.forwardAnswer({ reviewId: 320, correct, at: NOW + i }),
+        );
+        await t.settled();
+        Object.assign(review(32), { studied: 6, acc: 83 });
+        world().anki.length = 0;
+        const out = await t.full();
+        expect(answers()).toEqual([]);
+        expect(texts(out)).not.toContain("reset on Bunpro");
+    });
+});
+
+describe("an item reset on Bunpro", () => {
+    const STARTED = NOW - 3 * H;
+    const SETTLED = NOW - 10 * 60e3;
+    /** Stub at 10/2, then Bunpro resets the item and counts `studied` since. */
+    const reset = (gp: number, studied: number, acc: number | null) => {
+        setup([
+            {
+                gp,
+                studied: 10,
+                acc: 80,
+                counts: "10/2",
+                updated: SETTLED,
+                due: DAY0 + 3,
+                next: NOW + 3 * D,
+            },
+        ]);
+        resetOnBunpro(gp, STARTED);
+        Object.assign(review(gp), { studied, acc, next: NOW + 3 * D });
+    };
+    const reported = (out: { text: string }[]) =>
+        texts(out).includes("reset on Bunpro. Anki keeps its schedule");
+
+    it("sends an answer given since, and records the counts from the reset", async () => {
+        reset(100, 1, 100);
+        answeredElsewhere(100, 1, true);
+        const out = await t.full();
+        expect(answers()).toEqual(["answer 10000 3"]);
+        expect(world().anki).toContain("counts 10001 1/0");
+        expect(reported(out)).toBe(true);
+    });
+
+    it("sends a miss since the reset as Again, then Good", async () => {
+        reset(101, 1, 0);
+        answeredElsewhere(101, 1, false);
+        await t.full();
+        expect(answers()).toEqual(["answer 10100 1", "answer 10100 3"]);
+        expect(world().anki).toContain("counts 10101 1/1");
+    });
+
+    it("leaves an answer heard in a browser since the reset", async () => {
+        reset(102, 1, 100);
+        answeredElsewhere(102, 1, true);
+        world().reviewLog.push({ cardId: 10200, id: STARTED + 1, ease: 3 });
+        const out = await t.full();
+        expect(answers()).toEqual([]);
+        expect(world().anki).toEqual(["counts 10201 1/0"]);
+        expect(reported(out)).toBe(true);
+    });
+
+    it("sends the answers given elsewhere, not the one heard in a browser", async () => {
+        reset(103, 3, 100);
+        for (const hoursAgo of [3, 2, 1])
+            answeredElsewhere(103, hoursAgo, true);
+        world().reviewLog.push({ cardId: 10300, id: STARTED + 1, ease: 3 });
+        await t.full();
+        expect(answers()).toEqual(["answer 10300 3", "answer 10300 3"]);
+        expect(world().anki).toContain("counts 10301 3/0");
+    });
+
+    it("only records the counts when nothing was answered since", async () => {
+        reset(104, 0, null);
+        const out = await t.full();
+        expect(answers()).toEqual([]);
+        expect(world().anki).toEqual(["counts 10401 0/0"]);
+        expect(reported(out)).toBe(true);
+    });
+
+    it("finds no answers when Anki's Goods since the reset cover Bunpro's count", async () => {
+        reset(105, 2, 100);
+        answeredElsewhere(105, 1, true);
+        for (const id of [STARTED + 1, STARTED + 2])
+            world().reviewLog.push({ cardId: 10500, id, ease: 3 });
+        await t.full();
+        expect(answers()).toEqual([]);
+        expect(world().anki).toEqual(["counts 10501 2/0"]);
+    });
+
+    it("counts only the Goods since the reset, not older ones", async () => {
+        reset(106, 1, 100);
+        answeredElsewhere(106, 1, true);
+        world().reviewLog.push({ cardId: 10600, id: STARTED - 1, ease: 3 });
+        await t.full();
+        expect(answers()).toEqual(["answer 10600 3"]);
+    });
+
+    it("waits while the review has just changed", async () => {
+        reset(107, 1, 100);
+        review(107).updated = NOW - 30e3;
+        answeredElsewhere(107, 1, true);
+        const out = await t.full();
+        expect(world().anki).toEqual([]);
+        expect(reported(out)).toBe(false);
+        review(107).updated = SETTLED;
+        await t.full();
+        expect(answers()).toEqual(["answer 10700 3"]);
+    });
+
+    it("sends the new miss after a reset, though Anki had an open miss before it", async () => {
+        reset(109, 1, 0);
+        answeredElsewhere(109, 1, false);
+        // A miss heard here before the reset, its wrap-up never passed.
+        world().reviewLog.push({ cardId: 10900, id: STARTED - 1, ease: 1 });
+        await t.full();
+        expect(answers()).toEqual(["answer 10900 1", "answer 10900 3"]);
+    });
+
+    it("works out a miss since the reset from the counts when the history lacks it", async () => {
+        reset(110, 1, 0);
+        await t.full();
+        expect(answers()).toEqual(["answer 11000 1", "answer 11000 3"]);
+    });
+
+    it("leaves out a miss Anki heard since the reset when working it out from the counts", async () => {
+        // Bunpro: 2 answers, 1 miss; Anki has the miss (Again, Good) already.
+        reset(111, 2, 50);
+        for (const [i, ease] of [1, 3].entries())
+            world().reviewLog.push({
+                cardId: 11100,
+                id: STARTED + 1 + i,
+                ease,
+            });
+        await t.full();
+        expect(answers()).toEqual(["answer 11100 3"]);
+    });
+
+    it("shows the reset as a warning", async () => {
+        reset(112, 0, null);
+        world().gm.set("syncLastFull", 0);
+        await t.syncDue();
+        expect(world().notices.map((n) => n.kind)).toEqual(["warn"]);
+        expect(world().notices[0]?.text).toContain("gp112: reset on Bunpro.");
+    });
+
+    it("reports each reset once, and again for the next one", async () => {
+        reset(108, 1, 100);
+        answeredElsewhere(108, 1, true);
+        const auto = () => {
+            world().gm.set("syncLastFull", 0);
+            return t.syncDue({ quiet: true });
+        };
+        expect(reported(await auto())).toBe(true);
+        expect(reported(await auto())).toBe(false);
+        resetOnBunpro(108, NOW - H);
+        review(108).updated = SETTLED; // following Anki touched it
+        expect(reported(await auto())).toBe(true);
+        expect(reported(await auto())).toBe(false);
     });
 });
 

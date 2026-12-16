@@ -62,6 +62,7 @@ import {
     handleBunproDue,
     handleCounts,
     handleReplaced,
+    handleReset,
     handleFoundAnswers,
     type Notice,
 } from "./handle";
@@ -249,6 +250,11 @@ async function sync(
                             step,
                             await historyOnce(),
                             await openMisses(stub.cardId),
+                        );
+                        break;
+                    case "bunproReset":
+                        tell(
+                            await handleReset(stub, step, await historyOnce()),
                         );
                         break;
                     case "ankiDue":

@@ -80,6 +80,12 @@ export interface ReviewState {
     recurringMastered: boolean;
     /** When Bunpro last changed the review (an answer or a stage change), ms; null if not given. */
     updatedAt: number | null;
+    /**
+     * When Bunpro last started the review over, ms; null if not given. Reset
+     * and master set it to the moment of the action; answering and setting a
+     * stage by hand don't (checked live 2026-12-16).
+     */
+    startedAt: number | null;
 }
 
 /** A review record as Bunpro sends it (`data` of hydrate, `quiz_index`'s lists). */
@@ -95,6 +101,7 @@ export const ReviewRecord = z.object({
         is_recurring_mastered: z.nullish(z.boolean()),
         complete: z.nullish(z.boolean()),
         updated_at: z.nullish(z.string()),
+        started_studying_at: z.nullish(z.string()),
         review_misses: z.nullish(z.number()),
     }),
 });
@@ -127,6 +134,9 @@ export function readReview(
             accuracy: a.accuracy ?? 100,
             recurringMastered: a.is_recurring_mastered ?? false,
             updatedAt: a.updated_at ? Date.parse(a.updated_at) : null,
+            startedAt: a.started_studying_at
+                ? Date.parse(a.started_studying_at)
+                : null,
         },
         misses: a.review_misses ?? 0,
     };

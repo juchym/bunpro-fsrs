@@ -42,6 +42,8 @@ interface Review {
     acc: number | null;
     /** updated_at in ms; absent → not sent (the settle guard doesn't apply). */
     updated?: number | undefined;
+    /** started_studying_at in ms; absent → not sent. Reset and master set it. */
+    started?: number | undefined;
 }
 
 interface Stub {
@@ -344,6 +346,22 @@ export function answeredElsewhere(
     });
 }
 
+/**
+ * The item reset on Bunpro at `at` (ms), as seen live 2026-12-16: the same
+ * review, counts and accuracy cleared, `started_studying_at` set, and its
+ * entries gone from the history.
+ */
+export function resetOnBunpro(gp: number, at: number): void {
+    const w = world();
+    Object.assign(review(gp), {
+        streak: 0,
+        studied: 0,
+        acc: null,
+        started: at,
+    });
+    w.history = w.history.filter((r) => r.reviewId !== gp * 10);
+}
+
 /** A self-study sentence answer in the history, under its own `id`. */
 export function selfStudyAnswer(
     id: number,
@@ -425,6 +443,7 @@ export interface ItemSpec {
     studied?: number;
     acc?: number;
     updated?: number;
+    started?: number;
     queue?: number;
     due?: number;
     isDue?: boolean;
@@ -456,6 +475,7 @@ export function setup(items: ItemSpec[]): void {
             studied,
             acc,
             updated: x.updated,
+            started: x.started,
         });
         const own = `${studied}/${Math.floor(studied * (1 - acc / 100) + 1e-9)}`;
         w.stubs.set(x.gp * 100, {
@@ -694,6 +714,13 @@ export function bunpro(
                         ...(r.updated
                             ? {
                                   updated_at: new Date(r.updated).toISOString(),
+                              }
+                            : {}),
+                        ...(r.started
+                            ? {
+                                  started_studying_at: new Date(
+                                      r.started,
+                                  ).toISOString(),
                               }
                             : {}),
                     },

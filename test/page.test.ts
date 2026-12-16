@@ -303,6 +303,7 @@ describe("the reviews of a review page", () => {
             accuracy: 50,
             recurringMastered: false,
             updatedAt: Date.parse("2026-12-16T07:49:41.789Z"),
+            startedAt: null,
         },
     });
 

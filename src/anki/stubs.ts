@@ -556,12 +556,7 @@ export async function countReviewsSince(
 
 /** The eases of the card's review-log rows, oldest first (by row ID). */
 export async function reviewEases(cardId: number): Promise<number[]> {
-    const reviews = await anki<Record<string, { id: number; ease: number }[]>>(
-        "getReviewsOfCards",
-        { cards: [cardId] },
-    );
-    return Object.values(reviews)
-        .flat()
+    return (await reviewRows(cardId))
         .sort((a, b) => a.id - b.id)
         .map((row) => row.ease);
 }
@@ -577,6 +572,45 @@ export function trailingAgains(eases: readonly number[]): number {
     for (let i = eases.length - 1; i >= 0 && eases[i] === 1; i--) agains++;
     return agains;
 }
+
+/**
+ * The answers Anki already has since `since` (ms), from the card's review-log
+ * rows: `goods` are the Goods (each closed Bunpro answer ends in one), and
+ * `missedGoods` those directly preceded by an Again, so they were misses.
+ * `open` is the Agains at the end (see trailingAgains), counting only these
+ * rows. Rows before `since` and ease 0 rows (a reset or reschedule) don't count
+ * as answers; the rows may come in any order.
+ */
+export function answersSince(
+    rows: readonly { id: number; ease: number }[],
+    since: number,
+): { goods: number; missedGoods: number; open: number } {
+    const eases = rows
+        .filter((row) => row.id >= since)
+        .sort((a, b) => a.id - b.id)
+        .map((row) => row.ease);
+    let goods = 0;
+    let missedGoods = 0;
+    eases.forEach((ease, i) => {
+        if (ease <= 1) return;
+        goods++;
+        if (eases[i - 1] === 1) missedGoods++;
+    });
+    return { goods, missedGoods, open: trailingAgains(eases) };
+}
+
+/** The review-log rows of the card (AnkiConnect `getReviewsOfCards`). */
+const reviewRows = async (cardId: number) =>
+    Object.values(
+        await anki<Record<string, { id: number; ease: number }[]>>(
+            "getReviewsOfCards",
+            { cards: [cardId] },
+        ),
+    ).flat();
+
+/** The answers Anki has for the card since `since` (ms), see answersSince. */
+export const ankiAnswersSince = async (cardId: number, since: number) =>
+    answersSince(await reviewRows(cardId), since);
 
 /** The Agains Anki has for the attempt Bunpro hasn't closed yet. */
 export const openMisses = async (cardId: number): Promise<number> =>

@@ -87,6 +87,9 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
   answers aren't in the history: their misses are estimated as answers × (1 −
   accuracy), exact up to 100 answers to an item and now and then wrong past that, and
   they reach Anki as one answer (Again, then Good if any was a miss; Good otherwise).
+- **Resetting an item on Bunpro doesn't reset it in Anki.** Anki keeps the schedule and
+  Bunpro follows it; to start over, reset the stub in Anki. Answers given after the
+  reset on Bunpro (before a sync) still reach Anki, and the reset is reported once.
 - **Each miss is its own Again.** Missing a wrap-up re-ask several times in the
   browser reaches Anki as several Agains. So do misses given elsewhere that are still
   in wrap-up: when a review page opens here, the script reads the misses Bunpro counts

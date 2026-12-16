@@ -76,9 +76,49 @@ describe("forwarding", () => {
         t.forwardAnswer({ reviewId: 610, correct: false, at: NOW });
         await t.settled();
         expect(answers()).toEqual(["answer 6100 1"]);
-        expect(world().anki).toContain(`counts 6101 6/1`);
+        // Bunpro counts nothing for a miss until its wrap-up is passed.
+        expect(world().anki).toContain(`counts 6101 5/0`);
         expect(world().bunpro).toEqual([]);
         expect(notices()).toMatch(/^gp61: Again → relearning, next step \S/);
+    });
+
+    const counts = (cardId: number) =>
+        world()
+            .anki.filter((a) => a.startsWith(`counts ${cardId + 1} `))
+            .at(-1);
+
+    it("counts a Good after Agains as one answer and one miss, however many Agains", async () => {
+        setup([due(62)]);
+        [false, false, true].forEach((correct, i) =>
+            t.forwardAnswer({ reviewId: 620, correct, at: NOW + i }),
+        );
+        await t.settled();
+        expect(answers()).toEqual([
+            "answer 6200 1",
+            "answer 6200 1",
+            "answer 6200 3",
+        ]);
+        expect(counts(6200)).toBe("counts 6201 6/1");
+    });
+
+    it("counts a Good with no Agains before it as one answer, no miss", async () => {
+        setup([due(63)]);
+        // Agains of an attempt Bunpro closed: a Good ended it.
+        world().reviewLog.push(
+            { cardId: 6300, id: 1, ease: 1 },
+            { cardId: 6300, id: 2, ease: 3 },
+        );
+        t.forwardAnswer({ reviewId: 630, correct: true, at: NOW });
+        await t.settled();
+        expect(counts(6300)).toBe("counts 6301 6/0");
+    });
+
+    it("leaves the counts of a stub without any alone", async () => {
+        setup([{ ...due(64), counts: null }]);
+        t.forwardAnswer({ reviewId: 640, correct: true, at: NOW });
+        await t.settled();
+        expect(answers()).toEqual(["answer 6400 3"]);
+        expect(world().anki.filter((a) => a.startsWith("counts"))).toEqual([]);
     });
 
     it("leaves Bunpro alone after Good when Anki's day number is unknown", async () => {

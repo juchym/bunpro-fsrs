@@ -157,6 +157,7 @@ describe("waiting answers", () => {
             accuracy: 80,
             recurringMastered: false,
             updatedAt: 7,
+            startedAt: 5,
         };
         await st.saveAnswer({
             reviewId: 10,
@@ -172,6 +173,35 @@ describe("waiting answers", () => {
                 at: 1,
                 review,
                 found: { answered: 2, fromHistory: 1 },
+            },
+        ]);
+    });
+
+    it("read answers stored before the review had a reset time", async () => {
+        const { startedAt: _, ...old } = {
+            id: 10,
+            item: { type: "Vocab", id: 1 },
+            streak: 3,
+            nextReview: null,
+            timesStudied: 5,
+            accuracy: 80,
+            recurringMastered: false,
+            updatedAt: 7,
+            startedAt: 0,
+        };
+        await db.putEntry("answers", "answer:10:1", {
+            v: 1,
+            reviewId: 10,
+            grade: 3,
+            at: 1,
+            review: old,
+        });
+        expect(await st.loadAnswers()).toEqual([
+            {
+                reviewId: 10,
+                grade: 3,
+                at: 1,
+                review: { ...old, startedAt: null },
             },
         ]);
     });

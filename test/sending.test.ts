@@ -64,16 +64,16 @@ const leave = (
     });
 
 describe("a send that is cut short", () => {
-    it("asks Anki nothing extra when a send goes through", async () => {
+    it("asks Anki only for the open misses when a send goes through", async () => {
         setup([due(10)]);
-        let asked = false;
+        let asked = 0;
         world().before.getReviewsOfCards = () => {
-            asked = true;
+            asked++;
         };
         t.forwardAnswer({ reviewId: 100, correct: true, at: NOW });
         await t.settled();
         expect(answers()).toEqual(["answer 1000 3"]);
-        expect(asked).toBe(false);
+        expect(asked).toBe(1);
         expect(await marker(1000)).toBeNull();
     });
 
@@ -119,12 +119,18 @@ describe("a send that is cut short", () => {
             throw new Error("collection is locked");
         };
         t.forwardAnswer({ reviewId: 130, correct: true, at: NOW });
-        let before: ReturnType<typeof marker> | undefined;
-        world().before.getReviewsOfCards = () => {
-            before = marker(1300);
+        // Every lookup of the log, with the marker as it is at that moment
+        // (a hook runs once, so it sets itself again).
+        const seen: ReturnType<typeof marker>[] = [];
+        const look = () => {
+            seen.push(marker(1300));
+            world().before.getReviewsOfCards = look;
         };
+        world().before.getReviewsOfCards = look;
         await t.settled(); // the retry
-        expect(await before).toMatchObject({ grade: 3 });
+        expect(await Promise.all(seen)).toContainEqual(
+            expect.objectContaining({ grade: 3 }),
+        );
         expect(answers()).toEqual(["answer 1300 3"]);
         expect(await t.loadAnswers()).toEqual([]);
         expect(await marker(1300)).toBeNull();

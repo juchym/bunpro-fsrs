@@ -57,6 +57,7 @@ const record = (
         accuracy: 90,
         recurringMastered: false,
         updatedAt,
+        startedAt: null,
     },
 });
 

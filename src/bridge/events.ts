@@ -25,7 +25,11 @@
  *    `reviewReplaced`; the stub follows the new one. A safeguard for a case
  *    not seen in practice (reset and remove/re-add keep the id, checked
  *    2026-12-15).
- * 4. New in Anki: the stub's card was reset there (Forget), so the item isn't
+ * 4. Reset on Bunpro: `bunproReset`, the item's counts dropped and its
+ *    `started_studying_at` is the moment of the reset (or of mastering it).
+ *    The stub keeps its schedule; the answers given since reach Anki as found
+ *    answers.
+ * 5. New in Anki: the stub's card was reset there (Forget), so the item isn't
  *    learned. Found by polling, `ankiNew`; the review is reset on Bunpro too.
  *
  * Syncing detects them (detect.ts, pure) and carries them out (handle.ts).
@@ -59,6 +63,18 @@ export interface FoundAnswers {
     review: ReviewState;
 }
 
+/**
+ * Event 4: Bunpro's counts are below the stub's, so the item was reset (or
+ * mastered) there, and `review.startedAt` says when. Every answer Bunpro
+ * counted since is an answer, except those Anki heard live.
+ */
+export interface BunproReset {
+    kind: "bunproReset";
+    review: ReviewState;
+    /** `review.startedAt`, ms. */
+    startedAt: number;
+}
+
 /** A projected due status mismatch: due in Anki, not on Bunpro. Bunpro should lower the item a stage. */
 export interface AnkiDue {
     kind: "ankiDue";
@@ -73,14 +89,14 @@ export interface BunproDue {
     wanted: number;
 }
 
-/** Event 4: the stub is new in Anki, but its review isn't at stage 0 with no answers. Reset it on Bunpro. */
+/** Event 5: the stub is new in Anki, but its review isn't at stage 0 with no answers. Reset it on Bunpro. */
 export interface AnkiNew {
     kind: "ankiNew";
     review: ReviewState;
 }
 
 type BridgeEvent =
-    ReviewReplaced | FoundAnswers | AnkiDue | BunproDue | AnkiNew;
+    ReviewReplaced | FoundAnswers | BunproReset | AnkiDue | BunproDue | AnkiNew;
 
 /** Something to tell the user about; `key` names it so it's reported once. */
 export interface Problem {

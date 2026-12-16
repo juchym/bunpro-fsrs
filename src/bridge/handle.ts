@@ -3,7 +3,12 @@
  * requests and returns what happened; syncDue.ts turns that into notices.
  */
 import { anki } from "@/anki/connect";
-import { type Stub, writeCounts } from "@/anki/stubs";
+import {
+    ankiAnswersSince,
+    countsOf,
+    type Stub,
+    writeCounts,
+} from "@/anki/stubs";
 import type { HistoryEntry } from "@/bunpro/history";
 import type { ItemRef } from "@/bunpro/items";
 import { resetReview, setStreak } from "@/bunpro/streak";
@@ -13,6 +18,7 @@ import type {
     AnkiDue,
     AnkiNew,
     BunproDue,
+    BunproReset,
     FoundAnswers,
     RecordCounts,
     ReviewReplaced,
@@ -117,6 +123,48 @@ export async function handleFoundAnswers(
             }),
         ),
     );
+}
+
+/**
+ * Answers given on Bunpro since it reset the item, which Anki hasn't heard.
+ * Bunpro's counts are of the answers since the reset. Anki's review log tells
+ * which of them it has (heard live in a browser): each closed answer ends in
+ * a Good, a miss in an Again before it. The rest are queued as found answers;
+ * with none left, the counts are only recorded. Only the rows since the reset
+ * say which Agains are open: an attempt open before it is gone on Bunpro.
+ * The notice is shown once: afterwards the counts are Bunpro's, so no drop
+ * is seen again.
+ */
+export async function handleReset(
+    stub: Stub,
+    event: BunproReset,
+    history: readonly HistoryEntry[],
+): Promise<Notice> {
+    const { review } = event;
+    const counts = countsOf(review);
+    const { goods, missedGoods, open } = await ankiAnswersSince(
+        stub.cardId,
+        event.startedAt,
+    );
+    const answered = counts.studied - goods;
+    if (answered > 0)
+        await handleFoundAnswers(
+            {
+                kind: "found",
+                reviewId: review.id,
+                misses: Math.max(0, counts.misses - missedGoods),
+                answered,
+                review,
+            },
+            history,
+            open,
+        );
+    else await writeCounts(stub.noteId, counts);
+    return {
+        kind: "notice",
+        level: "warn",
+        text: `${stub.name}: reset on Bunpro. Anki keeps its schedule and Bunpro follows it; to start over, reset its stub in Anki.`,
+    };
 }
 
 /** Lowers the item one stage, which makes it due on Bunpro at once. */

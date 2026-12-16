@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Answers given after resetting an item on Bunpro (before a sync) now reach Anki. Before,
+  Bunpro's lower counts were just adopted and those answers were lost. A reset on Bunpro
+  is reported once; Anki keeps its schedule (reset the stub in Anki to start over).
+- The stub's counts no longer run ahead of Bunpro's after an answer given here: a miss
+  changes nothing until its wrap-up is passed, then counts as one answer and one miss.
 - Misses given on another device that are still in wrap-up now reach Anki when a review
   page opens here, one Again each, so FSRS hears every miss (before, finishing the
   wrap-up in the browser sent Anki only the Good). A miss heard here and finished

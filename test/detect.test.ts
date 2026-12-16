@@ -32,6 +32,7 @@ const review = (state: Partial<ReviewState> = {}): ReviewState => ({
     accuracy: 75, // one miss in four
     recurringMastered: false,
     updatedAt: null,
+    startedAt: null,
     ...state,
 });
 
@@ -285,6 +286,45 @@ describe("answers given elsewhere", () => {
     });
     it("go through if Bunpro gave no time", () => {
         expect(asOf(null)).toBe("steps");
+    });
+});
+
+describe("a drop in answers", () => {
+    // The stub has 4 answers; Bunpro reset the item, then 1 was given.
+    const reset = { timesStudied: 1, accuracy: 100, startedAt: NOW - HOUR };
+    it("is a reset on Bunpro, and nothing else is looked at", () => {
+        expect(stepsOf(input({ dueInAnki: true }, reset))).toEqual([
+            {
+                kind: "bunproReset",
+                review: review(reset),
+                startedAt: NOW - HOUR,
+            },
+        ]);
+    });
+    it("is a reset with no answers since, too", () => {
+        const none = { ...reset, timesStudied: 0 };
+        expect(kinds(input({}, none))).toEqual(["bunproReset"]);
+    });
+    const asOf = (updatedAt: number | null) =>
+        detect(input({}, { ...reset, updatedAt })).kind;
+    it("waits while the review has just changed", () => {
+        expect(asOf(NOW - SETTLE_MS + 1)).toBe("skip");
+    });
+    it("goes through once the review has settled", () => {
+        expect(asOf(NOW - SETTLE_MS)).toBe("steps");
+        expect(asOf(null)).toBe("steps");
+    });
+    it("only has Bunpro's counts adopted if Bunpro gave no reset time", () => {
+        expect(kinds(input({}, { ...reset, startedAt: null }))).toEqual([
+            "counts",
+            "inStep",
+        ]);
+    });
+    it("isn't one when the answers only rose or stayed", () => {
+        expect(kinds(input({}, { startedAt: NOW - HOUR }))).toEqual(["inStep"]);
+        expect(
+            kinds(input({}, { timesStudied: 5, startedAt: NOW - HOUR })),
+        ).toEqual(["found"]);
     });
 });
 

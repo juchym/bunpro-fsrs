@@ -73,12 +73,26 @@ export function detect(input: DetectInput): Plan {
     // Answers given elsewhere first.
     const counts = countsOf(review);
     const answered = known ? counts.studied - known.studied : 0;
+    // Bunpro counts an answer a moment before this browser hears of it; one
+    // given here reaches the stub within seconds. Only a review left
+    // unchanged for a while has answers from elsewhere.
+    const settling =
+        review.updatedAt !== null && now - review.updatedAt < SETTLE_MS;
+    // Fewer answers than the stub recorded: reset (or mastered) on Bunpro,
+    // which sets `startedAt`. Without it (not expected) it's taken for
+    // nothing special: the counts are adopted below.
+    if (known && answered < 0 && review.startedAt !== null) {
+        if (settling) return { kind: "skip" };
+        steps.push({
+            kind: "bunproReset",
+            review,
+            startedAt: review.startedAt,
+        });
+        // The next check looks at due status.
+        return { kind: "steps", steps };
+    }
     if (known && answered > 0) {
-        // Bunpro counts an answer a moment before this browser hears of
-        // it; one given here reaches the stub within seconds. Only a
-        // review left unchanged for a while has answers from elsewhere.
-        if (review.updatedAt !== null && now - review.updatedAt < SETTLE_MS)
-            return { kind: "skip" };
+        if (settling) return { kind: "skip" };
         // Bunpro counts a miss and its wrap-up re-ask as one answer (seen
         // 2026-12-12: Again, Good took a stub from 1/0 to 2/1), so a missed
         // one is Again, Good, as in the browser, and a correct one Good.
