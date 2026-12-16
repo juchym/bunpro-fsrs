@@ -58,8 +58,11 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
   preset as you like (steps, retention, parameters). Unbridged items keep Bunpro's own
   schedule.
 - **To start a bridged item over, reset its card in Anki** (Browse → Cards → Reset). The
-  script resets the item on Bunpro (stage 0, due now). A reset on Bunpro alone is undone:
-  Anki's schedule wins at the next full check.
+  script resets the item on Bunpro (stage 0, due now). A reset on Bunpro doesn't reset
+  it in Anki: Anki keeps its schedule and Bunpro follows it at the next sync. Answers
+  given on Bunpro after the reset still reach Anki, and the reset is reported once.
+- **An item at stage 0 on Bunpro can't be made due by lowering it.** Syncing reports it
+  ("already at stage 0").
 - **Auto-bridged lessons ignore the deck's Default Progress Level.** The stub starts as
   a new card (Again for the write-up, Again per quiz miss, then Good) and the item moves
   to Anki's date. An item you bridge later starts from the stage Bunpro gave it.
@@ -80,19 +83,31 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
     browser if most of your answers would be late.
 
 - **Answers from elsewhere are sent as given** if they're in Bunpro's history, which
-  covers the last 24 hours and the last session. Each
-  reaches Anki as its own answer: a miss as Again, then Good for its wrap-up, as in the
-  browser. Within one hour the history lists misses before correct answers, so a miss
-  and a correct answer from the same hour may reach Anki in the wrong order. Older
-  answers aren't in the history: their misses are estimated as answers × (1 −
-  accuracy), exact up to 100 answers to an item and now and then wrong past that, and
-  they reach Anki as one answer (Again, then Good if any was a miss; Good otherwise).
-  Each way of recovering answers (unfinished wrap-ups, the last session, the last 24
-  hours, older answers) has a switch under Experiments in Settings, all on. Turning one
-  off means those answers aren't sent to Anki; Anki keeps its schedule.
-- **Resetting an item on Bunpro doesn't reset it in Anki.** Anki keeps the schedule and
-  Bunpro follows it; to start over, reset the stub in Anki. Answers given after the
-  reset on Bunpro (before a sync) still reach Anki, and the reset is reported once.
+  covers the last 24 hours and the last session. Notices count what is recovered from
+  Bunpro in _reviews_ (one step of an item's review count, a miss and its wrap-up pass
+  included) and what is sent to Anki in _answers_ (one grade each). Each review in the
+  history reaches Anki as its own answers: a miss as Again, then Good for its wrap-up,
+  as in the browser. Within one hour the history lists misses before correct answers,
+  so a miss and a correct answer from the same hour may reach Anki in the wrong order.
+  Older reviews aren't in the history: they are recovered from Bunpro's review
+  statistics (the item's totals), and reach Anki as one review (Again, then Good if any
+  was a miss; Good otherwise). Their misses are worked out as reviews × (1 − accuracy),
+  exact up to 100 reviews of an item; past that the notice says "about" (or "probably
+  none"). Reviews older than 24 hours from a session that isn't your last one are
+  recovered this way too, even if that session ended within the 24 hours.
+- **One notice per source.** What is recovered from elsewhere is told by where it came
+  from (the last 24 hours, the last session, older than 24 hours): the reviews, the
+  answers sent to Anki with their grades, and what that source loses. The history
+  sources lose exact times and repeated misses. Reviews older than 24 hours say how
+  many were misses (about that many past 100 reviews of an item), and that their times,
+  order and number of repeated misses are unknown. A source whose switch is off is told
+  as "detected", with what it would have sent, and "Ignored". Misses still in a
+  wrap-up say their exact times are unknown.
+- **Each way of recovering answers has a switch under Experiments in Settings, all
+  on:** "Recover answers from unfinished wrap-ups", "…from the last session", "…from the
+  last 24 hours" and "Recover answers older than 24 hours". Turning one off means those answers aren't
+  sent to Anki; Anki keeps its schedule. With the wrap-ups switch off, a miss given
+  elsewhere whose wrap-up you then pass here reaches Anki as Good only.
 - **Each miss is its own Again.** Missing a wrap-up re-ask several times in the
   browser reaches Anki as several Agains. So do misses given elsewhere that are still
   in wrap-up: when a review page opens here, the script reads the misses Bunpro counts
@@ -117,9 +132,8 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
   reaches the step. Nothing reaches Master (FSRS doesn't retire cards): intervals past
   176 days park at stage 11 and move again when Bunpro brings them back, so Master+
   doesn't apply, except to an item already at Master when bridged.
-- **Rare cases that can go wrong:** the tab closing or Anki failing right after Anki
-  takes an answer sends it again; answers still waiting when Bunpro gives the item a new
-  review id (not seen in practice) are dropped.
+- **Rare case that can go wrong:** answers still waiting when Bunpro gives the item a
+  new review id (not seen in practice) are dropped.
 
 ## Upgrading from before 1.0
 

@@ -267,7 +267,10 @@ const EXPERIMENTS: readonly (readonly [keyof Experiments, string])[] = [
         "last24h",
         "Recover answers from the last 24 hours (exact times and repeated misses are lost)",
     ],
-    ["older", "Recover older answers (exact times, number and order are lost)"],
+    [
+        "older",
+        "Recover answers older than 24 hours (exact times, number and order are lost)",
+    ],
 ];
 
 /** Switches for each way of recovering answers given elsewhere. */

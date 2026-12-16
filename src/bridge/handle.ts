@@ -13,7 +13,7 @@ import {
 import type { HistoryEntry } from "@/bunpro/history";
 import type { ItemRef } from "@/bunpro/items";
 import { resetReview, setStreak } from "@/bunpro/streak";
-import { loadExperiments, saveAnswer } from "@/storage";
+import { type FoundPart, loadExperiments, saveAnswer } from "@/storage";
 
 import type {
     AnkiDue,
@@ -59,6 +59,9 @@ export async function handleReplaced(
 export const handleCounts = (stub: Stub, event: RecordCounts): Promise<void> =>
     writeCounts(stub.noteId, event.counts);
 
+/** Where a found answer was recovered from: the Experiments switch that sent it. */
+type Source = "last24h" | "lastSession" | "older";
+
 /**
  * Answers Bunpro has that the stub never got (see detect.ts): queued like any
  * answer, to be sent in order (forward.ts flushPending). `at` is Bunpro's hour
@@ -82,7 +85,7 @@ export const handleCounts = (stub: Stub, event: RecordCounts): Promise<void> =>
  * listed by is on (last session, last 24 hours); the one answer for the older
  * ones only if that switch is on. With nothing sent, only the counts are
  * recorded, so the next sync doesn't find the same answers again; `skipped`
- * tells the notice how many weren't sent.
+ * tells the notice how many weren't sent, and `sources` by which switch.
  *
  * `rows` are the card's review-log rows. Their Agains at the end are the ones
  * Anki already has for the attempt open when the stub last got an answer (a
@@ -104,30 +107,45 @@ export async function handleFoundAnswers(
         rows,
     ).slice(0, answered);
     const takenMisses = taken.filter((entry) => !entry.correct).length;
+    // A sent entry both lists have counts under the last 24 hours if that
+    // switch is on, else under the last session: the one that got it sent.
+    const sourceOf = ({ sources }: HistoryEntry): Source =>
+        sources.last24h && experiments.last24h ? "last24h" : "lastSession";
     const sent = taken.filter(
         ({ sources }) =>
             (sources.lastSession && experiments.lastSession) ||
             (sources.last24h && experiments.last24h),
     );
-    const older = taken.length < answered;
-    const queued: { grade: 1 | 3; hour?: number }[] = [];
-    if (older && experiments.older) {
-        if (misses > takenMisses) queued.push({ grade: 1 });
-        queued.push({ grade: 3 });
-    }
-    for (const { correct, hour } of [...sent].reverse()) {
-        if (!correct) queued.push({ grade: 1, hour });
-        queued.push({ grade: 3, hour });
+    const notSent = taken.filter((entry) => !sent.includes(entry));
+    const olderCount = answered - taken.length;
+    // The one answer the older ones stand for: missed if more misses were
+    // counted than the history has.
+    const olderGrades: (1 | 3)[] =
+        olderCount === 0 ? [] : misses > takenMisses ? [1, 3] : [3];
+    // The totals can count more misses than there are older reviews (past 100).
+    const missed = Math.min(olderCount, Math.max(0, misses - takenMisses));
+    const queued: { grade: 1 | 3; hour?: number; source: Source }[] = [];
+    if (experiments.older)
+        for (const grade of olderGrades)
+            queued.push({ grade, source: "older" });
+    for (const entry of [...sent].reverse()) {
+        const { correct, hour } = entry;
+        const source = sourceOf(entry);
+        if (!correct) queued.push({ grade: 1, hour, source });
+        queued.push({ grade: 3, hour, source });
     }
     const { open } = answersSince(rows, 0);
     if (open > 0 && queued[0]?.grade === 1) queued.shift();
-    const skipped =
-        taken.length -
-        sent.length +
-        (older && !experiments.older ? answered - taken.length : 0);
+    // A history entry not sent counts under the last 24 hours if it has them.
+    const leftOf = (source: Source) =>
+        notSent.filter(
+            ({ sources }) =>
+                (sources.last24h ? "last24h" : "lastSession") === source,
+        );
+    const skipped = notSent.length + (experiments.older ? 0 : olderCount);
     if (queued.length === 0) {
         console.info(
-            `[bunpro-fsrs] ${stub.name}: ${plural(skipped, "answer")} from elsewhere not sent (turned off in Experiments)`,
+            `[bunpro-fsrs] ${stub.name}: ${plural(skipped, "review")} from elsewhere not sent (turned off in Experiments)`,
         );
         await writeCounts(stub.noteId, countsOf(review));
         return;
@@ -135,6 +153,31 @@ export async function handleFoundAnswers(
     // Inferred answers are older than every history entry: they take the ms
     // just before the oldest taken hour (or before now), in their order.
     const inferred = queued.filter(({ hour }) => hour === undefined).length;
+    const sentGrades = (source: Source) =>
+        queued.filter((q) => q.source === source).map((q) => q.grade);
+    // What a source sent, or, if its switch is off, what it would have sent.
+    const part = (source: Source): FoundPart => {
+        if (source === "older")
+            return experiments.older
+                ? {
+                      sent: olderCount,
+                      left: 0,
+                      grades: sentGrades(source),
+                      missed,
+                  }
+                : { sent: 0, left: olderCount, grades: olderGrades, missed };
+        const entries = leftOf(source);
+        return {
+            sent: sent.filter((entry) => sourceOf(entry) === source).length,
+            left: entries.length,
+            grades:
+                entries.length > 0
+                    ? [...entries]
+                          .reverse()
+                          .flatMap(({ correct }) => (correct ? [3] : [1, 3]))
+                    : sentGrades(source),
+        };
+    };
     const oldest = taken.at(-1)?.hour ?? Date.now();
     // All stored before the sync goes on: it must see them as waiting. A
     // second sync can't find more answers for the item while these wait
@@ -152,6 +195,11 @@ export async function handleFoundAnswers(
                               answered,
                               fromHistory: sent.length,
                               ...(skipped > 0 ? { skipped } : {}),
+                              sources: {
+                                  last24h: part("last24h"),
+                                  lastSession: part("lastSession"),
+                                  older: part("older"),
+                              },
                           },
                       }
                     : {}),

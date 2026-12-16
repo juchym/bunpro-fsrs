@@ -335,7 +335,7 @@ describe("linked", () => {
             "Recover answers from unfinished wrap-ups (exact times of misses are lost)",
             "Recover answers from the last session (exact times and repeated misses are lost)",
             "Recover answers from the last 24 hours (exact times and repeated misses are lost)",
-            "Recover older answers (exact times, number and order are lost)",
+            "Recover answers older than 24 hours (exact times, number and order are lost)",
         ];
         const boxes = labels.map((label) =>
             screen.getByLabelText<HTMLInputElement>(label),

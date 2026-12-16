@@ -42,6 +42,7 @@ import {
     answerKey,
     deleteAnswer,
     deleteSending,
+    type FoundPart,
     type Lesson,
     loadAnswers,
     loadLink,
@@ -50,7 +51,7 @@ import {
     type StoredAnswer,
 } from "@/storage";
 import { notify } from "@/ui/notice";
-import { messageOf } from "@/util";
+import { messageOf, plural } from "@/util";
 
 let chain: Promise<void> = Promise.resolve();
 
@@ -284,6 +285,71 @@ function told(grades: readonly (1 | 3)[]): string {
     return answers.join("; ");
 }
 
+type FoundSources = NonNullable<NonNullable<StoredAnswer["found"]>["sources"]>;
+
+/** What one of Bunpro's history lists gave: the reviews, and what that list loses. */
+function historyPart(
+    { sent, left, grades }: FoundPart,
+    source: "last24h" | "lastSession",
+): string {
+    const n = sent || left;
+    const what =
+        source === "last24h"
+            ? "from the last 24 hours"
+            : "from the last session";
+    const lost = `${n > 1 ? "their exact times" : "its exact time"} and repeated misses unknown`;
+    const reviews = `${plural(n, "review")} ${what}`;
+    return sent > 0
+        ? `${reviews}, sent to Anki as ${plural(grades.length, "answer")} (${told(grades)}); ${lost}`
+        : `${reviews} (${told(grades)}), ${lost}`;
+}
+
+/**
+ * The older answers (those the history doesn't reach), told by the totals
+ * alone: how many of them were misses. Past 100 answers accuracy, a whole
+ * percent, can't pin that count.
+ */
+function olderPart(
+    { sent, left, grades, missed }: FoundPart,
+    estimated: boolean,
+): string {
+    const n = sent || left;
+    const several = n > 1;
+    const count = missed === 0 ? "none" : `${missed}`;
+    const how = estimated ? (missed === 0 ? "probably " : "about ") : "";
+    const misses = missed === undefined ? "" : ` (${how}${count} missed)`;
+    const lost = `${several ? "their times, order" : "its time"} and number of repeated misses unknown`;
+    const reviews = `${plural(n, "review")} older than 24 hours${misses}`;
+    return sent > 0
+        ? `recovered ${reviews}, sent to Anki as ${several ? "one review, " : ""}${plural(grades.length, "answer")} (${told(grades)}); ${lost}`
+        : `detected ${reviews}, ${lost}. Ignored: turned off in Experiments`;
+}
+
+/**
+ * Tells answers found by syncing, one notice for each source (an Experiments
+ * switch) that had any, whether sent or left out.
+ */
+function foundNotices(
+    { last24h, lastSession, older }: FoundSources,
+    review: ReviewState | undefined,
+): string[] {
+    const notices: string[] = [];
+    for (const [source, part] of [
+        ["last24h", last24h],
+        ["lastSession", lastSession],
+    ] as const) {
+        if (part.sent > 0)
+            notices.push(`recovered ${historyPart(part, source)}`);
+        else if (part.left > 0)
+            notices.push(
+                `detected ${historyPart(part, source)}. Ignored: turned off in Experiments`,
+            );
+    }
+    if (older.sent > 0 || older.left > 0)
+        notices.push(olderPart(older, (review?.timesStudied ?? 0) > 100));
+    return notices;
+}
+
 /**
  * Follows the last answer of a run on Bunpro, and tells the user what the run
  * did, by where it came from: given here, found by syncing, or a lesson.
@@ -310,9 +376,20 @@ async function tell(stub: Stub, last: StoredAnswer, run: Run): Promise<void> {
         const { misses } = run.wrapup;
         notify(
             followFailed ? "warn" : "ok",
-            `${stub.name}: ${misses === 1 ? "a miss" : `${misses} misses`} from another device (still in wrap-up) sent to Anki (Again${misses === 1 ? "" : ` ×${misses}`}). ${followed}`,
+            `${stub.name}: ${misses === 1 ? "a miss" : `${misses} misses`} from another device (still in wrap-up) sent to Anki (Again${misses === 1 ? "" : ` ×${misses}`}); exact times unknown. ${followed}`,
         );
+    } else if (last.found?.sources) {
+        const notices = foundNotices(last.found.sources, last.review);
+        // The item is followed once, after the last of its notices.
+        notices.forEach((text, i) => {
+            const final = i === notices.length - 1;
+            notify(
+                final && followFailed ? "warn" : "ok",
+                `${stub.name}: ${text}${final ? `. ${followed}` : ""}`,
+            );
+        });
     } else if (last.found) {
+        // Stored before the sources were kept: told by its totals.
         const { fromHistory, skipped = 0 } = last.found;
         // What was left out (a switch is off) isn't told as sent.
         const answered = last.found.answered - skipped;

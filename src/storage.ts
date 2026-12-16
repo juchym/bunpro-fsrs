@@ -103,6 +103,19 @@ const GradeSchema = z.union([z.literal(1), z.literal(3)]);
  * entry's format version.
  */
 const FORMAT = 1;
+/** What one way of recovering answers (an Experiments switch) did for a group found by syncing. */
+const FoundPartSchema = z.object({
+    /** How many Bunpro reviews it sent (the older ones collapse into one review). */
+    sent: z.number(),
+    /** How many reviews it left out, as its switch is off. */
+    left: z.number(),
+    /** The answers sent (or that would be, if its switch is off) as grades, in order: a miss is Again, then Good. */
+    grades: z.array(GradeSchema),
+    /** For the older reviews: how many were misses (lacking in answers stored before it was added). */
+    missed: z.optional(z.number()),
+});
+export type FoundPart = z.infer<typeof FoundPartSchema>;
+
 const StoredAnswerSchema = z.object({
     v: z.literal(FORMAT),
     reviewId: z.number(),
@@ -121,14 +134,23 @@ const StoredAnswerSchema = z.object({
     lesson: z.optional(LessonSchema),
     /**
      * For the last answer of a group found by syncing: how many Bunpro
-     * answers it stands for, how many of those came from its history, and
+     * reviews it stands for, how many of those came from its history, and
      * how many weren't queued as their Experiments switch is off (if any).
+     * `sources` tells it by where each came from (lacking in answers stored
+     * before it was added).
      */
     found: z.optional(
         z.object({
             answered: z.number(),
             fromHistory: z.number(),
             skipped: z.optional(z.number()),
+            sources: z.optional(
+                z.object({
+                    last24h: FoundPartSchema,
+                    lastSession: FoundPartSchema,
+                    older: FoundPartSchema,
+                }),
+            ),
         }),
     ),
     /**
