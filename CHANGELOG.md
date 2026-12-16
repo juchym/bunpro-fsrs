@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Bridged items are parked at a stage close to Anki's interval instead of the lowest
+  stage that reaches Anki's date, so Bunpro's stage reflects the item again (and Bunpro's
+  own schedule stays close if the bridge stops). They're still never shown before Anki
+  wants them. The "Moved" notice shows each item's stage and Anki's date.
 - Experiments in Settings: four switches, all on, for the ways answers given elsewhere
   are recovered (unfinished wrap-ups, the last session, the last 24 hours, older
   answers). One off means the answers it recovers aren't sent to Anki; Anki keeps its

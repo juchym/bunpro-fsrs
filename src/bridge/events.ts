@@ -81,12 +81,14 @@ export interface AnkiDue {
     review: ReviewState;
 }
 
-/** A projected due status mismatch: due on Bunpro (or soon) before Anki wants it. Re-park it to `wanted`. */
+/** A projected due status mismatch: due on Bunpro (or soon) before Anki wants it. Re-park it near Anki's interval, not before `wanted`. */
 export interface BunproDue {
     kind: "bunproDue";
     review: ReviewState;
     /** When Anki wants the item, ms. */
     wanted: number;
+    /** Anki's interval in days if the stub is a review card; null for a (re)learning step. */
+    interval: number | null;
 }
 
 /** Event 5: the stub is new in Anki, but its review isn't at stage 0 with no answers. Reset it on Bunpro. */

@@ -49,6 +49,7 @@ function input(
             newer: false,
             queue: 2,
             due: 101,
+            interval: 30,
         },
         review: review(rev),
         dueInAnki: false,
@@ -126,7 +127,7 @@ describe("due status", () => {
             },
         ]);
         expect(stepsOf(input({}, { nextReview: r.nextReview }))).toEqual([
-            { kind: "bunproDue", review: r, wanted: WANTED },
+            { kind: "bunproDue", review: r, wanted: WANTED, interval: 30 },
         ]);
     });
 
@@ -253,6 +254,18 @@ describe("when Anki wants the stub", () => {
                 kind: "bunproDue",
                 review: review({ nextReview: due }),
                 wanted: NOW + 2 * HOUR,
+                interval: null,
+            },
+        ]);
+    });
+    it("has no interval to follow for an interday step", () => {
+        const stub = { ...input().stub, queue: 3, due: 100 };
+        expect(stepsOf(input({ stub }, { nextReview: due }))).toEqual([
+            {
+                kind: "bunproDue",
+                review: review({ nextReview: due }),
+                wanted: new Date(2026, 11, 13, 4).getTime(),
+                interval: null,
             },
         ]);
     });
@@ -264,6 +277,7 @@ describe("when Anki wants the stub", () => {
                 kind: "bunproDue",
                 review: review({ nextReview: due }),
                 wanted: new Date(2026, 11, 13, 4).getTime(),
+                interval: 30,
             },
         ]);
     });

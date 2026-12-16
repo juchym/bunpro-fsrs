@@ -35,3 +35,17 @@ export const stageDays = (stage: number, modifier = 1): number =>
                 86400,
         ),
     );
+
+/**
+ * The highest stage (1 to PARK_MAX_STAGE) whose interval, times the SRS
+ * interval modifier, is at most `days`: when the bridge stops, Bunpro then
+ * errs on showing the item sooner than FSRS would, not later.
+ */
+export const stageForInterval = (days: number, modifier: number): number =>
+    // The intervals only grow, so the stages that fit are 0 up to the answer.
+    Math.max(
+        1,
+        STAGE_SECONDS.slice(0, PARK_MAX_STAGE + 1).filter(
+            (seconds) => seconds * modifier <= days * 86400,
+        ).length - 1,
+    );

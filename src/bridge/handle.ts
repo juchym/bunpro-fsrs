@@ -215,14 +215,17 @@ export async function handleAnkiNew(
     await writeCounts(stub.noteId, { studied: 0, misses: 0 });
 }
 
-/** Re-parks the item to Anki's due date; the entry for the moved list. */
+/** Re-parks the item near Anki's interval (not before its due date); the entry for the moved list. */
 export async function handleBunproDue(
     stub: Stub,
     item: ItemRef,
     event: BunproDue,
 ): Promise<string> {
-    const parked = await repark(item, event.review.id, event.wanted);
-    return parked.nextReview
-        ? `${stub.name} → ${formatDay(parked.nextReview)}`
-        : stub.name;
+    const stage = await repark(
+        item,
+        event.review.id,
+        event.wanted,
+        event.interval,
+    );
+    return `${stub.name} → stage ${stage}, due in Anki ${formatDay(event.wanted)}`;
 }

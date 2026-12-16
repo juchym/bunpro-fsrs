@@ -146,7 +146,7 @@ describe("bridging a new lesson", () => {
         expect(review(95).streak).toBe(stage);
         expect(notices()).toMatch(
             new RegExp(
-                `^gp95: new lesson bridged, Again \\(write-up\\) → Again ×1 \\(misses\\) → Good → review, 10 d · Bunpro stage ${stage}, next `,
+                `^gp95: new lesson bridged, Again \\(write-up\\) → Again ×1 \\(misses\\) → Good → review, 10 d · Bunpro stage ${stage}$`,
             ),
         );
     });

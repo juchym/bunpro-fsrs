@@ -19,7 +19,7 @@ export const PREEMPT_MS = 70 * 60 * 1000;
 export interface DetectInput {
     stub: Pick<
         Stub,
-        "name" | "reviewId" | "counts" | "newer" | "queue" | "due"
+        "name" | "reviewId" | "counts" | "newer" | "queue" | "due" | "interval"
     >;
     /** Null if Bunpro has no review of the item. */
     review: ReviewState | null;
@@ -178,7 +178,12 @@ export function detect(input: DetectInput): Plan {
                       key: `${review.id}:nodate`,
                       text: `${stub.name} (couldn't read its due date in Anki)`,
                   }
-                : { kind: "bunproDue", review, wanted },
+                : {
+                      kind: "bunproDue",
+                      review,
+                      wanted,
+                      interval: stub.queue === 2 ? stub.interval : null,
+                  },
         );
     } else {
         steps.push({ kind: "inStep" });

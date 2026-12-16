@@ -3,7 +3,8 @@
  *
  * 1. Due in Anki → reviewable on Bunpro now: lower the item one stage
  *    (lowering makes it due at once; tested 2026-12-04/11).
- * 2. Not due in Anki → not reviewable on Bunpro: re-park it to Anki's due date.
+ * 2. Not due in Anki → not reviewable on Bunpro: re-park it near Anki's
+ *    interval, never before its due date.
  * 3. Every Bunpro answer reaches Anki: answers the stub never got (given on
  *    another device or browser) show as higher Bunpro counts; they're queued
  *    like answers given here and sent to Anki first, late (Anki dates them
@@ -326,7 +327,7 @@ async function sync(
     if (moved.length > 0)
         report(
             "ok",
-            `Moved ${plural(moved.length, "item")} on Bunpro to Anki's due date (${moved.join("; ")}).`,
+            `Moved ${plural(moved.length, "item")} on Bunpro to follow Anki (${moved.join("; ")}).`,
         );
     if (reset.length > 0)
         report(

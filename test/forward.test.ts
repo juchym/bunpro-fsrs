@@ -56,12 +56,34 @@ describe("forwarding", () => {
         expect(world().anki).toContain(`counts 6001 6/0`);
         expect(nextOf(60)).toBeGreaterThan(NOW);
         expect(await t.loadAnswers()).toEqual([]);
-        const next = new Date(nextOf(60)).toLocaleDateString(undefined, {
-            dateStyle: "medium",
-        });
         expect(notices()).toBe(
-            `gp60: Good → review, 10 d · Bunpro stage ${expectedStage(dayStart(DAY0 + 10))}, next ${next}`,
+            `gp60: Good → review, 10 d · Bunpro stage ${expectedStage(dayStart(DAY0 + 10))}`,
         );
+    });
+
+    it("parks a review card near its interval when Anki wants it sooner", async () => {
+        setup([due(93)]);
+        // Anki's interval grows to 40 d while its due day stays 10 d out.
+        world().before["cards.get"] = () => {
+            stub(93).goodIvl = 40;
+        };
+        t.forwardAnswer({ reviewId: 930, correct: true, at: NOW });
+        await t.settled();
+        expect(review(93).streak).toBe(8);
+        expect(notices()).toBe("gp93: Good → review, 40 d · Bunpro stage 8");
+    });
+
+    it("parks a (re)learning step at the lowest stage reaching it, whatever the interval", async () => {
+        setup([due(94)]);
+        world().before["cards.get"] = () => {
+            const s = stub(94);
+            s.queue = 1;
+            s.due = Math.floor(NOW / 1000) + 3600;
+            s.goodIvl = 30;
+        };
+        t.forwardAnswer({ reviewId: 940, correct: true, at: NOW });
+        await t.settled();
+        expect(review(94).streak).toBe(1);
     });
 
     it("parks at stage 1, not 0, when Anki wants it again today", async () => {

@@ -108,12 +108,15 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
   is open (background tabs may check less often); until then, other devices show
   Bunpro's own schedule. The hourly full check also moves items Bunpro would bring back
   within 70 minutes, before Anki wants them; any it misses are moved at the next one.
-- **Bunpro sets stages, not dates.** The script picks the lowest stage (with your
-  interval modifier) whose release isn't before Anki's due day, so Bunpro usually shows
-  the item later than Anki until a sync makes it due. Bunpro's stages and stats mean
-  little for bridged items. They never reach Master (FSRS doesn't retire cards):
-  intervals past 176 days park at stage 11 and move again when Bunpro brings them back,
-  so Master+ doesn't apply, except to an item already at Master when bridged.
+- **Bunpro sets stages, not dates.** The script parks an item at the stage nearest
+  below Anki's interval (with your interval modifier), but never lower than the first
+  stage whose release isn't before Anki's due day, so Bunpro never shows it before Anki.
+  Bunpro's own date is then usually after Anki's; on Anki's due day a sync lowers the
+  item one stage, which makes it due at once. If the bridge stops, Bunpro's schedule is
+  close to Anki's, a bit sooner. Items in a learning step go to the lowest stage that
+  reaches the step. Nothing reaches Master (FSRS doesn't retire cards): intervals past
+  176 days park at stage 11 and move again when Bunpro brings them back, so Master+
+  doesn't apply, except to an item already at Master when bridged.
 - **Rare cases that can go wrong:** the tab closing or Anki failing right after Anki
   takes an answer sends it again; answers still waiting when Bunpro gives the item a new
   review id (not seen in practice) are dropped.

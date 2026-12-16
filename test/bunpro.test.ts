@@ -380,6 +380,19 @@ describe("Master+", () => {
 });
 
 describe("stages", () => {
+    it("gives the highest stage whose interval fits an Anki interval", async () => {
+        const { stageForInterval } = await import("@/bunpro/stages");
+        expect(
+            [0, 1, 3, 30, 100, 400].map((d) => stageForInterval(d, 1)),
+        ).toEqual([1, 3, 4, 8, 10, 11]);
+        // Exactly a stage's interval counts; a day short doesn't.
+        expect(stageForInterval(48, 1)).toBe(9);
+        expect(stageForInterval(47, 1)).toBe(8);
+        // Times the SRS interval modifier: stage 9 is 38.4 d at x0.8.
+        expect(stageForInterval(40, 0.8)).toBe(9);
+        expect(stageForInterval(38, 0.8)).toBe(8);
+    });
+
     it("gives a stage's interval in whole days, at least 1", async () => {
         const { stageDays } = await import("@/bunpro/stages");
         expect([0, 1, 3, 5, 11, 12].map((stage) => stageDays(stage))).toEqual([
