@@ -2,7 +2,13 @@
  * Detecting events (events.ts) for one stub: pure, no requests. Syncing
  * reads both sides, asks this what happened, and has handle.ts carry it out.
  */
-import { type AnkiDay, countsOf, dayStarts, type Stub } from "@/anki/stubs";
+import {
+    type AnkiDay,
+    type BridgeCounts,
+    countsOf,
+    dayStarts,
+    type Stub,
+} from "@/anki/stubs";
 import type { ReviewState } from "@/bunpro/items";
 
 import type { Problem, Step } from "./events";
@@ -43,46 +49,87 @@ const wantedAt = (
     // interday steps (3) are due on a day number.
     stub.queue === 1 ? stub.due * 1000 : today && dayStarts(today, stub.due);
 
-export function detect(input: DetectInput): Plan {
-    const { stub, review, dueInAnki, hasHistory, now, full, today } = input;
-    // Never overwrite what a newer version of this script wrote.
-    if (stub.newer)
-        return {
-            kind: "problem",
-            key: `${stub.reviewId}:newer`,
-            text: `${stub.name} (its bridge state was written by a newer version of this script: update the script)`,
-        };
-    if (!review)
-        return {
-            kind: "problem",
-            key: `${stub.reviewId}:removed`,
-            text: `${stub.name} (not in your Bunpro reviews any more; unbridge it from its page if you removed it)`,
-        };
-    const steps: Step[] = [];
-    // Same item, new review id: the stub follows it. A safeguard for a case
-    // not seen in practice (reset and remove/re-add keep the id, checked
-    // 2026-12-15; the account was checked). The old review's counts
-    // don't apply to the new one.
-    const replaced = review.id !== stub.reviewId;
-    if (replaced) steps.push({ kind: "reviewReplaced", reviewId: review.id });
-    const known = replaced ? null : stub.counts;
+/** What the checks share: the input, and what's worked out from it once. */
+interface Context {
+    stub: DetectInput["stub"];
+    review: ReviewState;
+    dueInAnki: boolean;
+    hasHistory: boolean;
+    full: boolean;
+    /** Bunpro's counts now. */
+    counts: BridgeCounts;
+    /** The counts the stub recorded; null if none, or for a replaced review. */
+    known: BridgeCounts | null;
+    countsDiffer: boolean;
+    /** When Anki wants the stub; null if unknown. */
+    wanted: number | null;
+    /** When Bunpro releases the item; null if it has no date. */
+    next: number | null;
+    dueOnBunpro: boolean;
+    now: number;
+}
 
-    // Answers given elsewhere first.
+/** Not an invariant: never overwrite what a newer version of this script wrote. */
+function newerProblem(stub: DetectInput["stub"]): Problem | null {
+    return stub.newer
+        ? {
+              kind: "problem",
+              key: `${stub.reviewId}:newer`,
+              text: `${stub.name} (its bridge state was written by a newer version of this script: update the script)`,
+          }
+        : null;
+}
+
+/**
+ * Territory of invariants 1 and 2: the item isn't in reviews on Bunpro. Today
+ * this is only reported, whether or not the stub is new in Anki.
+ */
+function removedProblem(stub: DetectInput["stub"]): Problem {
+    return {
+        kind: "problem",
+        key: `${stub.reviewId}:removed`,
+        text: `${stub.name} (not in your Bunpro reviews any more; unbridge it from its page if you removed it)`,
+    };
+}
+
+function contextOf(input: DetectInput, review: ReviewState): Context {
+    const { stub, now, today } = input;
     const counts = countsOf(review);
+    // Same item, new review id: the old review's counts don't apply to it.
+    const known = review.id !== stub.reviewId ? null : stub.counts;
+    const next =
+        review.nextReview === null ? null : Date.parse(review.nextReview);
+    return {
+        stub,
+        review,
+        dueInAnki: input.dueInAnki,
+        hasHistory: input.hasHistory,
+        full: input.full,
+        counts,
+        known,
+        countsDiffer:
+            known?.studied !== counts.studied || known.misses !== counts.misses,
+        wanted: wantedAt(stub, today),
+        next,
+        dueOnBunpro: next !== null && next <= now,
+        now,
+    };
+}
+
+/**
+ * Invariant 3: every answer counted on Bunpro has reached Anki. Finds the
+ * answers given elsewhere (handle.ts queues them for Anki), or a reset there.
+ * Ends the plan if Bunpro's count of answers dropped or rose.
+ */
+function answersCounted({ known, counts, review }: Context): Step[] | null {
     const answered = known ? counts.studied - known.studied : 0;
     // Fewer answers than the stub recorded: reset (or mastered) on Bunpro,
     // which sets `startedAt`. Without it (not expected) it's taken for
-    // nothing special: the counts are adopted below.
-    if (known && answered < 0 && review.startedAt !== null) {
-        steps.push({
-            kind: "bunproReset",
-            review,
-            startedAt: review.startedAt,
-        });
+    // nothing special: the counts are adopted by the caller.
+    if (known && answered < 0 && review.startedAt !== null)
         // The next check looks at due status.
-        return { kind: "steps", steps };
-    }
-    if (known && answered > 0) {
+        return [{ kind: "bunproReset", review, startedAt: review.startedAt }];
+    if (known && answered > 0)
         // Bunpro counts a miss and its wrap-up re-ask as one answer (seen
         // 2026-12-12: Again, Good took a stub from 1/0 to 2/1), so a missed
         // one is Again, Good, as in the browser, and a correct one Good.
@@ -90,56 +137,110 @@ export function detect(input: DetectInput): Plan {
         // tells them apart by Bunpro's history where it reaches; the rest
         // collapse into one (missed if any was): their order is unknown, and
         // same-moment repeats would teach FSRS nothing anyway.
-        steps.push({
-            kind: "found",
-            reviewId: review.id,
-            misses: counts.misses - known.misses,
-            answered,
-            review,
-        });
         // The next check looks at due status.
-        return { kind: "steps", steps };
-    }
-    const countsDiffer =
-        known?.studied !== counts.studied || known.misses !== counts.misses;
+        return [
+            {
+                kind: "found",
+                reviewId: review.id,
+                misses: counts.misses - known.misses,
+                answered,
+                review,
+            },
+        ];
+    return null;
+}
 
+/**
+ * Invariant 2: an item new in Anki is not in reviews on Bunpro. Falls short
+ * of it: the review is reset on Bunpro (`ankiNew`), not removed from reviews.
+ * Ends the plan for every stub that is new in Anki.
+ */
+function newInAnki({
+    stub,
+    review,
+    hasHistory,
+    counts,
+    countsDiffer,
+}: Context): Step[] | null {
     // New in Anki (queue 0; Anki's `is:new` searches card type 0): the card
     // was reset, so the item isn't learned. A card given a due date by hand
     // is a review card, not new. Anki has no date for it (`due` is its place
     // in the new queue), so none of the due rules below apply.
-    if (stub.queue === 0) {
-        // Reset on Bunpro already (it's due there since): nothing to do.
-        if (review.streak === 0 && review.timesStudied === 0) {
-            if (countsDiffer) steps.push({ kind: "counts", counts });
-            steps.push({ kind: "inStep" });
-        } else if (!hasHistory) {
-            // Added, but the tab closed before it was scheduled: nobody reset
-            // it, and the item may well be learned. Never touch Bunpro for it.
-            steps.push({
+    if (stub.queue !== 0) return null;
+    // Reset on Bunpro already (it's due there since): nothing to do.
+    if (review.streak === 0 && review.timesStudied === 0)
+        return [
+            ...(countsDiffer ? [{ kind: "counts" as const, counts }] : []),
+            { kind: "inStep" },
+        ];
+    // Added, but the tab closed before it was scheduled: nobody reset
+    // it, and the item may well be learned. Never touch Bunpro for it.
+    if (!hasHistory)
+        return [
+            {
                 kind: "problem",
                 key: `${review.id}:unscheduled`,
                 text: `${stub.name} (its stub was never scheduled in Anki; unbridge it and bridge it again)`,
-            });
-        } else steps.push({ kind: "ankiNew", review });
-        return { kind: "steps", steps };
-    }
-    if (countsDiffer) steps.push({ kind: "counts", counts });
+            },
+        ];
+    return [{ kind: "ankiNew", review }];
+}
 
+/**
+ * Invariant 3 again: an item mid-wrap-up on Bunpro has its misses reach
+ * Anki. It isn't moved: it's being relearned (outside invariant 5), and it's
+ * due on Bunpro already, so invariant 4 holds.
+ * Ends the plan if the review has misses pending.
+ */
+function midWrapUp({ review }: Context): Step[] | null {
     // Mid-wrap-up on Bunpro (a miss given, the re-ask not passed yet; also
     // if the user left it unfinished): the user is answering it, and moving
     // it now would break Bunpro's re-ask. It's due on Bunpro anyway; once the
     // wrap-up is passed the answer reaches Anki, and the next check follows
     // Anki again. Its misses reach Anki meanwhile.
-    if (review.pendingMisses > 0) {
-        steps.push({ kind: "unheardMisses", review });
-        steps.push({ kind: "inStep" });
-        return { kind: "steps", steps };
-    }
+    return review.pendingMisses > 0
+        ? [{ kind: "unheardMisses", review }, { kind: "inStep" }]
+        : null;
+}
 
-    const wanted = wantedAt(stub, today);
-    const next =
-        review.nextReview === null ? null : Date.parse(review.nextReview);
-    const dueOnBunpro = next !== null && next <= now;
+/**
+ * Invariant 4: an item due in Anki is due on Bunpro. Reconciled by lowering
+ * its stage once (`ankiDue`), as Bunpro doesn't show it otherwise.
+ */
+function dueInAnkiIsDueOnBunpro({
+    stub,
+    review,
+    dueInAnki,
+    dueOnBunpro,
+}: Context): Step[] | null {
+    if (!dueInAnki || dueOnBunpro) return null;
+    return [
+        review.streak <= 0
+            ? {
+                  kind: "problem",
+                  key: `${review.id}:stage0`,
+                  text: `${stub.name} (already at stage 0)`,
+              }
+            : { kind: "ankiDue", review },
+    ];
+}
+
+/**
+ * Invariant 5: an item not due in Anki that is not being (re)learned is not
+ * due on Bunpro. Reconciled by `bunproDue`. Goes further than the invariant:
+ * a full check also moves an item Bunpro releases within PREEMPT_MS, if that's
+ * before Anki wants it.
+ */
+function notDueInAnkiIsNotDueOnBunpro({
+    stub,
+    review,
+    dueInAnki,
+    dueOnBunpro,
+    full,
+    now,
+    next,
+    wanted,
+}: Context): Step[] | null {
     // Released soon, but before Anki wants it.
     const releasedEarlySoon =
         full &&
@@ -148,34 +249,48 @@ export function detect(input: DetectInput): Plan {
         next - now < PREEMPT_MS &&
         wanted !== null &&
         next < wanted;
+    if (dueInAnki || !(dueOnBunpro || releasedEarlySoon)) return null;
+    return [
+        wanted === null
+            ? {
+                  kind: "problem",
+                  key: `${review.id}:nodate`,
+                  text: `${stub.name} (couldn't read its due date in Anki)`,
+              }
+            : {
+                  kind: "bunproDue",
+                  review,
+                  wanted,
+                  interval: stub.queue === 2 ? stub.interval : null,
+              },
+    ];
+}
 
-    if (dueInAnki && !dueOnBunpro) {
-        steps.push(
-            review.streak <= 0
-                ? {
-                      kind: "problem",
-                      key: `${review.id}:stage0`,
-                      text: `${stub.name} (already at stage 0)`,
-                  }
-                : { kind: "ankiDue", review },
-        );
-    } else if (!dueInAnki && (dueOnBunpro || releasedEarlySoon)) {
-        steps.push(
-            wanted === null
-                ? {
-                      kind: "problem",
-                      key: `${review.id}:nodate`,
-                      text: `${stub.name} (couldn't read its due date in Anki)`,
-                  }
-                : {
-                      kind: "bunproDue",
-                      review,
-                      wanted,
-                      interval: stub.queue === 2 ? stub.interval : null,
-                  },
-        );
-    } else {
-        steps.push({ kind: "inStep" });
-    }
-    return { kind: "steps", steps };
+export function detect(input: DetectInput): Plan {
+    const { review } = input;
+    const newer = newerProblem(input.stub);
+    if (newer) return newer;
+    if (!review) return removedProblem(input.stub);
+    const ctx = contextOf(input, review);
+    const steps: Step[] = [];
+    // Same item, new review id: the stub follows it. A safeguard for a case
+    // not seen in practice (reset and remove/re-add keep the id, checked
+    // 2026-12-15; the account was checked).
+    if (review.id !== input.stub.reviewId)
+        steps.push({ kind: "reviewReplaced", reviewId: review.id });
+
+    // Answers given elsewhere first.
+    const found = answersCounted(ctx);
+    if (found) return { kind: "steps", steps: [...steps, ...found] };
+    const fresh = newInAnki(ctx);
+    if (fresh) return { kind: "steps", steps: [...steps, ...fresh] };
+    if (ctx.countsDiffer) steps.push({ kind: "counts", counts: ctx.counts });
+    const wrapUp = midWrapUp(ctx);
+    if (wrapUp) return { kind: "steps", steps: [...steps, ...wrapUp] };
+    const due =
+        dueInAnkiIsDueOnBunpro(ctx) ?? notDueInAnkiIsNotDueOnBunpro(ctx);
+    return {
+        kind: "steps",
+        steps: [...steps, ...(due ?? [{ kind: "inStep" }])],
+    };
 }
