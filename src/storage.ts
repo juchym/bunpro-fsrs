@@ -448,6 +448,10 @@ function stored<T>(key: string, schema: z.ZodMiniType<T>, fallback: T) {
 export const lastSyncRunAt = stored("syncLastRun", z.number(), 0);
 /** When a full check last got through; rule 2 waits an hour after it. */
 export const lastFullSyncAt = stored("syncLastFull", z.number(), 0);
+/** When Bunpro's review queue was last read (any tab): one read a minute. */
+export const lastQueueReadAt = stored("queueLastRead", z.number(), 0);
+/** The ETag of the review queue as last handled; Bunpro answers 304 while it's unchanged. */
+export const queueEtag = stored("queueEtag", z.nullable(z.string()), null);
 /** Problems automatic syncs already reported ("reviewId:kind"), so each shows once. */
 export const reportedProblems = stored<string[]>(
     "syncWarned",

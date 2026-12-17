@@ -4,7 +4,10 @@
 
 - Actions on Bunpro's page (reset, set stage) are followed at once: the bridged items
   they change are checked against Anki right away, instead of at the hourly full check.
-  Changes made elsewhere still wait for it.
+- Changes made elsewhere (another device or browser: reset, master, set stage, add
+  again) are followed within a minute, not at the hourly full check: the script watches
+  Bunpro's review queue, and checks the bridged items due on Bunpro that Anki doesn't
+  want yet.
 - Answers given elsewhere are found at the next sync, without waiting two minutes: an
   answer given here is marked before Bunpro counts it, and the mark goes when the
   answer is queued, so a sync can't take it for one given elsewhere. A mark left by a

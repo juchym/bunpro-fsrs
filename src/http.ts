@@ -7,6 +7,8 @@ import { GM_xmlhttpRequest } from "$";
 export interface JsonResponse {
     status: number;
     body: unknown;
+    /** The reply's ETag header, if it has one. */
+    etag: string | null;
 }
 
 export class NetworkError extends Error {
@@ -41,7 +43,13 @@ export function requestJson(options: {
                         `[bunpro-fsrs] ${Math.round(performance.now() - started)} ms ${options.method} ${new URL(options.url).pathname} ${body?.action ?? body?.method ?? ""}`,
                     );
                 }
-                resolve({ status: res.status, body: res.response });
+                resolve({
+                    status: res.status,
+                    body: res.response,
+                    etag:
+                        /^etag:\s*(.+?)\s*$/im.exec(res.responseHeaders)?.[1] ??
+                        null,
+                });
             },
             onerror: () =>
                 reject(

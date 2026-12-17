@@ -1,0 +1,333 @@
+/** The review queue watch: changes made elsewhere are followed by a quick check. */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+    D,
+    DAY0,
+    H,
+    nextOf,
+    resetWorld,
+    review,
+    setup,
+    stub,
+    world,
+} from "./fakes/world";
+
+import { load } from "./load";
+
+let t: Awaited<ReturnType<typeof load>>;
+const NOW = new Date(2026, 11, 13, 10, 0).getTime();
+const MINUTE = 60e3;
+
+beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    resetWorld();
+    t = await load();
+});
+afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+});
+
+/** Not due in Anki, nor on Bunpro. */
+const parked = (gp: number) => ({
+    gp,
+    due: DAY0 + 3,
+    next: NOW + 3 * D,
+});
+/** An item changed elsewhere: due on Bunpro this moment (lowered a stage), not in Anki. */
+const lowered = (gp: number) => {
+    Object.assign(review(gp), { streak: 2, next: NOW });
+};
+/** The hourly full check ran just now: the next automatic run is a quick one. */
+const afterFull = () => world().gm.set("syncLastFull", Date.now());
+/** An automatic run, as the minute timer makes it. */
+const minute = (module = t) => module.syncDue({ quiet: true });
+/** The items asked about (a check asks several times about each). */
+const asked = () => [...new Set(world().hydrated)];
+const isItemSearch = (query: string) => query.includes("ReviewableType");
+const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+
+describe("an item changed elsewhere", () => {
+    it("is re-parked by the next quick check, without a full check", async () => {
+        setup([parked(400), parked(401)]);
+        lowered(400);
+        afterFull();
+        await minute();
+        expect(asked()).toEqual([400]);
+        expect(world().bunpro).toEqual([expect.stringMatching(/^set 4000 /)]);
+        expect(nextOf(400)).toBeGreaterThan(NOW);
+        expect(world().gm.get("syncLastFull")).toBe(NOW);
+    });
+
+    it("is found though the number of due items stays the same", async () => {
+        setup([parked(410), parked(411)]);
+        // Another item is due, which one of the changes will end.
+        world().queueExtra.push({
+            type: "GrammarPoint",
+            id: 900,
+            next: NOW - H,
+        });
+        afterFull();
+        await minute();
+        expect(asked()).toEqual([]);
+        later(MINUTE);
+        lowered(410); // one more due...
+        world().queueExtra.length = 0; // ...and one less
+        await minute();
+        expect(asked()).toEqual([410]);
+        expect(world().bunpro).toEqual([expect.stringMatching(/^set 4100 /)]);
+    });
+
+    it("is left alone when the queue is the same as last time (304), but the quick check still runs", async () => {
+        setup([parked(420), parked(421)]);
+        review(420).next = NOW + 30e3;
+        afterFull();
+        await minute();
+        expect(world().queueReads).toBe(1);
+        later(MINUTE);
+        // 420 is due now, but nothing in the queue changed: the full check finds it.
+        // 421 is due in Anki now, which the quick check follows.
+        stub(421).isDue = true;
+        await minute();
+        expect(world().queueReads).toBe(2);
+        expect(asked()).toEqual([421]);
+        expect(world().bunpro).toEqual([expect.stringMatching(/^set 4210 /)]);
+        expect(world().searches.filter(isItemSearch)).toEqual([]);
+    });
+
+    it("asks Anki about no item when none is due on Bunpro", async () => {
+        setup([parked(422)]);
+        afterFull();
+        await minute();
+        expect(world().queueReads).toBe(1);
+        expect(world().searches.filter(isItemSearch)).toEqual([]);
+    });
+
+    it("isn't hydrated again after its own re-park, which changes the queue", async () => {
+        setup([parked(430)]);
+        lowered(430);
+        afterFull();
+        await minute();
+        expect(world().bunpro).toHaveLength(1);
+        const hydrates = world().hydrated.length;
+        later(MINUTE);
+        await minute();
+        expect(world().queueReads).toBe(2);
+        expect(world().hydrated).toHaveLength(hydrates);
+        expect(world().bunpro).toHaveLength(1);
+    });
+
+    it("isn't checked when it's due in Anki too: the quick check does that", async () => {
+        setup([{ gp: 440, isDue: true, next: NOW - H }]);
+        afterFull();
+        await minute();
+        // Once, by the quick check, not again by the targeted check.
+        expect(asked()).toEqual([440]);
+        expect(world().bunpro).toEqual([]);
+    });
+
+    it("isn't checked when its stub is suspended", async () => {
+        setup([{ ...parked(445), queue: -1 }]);
+        lowered(445);
+        afterFull();
+        await minute();
+        expect(asked()).toEqual([]);
+        expect(world().bunpro).toEqual([]);
+    });
+});
+
+describe("items due on Bunpro without a stub", () => {
+    it("are left alone, also one of another type with a bridged item's ID", async () => {
+        setup([parked(450)]);
+        world().reviews.set(777, { ...review(450), id: 7770, next: NOW - H });
+        world().queueExtra.push(
+            { type: "Vocab", id: 450, next: NOW - H },
+            { type: "Kanji", id: 451, next: NOW - H },
+        );
+        afterFull();
+        await minute();
+        expect(world().queueReads).toBe(1);
+        expect(asked()).toEqual([]);
+        expect(world().bunpro).toEqual([]);
+    });
+});
+
+describe("a long queue", () => {
+    /** Entries for items with no stub, all due. */
+    const dueEntries = (count: number) =>
+        Array.from({ length: count }, (_, i) => ({
+            type: "GrammarPoint",
+            id: 1000 + i,
+            next: NOW,
+        }));
+
+    it("that is all due is read as it is: no full check, what lies beyond waits for the hourly one", async () => {
+        setup([parked(460), parked(461), parked(462)]);
+        lowered(460);
+        lowered(462);
+        // 499 more before them, so the 500 listed end with 460.
+        world().queueExtra.push(
+            ...dueEntries(499).map((e) => ({ ...e, next: NOW - H })),
+        );
+        world().gm.set("syncLastFull", NOW - 30 * MINUTE);
+        await minute();
+        expect(world().gm.get("syncLastFull")).toBe(NOW - 30 * MINUTE);
+        expect(asked()).toEqual([460]);
+        expect(world().bunpro).toEqual([expect.stringMatching(/^set 4600 /)]);
+        expect(review(462).streak).toBe(2);
+    });
+
+    it("is looked up in several searches when many stubs are due", async () => {
+        const gps = Array.from({ length: 51 }, (_, i) => 500 + i);
+        setup(gps.map(parked));
+        for (const gp of gps) lowered(gp);
+        afterFull();
+        await minute();
+        expect(asked()).toEqual(gps);
+        expect(world().bunpro).toHaveLength(51);
+    });
+});
+
+describe("a reply in an unknown format", () => {
+    it("is reported once, whatever it changes into, and left to the hourly full check", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        setup([parked(470)]);
+        lowered(470);
+        world().queueReply = { not: "a queue" };
+        world().gm.set("syncLastFull", NOW - 30 * MINUTE);
+        await minute();
+        expect(world().gm.get("syncLastFull")).toBe(NOW - 30 * MINUTE);
+        expect(world().bunpro).toEqual([]);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn).toHaveBeenCalledWith(
+            expect.stringContaining("review queue"),
+        );
+        // Changed again (a new ETag) but still unreadable: not reported again.
+        later(MINUTE);
+        world().queueReply = { still: "not a queue" };
+        await minute();
+        expect(world().queueReads).toBe(2);
+        expect(warn).toHaveBeenCalledTimes(1);
+        // Unchanged since: not even read again.
+        later(MINUTE);
+        await minute();
+        expect(warn).toHaveBeenCalledTimes(1);
+    });
+
+    it("is reported again if it comes back after a good reply", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        setup([parked(471)]);
+        afterFull();
+        world().queueReply = {};
+        await minute();
+        later(MINUTE);
+        world().queueReply = undefined;
+        await minute();
+        later(MINUTE);
+        world().queueReply = {};
+        await minute();
+        expect(warn).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe("a queue that can't be read", () => {
+    it("doesn't stop the quick check, and is reported once", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        setup([{ gp: 475, isDue: true, next: NOW + D }]);
+        afterFull();
+        world().failPaths.set("/user_stats/review_queue", 404);
+        await minute();
+        // Rule 1 still ran.
+        expect(review(475).next).toBeLessThanOrEqual(NOW);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn).toHaveBeenCalledWith(
+            expect.stringContaining("review queue"),
+        );
+        later(MINUTE);
+        await minute();
+        expect(warn).toHaveBeenCalledTimes(1);
+    });
+
+    it("is reported again when the problem changes", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        setup([parked(476)]);
+        afterFull();
+        world().failPaths.set("/user_stats/review_queue", 404);
+        await minute();
+        later(MINUTE);
+        world().failPaths.set("/user_stats/review_queue", 500);
+        await minute();
+        expect(warn).toHaveBeenCalledTimes(2);
+        // Not saved as handled: read again once it works.
+        later(MINUTE);
+        world().failPaths.clear();
+        lowered(476);
+        await minute();
+        expect(world().bunpro).toEqual([expect.stringMatching(/^set 4760 /)]);
+    });
+});
+
+describe("reading the queue", () => {
+    it("is done once a minute by all tabs together", async () => {
+        const other = await load();
+        setup([parked(480)]);
+        afterFull();
+        await minute();
+        await minute(other);
+        expect(world().queueReads).toBe(1);
+        later(MINUTE);
+        await minute(other);
+        expect(world().queueReads).toBe(2);
+    });
+
+    it("is done again after 50 seconds, not before", async () => {
+        setup([parked(481)]);
+        afterFull();
+        world().gm.set("queueLastRead", NOW - 49_999);
+        await minute();
+        expect(world().queueReads).toBe(0);
+        world().gm.set("queueLastRead", NOW - 50_000);
+        await minute();
+        expect(world().queueReads).toBe(1);
+    });
+
+    it("keeps Bunpro's ETag for other tabs and later page loads", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        setup([parked(482)]);
+        afterFull();
+        await minute();
+        expect(world().gm.get("queueEtag")).toMatch(/^W\/"/);
+        expect(warn).not.toHaveBeenCalled();
+        later(MINUTE);
+        const reloaded = await load();
+        await minute(reloaded);
+        expect(world().queueReads).toBe(2);
+        // Unchanged: nothing asked about, though it would be 200 without the ETag.
+        expect(asked()).toEqual([]);
+    });
+
+    it("is left out of full, manual and page-action checks", async () => {
+        setup([parked(483)]);
+        await t.full();
+        await t.syncAfterAction([review(483).id]);
+        await t.syncAfterAction(null);
+        expect(world().queueReads).toBe(0);
+    });
+
+    it("is tried again when Anki couldn't be asked", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        setup([parked(484)]);
+        lowered(484);
+        afterFull();
+        world().ankiDown = true;
+        await minute();
+        expect(warn).toHaveBeenCalled();
+        expect(world().bunpro).toEqual([]);
+        expect(world().gm.has("queueEtag")).toBe(false);
+        world().ankiDown = false;
+        later(MINUTE);
+        await minute();
+        expect(world().bunpro).toEqual([expect.stringMatching(/^set 4840 /)]);
+    });
+});

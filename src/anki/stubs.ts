@@ -19,7 +19,13 @@ import {
 import { Fsrs6 } from "./fsrs";
 import type { DeckConfig } from "./setup";
 import { STATE_FIELD } from "./stub";
-import { type Item, itemKey, itemLink, type ReviewState } from "@/bunpro/items";
+import {
+    type Item,
+    type ItemRef,
+    itemKey,
+    itemLink,
+    type ReviewState,
+} from "@/bunpro/items";
 import { isReviewableType } from "@/bunpro/reviews";
 import { MASTER_STAGE, stageDays } from "@/bunpro/stages";
 import { type AnkiLink, dropAnswers } from "@/storage";
@@ -322,6 +328,30 @@ export const findStub = (link: AnkiLink, item: Item) =>
         link,
         `"ReviewableType:${item.type}" "ReviewableId:${item.id}"`,
     );
+
+/** Items per search: its query lists them all. */
+const ITEMS_PER_SEARCH = 50;
+
+/**
+ * The review IDs of these items' stubs that aren't due in Anki (leaving out
+ * suspended and buried ones, which no check looks at).
+ */
+export async function idleReviewIds(
+    link: AnkiLink,
+    items: ItemRef[],
+): Promise<number[]> {
+    const ids: number[] = [];
+    for (const some of chunks(items, ITEMS_PER_SEARCH)) {
+        const pairs = some
+            .map((i) => `("ReviewableType:${i.type}" "ReviewableId:${i.id}")`)
+            .join(" OR ");
+        const cards = await anki<number[]>("findCards", {
+            query: `mid:${link.noteTypeId} -is:suspended -is:buried -is:due (${pairs})`,
+        });
+        for (const stub of await readStubs(cards)) ids.push(stub.reviewId);
+    }
+    return ids;
+}
 
 /** The stub for a Bunpro review ID, by its ReviewId field. */
 export const findStubByReviewId = (link: AnkiLink, reviewId: number) =>

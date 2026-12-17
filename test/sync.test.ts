@@ -12,6 +12,7 @@ import {
     dayStart,
     expectedStage,
     nextOf,
+    queueJustRead,
     resetOnBunpro,
     resetWorld,
     review,
@@ -287,6 +288,7 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
 
     it("is applied by automatic runs over an hour after the last full check", async () => {
         setup([{ gp: 19, due: DAY0 + 3, goodIvl: 0, next: NOW - H }]);
+        queueJustRead();
         world().gm.set("syncLastFull", NOW - H);
         await t.syncDue({ quiet: true });
         expect(world().bunpro).toEqual([]);
@@ -2182,7 +2184,10 @@ describe("a change made on Bunpro's page", () => {
         Object.assign(review(gp), { next: NOW });
     };
     /** The hourly full check ran just now. */
-    const afterFull = () => world().gm.set("syncLastFull", Date.now());
+    const afterFull = () => {
+        world().gm.set("syncLastFull", Date.now());
+        queueJustRead();
+    };
 
     it("checks a reset item against Anki at once, and no other stub", async () => {
         setup(
@@ -2530,6 +2535,7 @@ describe("runs", () => {
             { gp: 55, isDue: true, next: NOW - H },
         ]);
         world().gm.set("syncLastFull", Date.now());
+        queueJustRead();
         // Started while the quick check is asking Bunpro.
         let manual: Promise<{ text: string }[]> | undefined;
         world().onHydrate = () => {

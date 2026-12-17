@@ -2,7 +2,7 @@
  * Bunpro's frontend API, authenticated the way Bunpro's own app does: with the
  * token from its readable `frontend_api_token` cookie.
  */
-import { requestJson } from "@/http";
+import { type JsonResponse, requestJson } from "@/http";
 
 const API_BASE = "https://api.bunpro.jp/api/frontend";
 const TOKEN_COOKIE = "frontend_api_token";
@@ -11,11 +11,13 @@ export class BunproError extends Error {
     override name = "BunproError";
 }
 
-export async function bunproRequest<T>(
+/** The reply to a request; anything but success (or 304, "unchanged") throws. */
+async function bunproCall(
     method: "GET" | "POST" | "PATCH",
     path: string,
     body?: unknown,
-): Promise<T> {
+    headers: Record<string, string> = {},
+): Promise<JsonResponse> {
     const token = readCookie(TOKEN_COOKIE);
     if (!token) throw new BunproError("Not signed in to Bunpro.");
     const res = await requestJson({
@@ -24,16 +26,42 @@ export async function bunproRequest<T>(
         headers: {
             Accept: "application/json",
             Authorization: `Token token=${token}`,
+            ...headers,
         },
         body,
         timeout: 60_000,
     });
     if (res.status === 401)
         throw new BunproError("Bunpro says you're signed out.");
-    if (res.status < 200 || res.status >= 300) {
+    if (res.status !== 304 && (res.status < 200 || res.status >= 300)) {
         throw new BunproError(`Bunpro ${path} responded ${res.status}`);
     }
-    return res.body as T;
+    return res;
+}
+
+export async function bunproRequest<T>(
+    method: "GET" | "POST" | "PATCH",
+    path: string,
+    body?: unknown,
+): Promise<T> {
+    return (await bunproCall(method, path, body)).body as T;
+}
+
+/**
+ * GETs `path` unless Bunpro's reply is still the one with this ETag: null
+ * then (304, no body), else the new body and its ETag.
+ */
+export async function bunproRequestIfChanged(
+    path: string,
+    etag: string | null,
+): Promise<{ body: unknown; etag: string | null } | null> {
+    const res = await bunproCall(
+        "GET",
+        path,
+        undefined,
+        etag === null ? {} : { "If-None-Match": etag },
+    );
+    return res.status === 304 ? null : { body: res.body, etag: res.etag };
 }
 
 /** Whether Bunpro's API token cookie is there (signed in, as far as we can tell). */

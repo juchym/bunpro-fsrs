@@ -170,6 +170,14 @@ export interface World {
     historyFetches: number;
     /** The history routes' reply as given, instead of the history. */
     historyReply: unknown;
+    /** The queries of Anki's findCards requests, in order. */
+    searches: string[];
+    /** How many times the review queue was asked (a 304 counts). */
+    queueReads: number;
+    /** Entries in the review queue besides the reviews': items that have no review here. */
+    queueExtra: { type: string; id: number; next: number }[];
+    /** The review queue's reply as given, instead of the reviews'. */
+    queueReply: unknown;
     /** Bunpro's items, by type and slug (/reviewables/...). */
     items: BunproItem[];
     /** Bunpro's decks, by deck code. */
@@ -332,6 +340,10 @@ export function resetWorld(): World {
         history: [],
         historyFetches: 0,
         historyReply: undefined,
+        searches: [],
+        queueReads: 0,
+        queueExtra: [],
+        queueReply: undefined,
         items: [],
         bunproDecks: {},
     };
@@ -339,6 +351,9 @@ export function resetWorld(): World {
 }
 
 export const world = () => globalThis.__world;
+
+/** The review queue was read just now by some tab: a check doesn't read it again. */
+export const queueJustRead = () => world().gm.set("queueLastRead", Date.now());
 
 /**
  * An answer given elsewhere to the review of `gp`, `hoursAgo` hours before
@@ -642,11 +657,60 @@ interface StoredCounts {
     forwarded_at?: string;
 }
 
+/** How many entries Bunpro's review queue has at most. */
+const QUEUE_SIZE = 500;
+
+/**
+ * Bunpro's review queue: the reviews with a next date and the extra entries,
+ * soonest first, cut at QUEUE_SIZE, with a weak ETag of its content. A request
+ * with that ETag gets 304 and no body.
+ */
+function bunproQueue(
+    sent: Record<string, string>,
+): [number, unknown, Record<string, string>] {
+    const w = world();
+    w.queueReads++;
+    const entries =
+        w.queueReply ??
+        [
+            ...[...w.reviews].flatMap(([gp, r]) =>
+                r.next === null
+                    ? []
+                    : [{ type: "GrammarPoint", id: gp, next: r.next }],
+            ),
+            ...w.queueExtra,
+        ]
+            .sort((a, b) => a.next - b.next)
+            .slice(0, QUEUE_SIZE)
+            .map(({ type, id, next }) => ({
+                reviewable: {
+                    data: {
+                        id: String(id),
+                        type: type === "Vocab" ? "vocab" : "grammar_point",
+                        attributes: { id, type_pascal: type },
+                    },
+                },
+                next_review: new Date(next).toISOString(),
+            }));
+    let hash = 5381;
+    for (const c of JSON.stringify(entries))
+        hash = (hash * 33 + c.charCodeAt(0)) % 2 ** 32;
+    const etag = `W/"${hash.toString(16)}"`;
+    const headers = {
+        etag,
+        "cache-control": "max-age=0, private, must-revalidate",
+    };
+    return sent["If-None-Match"] === etag
+        ? [304, null, headers]
+        : [200, entries, headers];
+}
+
 export function bunpro(
     method: string,
     path: string,
     raw: unknown,
-): [number, unknown] {
+    headers: Record<string, string> = {},
+): [number, unknown, Record<string, string>?] {
     const w = world();
     const body = raw as BunproBody;
     // The methods the real API takes; any other is a script bug.
@@ -657,10 +721,12 @@ export function bunpro(
         "/reviews/update_via_action_type": "PATCH",
         "/summary/last_24_hours": "GET",
         "/summary/last_session": "GET",
+        "/user_stats/review_queue": "GET",
     }[path];
     if (expected && method !== expected) return [405, null];
     const failure = w.failPaths.get(path.split("?")[0] ?? path);
     if (failure !== undefined) return [failure, null];
+    if (path === "/user_stats/review_queue") return bunproQueue(headers);
     const summary = /^\/summary\/(last_24_hours|last_session)$/.exec(path);
     if (summary) return bunproHistory(summary[1] ?? "");
     const item =
@@ -932,6 +998,7 @@ function v6(action: string, p: AnkiParams): unknown {
     switch (action) {
         case "findCards": {
             const q = p.query;
+            w.searches.push(q);
             const dayProbe = /prop:due=(-?\d+)/.exec(q);
             if (dayProbe)
                 // Review cards due that many days from today (DAY0).
@@ -959,6 +1026,22 @@ function v6(action: string, p: AnkiParams): unknown {
                 return [...w.stubs]
                     .filter(([, s]) => nids.includes(String(s.note)))
                     .map(([c]) => c);
+            // Stubs of items not due in Anki, by type and ID (idleReviewIds).
+            const idle =
+                /^mid:\d+ -is:suspended -is:buried -is:due \((.+)\)$/.exec(q);
+            if (idle) {
+                const wanted = [
+                    ...(idle[1] ?? "").matchAll(
+                        /\("ReviewableType:(\w+)" "ReviewableId:(\d+)"\)/g,
+                    ),
+                ].map((m) => `${m[1]}:${m[2]}`);
+                return all
+                    .filter(
+                        ([, s]) =>
+                            !s.isDue && wanted.includes(`${s.type}:${s.gp}`),
+                    )
+                    .map(([c]) => c);
+            }
             const gp = /ReviewableId:(\d+)/.exec(q);
             if (gp)
                 return [...w.stubs]

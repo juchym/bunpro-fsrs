@@ -32,8 +32,13 @@ export function GM_registerMenuCommand(name: string, run: () => void): void {
 interface Request {
     method: string;
     url: string;
+    headers?: Record<string, string>;
     data?: string;
-    onload: (res: { status: number; response: unknown }) => void;
+    onload: (res: {
+        status: number;
+        response: unknown;
+        responseHeaders: string;
+    }) => void;
     onerror: () => void;
     ontimeout: () => void;
 }
@@ -56,12 +61,21 @@ export function GM_xmlhttpRequest(req: Request): void {
                 req.onerror();
                 return;
             }
-            let response: { status: number; response: unknown };
+            let response: {
+                status: number;
+                response: unknown;
+                responseHeaders: string;
+            };
             try {
                 response = raw
-                    ? { status: raw.status ?? 200, response: raw.body }
+                    ? {
+                          status: raw.status ?? 200,
+                          response: raw.body,
+                          responseHeaders: "",
+                      }
                     : {
                           status: 200,
+                          responseHeaders: "",
                           response: anki(req.url.slice(ANKI.length), body),
                       };
             } catch (error) {
@@ -75,15 +89,27 @@ export function GM_xmlhttpRequest(req: Request): void {
         if (req.url.startsWith(BUNPRO)) {
             // A request the fake can't take (a script bug) fails as a 500,
             // so the test fails instead of waiting forever for an answer.
-            let answer: [number, unknown];
+            let answer: [number, unknown, Record<string, string>?];
             try {
-                answer = bunpro(req.method, req.url.slice(BUNPRO.length), body);
+                answer = bunpro(
+                    req.method,
+                    req.url.slice(BUNPRO.length),
+                    body,
+                    req.headers ?? {},
+                );
             } catch (error) {
                 console.error("[fake Bunpro]", error);
                 answer = [500, null];
             }
-            const [status, response] = answer;
-            req.onload({ status, response });
+            const [status, response, headers = {}] = answer;
+            req.onload({
+                status,
+                response,
+                // As Tampermonkey gives them: lines of "name: value".
+                responseHeaders: Object.entries(headers)
+                    .map(([name, value]) => `${name}: ${value}\r\n`)
+                    .join(""),
+            });
             return;
         }
         req.onerror();

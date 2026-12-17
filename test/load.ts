@@ -1,7 +1,7 @@
 /** Loads the script's modules afresh (a new page load), linked to the fake Anki. */
 import { vi } from "vitest";
 
-import { world } from "./fakes/world";
+import { queueJustRead, world } from "./fakes/world";
 
 const LINK = {
     deckId: 1,
@@ -26,9 +26,13 @@ export async function load() {
         ]);
     if (!storage.loadLink()) storage.saveLink(LINK, { quiet: true });
     const full = () => sync.syncDue({ manual: true, quiet: true });
-    /** An automatic run within the hour after a full check: a quick check. */
+    /**
+     * An automatic run within the hour after a full check, the review queue
+     * just read: a quick check.
+     */
     const quick = () => {
         world().gm.set("syncLastFull", Date.now());
+        queueJustRead();
         return sync.syncDue({ quiet: true });
     };
     /** Sends waiting answers, as each sync does first, and waits for them. */
