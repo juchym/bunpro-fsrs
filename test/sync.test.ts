@@ -437,6 +437,11 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
 
 describe("rule 3: answers given elsewhere reach Anki", () => {
     const notices = () => world().notices.map((n) => n.text);
+    /** An Again that put the stub into its relearning step, as told for an answer before the last. */
+    const again = (name: string): unknown =>
+        expect.stringMatching(
+            new RegExp(`^${name}: Again → relearning, next step `),
+        );
 
     it("brings in a correct answer as Good and records Bunpro's counts", async () => {
         setup([
@@ -488,6 +493,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         ]);
         expect(notices()).toEqual([
             "gp21: Recovered 1 review older than 24 hours (1 Missed); its time and number of repeated misses unknown. Sent 2 answers not yet in Anki (Again, Good).",
+            again("gp21"),
             expect.stringContaining("gp21: Good → review"),
         ]);
         // Re-parked once, after the Good.
@@ -509,6 +515,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         ]);
         expect(notices()).toEqual([
             "gp28: Recovered 1 review older than 24 hours (1 Missed); its time and number of repeated misses unknown. Sent 2 answers not yet in Anki (Again, Good).",
+            again("gp28"),
             expect.stringContaining("gp28: Good → review"),
             "gp29: Recovered 1 review older than 24 hours (1 Correct); its time and number of repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
             expect.stringContaining("gp29: Good → review"),
@@ -573,12 +580,13 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 "gp20: Recovered 1 review from the last session (Correct); its exact time and repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
                 "gp20: Recovered 2 reviews from the last 24 hours (Correct, Missed); their exact times and repeated misses unknown. Sent 3 answers not yet in Anki (Good; Again, Good).",
                 expect.stringContaining("gp20: Good → review"),
+                again("gp20"),
+                expect.stringContaining("gp20: Good → review"),
+                expect.stringContaining("gp20: Good → review"),
             ]);
-            expect(world().notices.map((n) => n.kind)).toEqual([
-                "ok",
-                "ok",
-                "ok",
-            ]);
+            expect(world().notices.map((n) => n.kind)).toEqual(
+                Array(6).fill("ok"),
+            );
             expect(world().bunpro).toEqual(["set 200 7"]);
             // Both routes, once.
             expect(world().historyFetches).toBe(2);
@@ -706,14 +714,14 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 "answer 2000 3",
                 "answer 2000 3",
             ]);
-            expect(world().notices.map((n) => n.kind)).toEqual([
-                "ok",
-                "ok",
-                "ok",
-            ]);
+            expect(world().notices.map((n) => n.kind)).toEqual(
+                Array(5).fill("ok"),
+            );
             expect(notices()).toEqual([
                 "gp20: Recovered 1 review from the last session (Correct); its exact time and repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
                 "gp20: Recovered 2 reviews older than 24 hours (1 Correct, 1 Missed); their times, order and number of repeated misses unknown. Sent 2 answers not yet in Anki (Again, Good).",
+                again("gp20"),
+                expect.stringContaining("gp20: Good → review"),
                 expect.stringContaining("gp20: Good → review"),
             ]);
         });
@@ -785,6 +793,8 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 expect(notices()).toEqual([
                     "gp20: Recovered 1 review from the last session (Missed); its exact time and repeated misses unknown. Sent 2 answers not yet in Anki (Again, Good).",
                     "gp20: Recovered 1 review from the last 24 hours (Missed); its exact time and repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
+                    expect.stringContaining("gp20: Good → review"),
+                    again("gp20"),
                     expect.stringContaining("gp20: Good → review"),
                 ]);
             });
@@ -983,14 +993,14 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 answeredElsewhere(20, 1, true);
                 answeredElsewhere(20, 30, false, Number.MAX_SAFE_INTEGER);
                 await t.full();
-                expect(world().notices.map((n) => n.kind)).toEqual([
-                    "ok",
-                    "ok",
-                    "ok",
-                ]);
+                expect(world().notices.map((n) => n.kind)).toEqual(
+                    Array(5).fill("ok"),
+                );
                 expect(notices()).toEqual([
                     "gp20: Recovered 1 review from the last session (Missed); its exact time and repeated misses unknown. Sent 2 answers not yet in Anki (Again, Good).",
                     "gp20: Recovered 1 review from the last 24 hours (Correct); its exact time and repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
+                    again("gp20"),
+                    expect.stringContaining("gp20: Good"),
                     expect.stringContaining("gp20: Good"),
                 ]);
             });
@@ -1279,14 +1289,13 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 answeredElsewhere(20, 1, true);
                 await t.full();
                 expect(answers()).toEqual(["answer 2000 3", "answer 2000 3"]);
-                expect(world().notices.map((n) => n.kind)).toEqual([
-                    "ok",
-                    "ok",
-                    "ok",
-                ]);
+                expect(world().notices.map((n) => n.kind)).toEqual(
+                    Array(4).fill("ok"),
+                );
                 expect(notices()).toEqual([
                     "gp20: Recovered 1 review from the last session (Correct); its exact time and repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
                     "gp20: Recovered 1 review older than 24 hours (1 Correct); its time and number of repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
+                    expect.stringContaining("gp20: Good"),
                     expect.stringContaining("gp20: Good"),
                 ]);
             });
@@ -1307,12 +1316,12 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
             it("tells several older answers, with no history", async () => {
                 elsewhere(20, 13, 2);
                 await t.full();
-                expect(world().notices.map((n) => n.kind)).toEqual([
-                    "ok",
-                    "ok",
-                ]);
+                expect(world().notices.map((n) => n.kind)).toEqual(
+                    Array(3).fill("ok"),
+                );
                 expect(notices()).toEqual([
                     "gp20: Recovered 3 reviews older than 24 hours (2 Correct, 1 Missed); their times, order and number of repeated misses unknown. Sent 2 answers not yet in Anki (Again, Good).",
+                    again("gp20"),
                     expect.stringContaining("gp20: Good"),
                 ]);
             });
@@ -1438,22 +1447,23 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 for (let i = 0; i < 91; i++)
                     answeredElsewhere(20, 1 + (i % 20), true);
                 await t.full();
-                expect(notices()).toEqual([
+                expect(notices().slice(0, 2)).toEqual([
                     expect.stringContaining(
                         "gp20: Recovered 5 reviews from the last session (5 Correct);",
                     ),
                     expect.stringContaining(
                         "gp20: Recovered 86 reviews from the last 24 hours (86 Correct);",
                     ),
-                    expect.stringContaining("gp20: Good"),
                 ]);
+                // Then one notice for each of the 91 answers.
+                expect(notices().slice(2)).toEqual(
+                    Array(91).fill(expect.stringContaining("gp20: Good")),
+                );
                 // The older notice's caveat is not for the history's.
                 expect(notices()[0]).not.toContain("over 100");
-                expect(world().notices.map((n) => n.kind)).toEqual([
-                    "ok",
-                    "ok",
-                    "ok",
-                ]);
+                expect(world().notices.map((n) => n.kind)).toEqual(
+                    Array(93).fill("ok"),
+                );
             });
         });
 
@@ -1650,41 +1660,42 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
 
         it("tells one answer by its totals, without a warning", async () => {
             await stored([3], { answered: 1, fromHistory: 0 });
-            expect(world().notices.map((n) => n.kind)).toEqual(["ok"]);
+            expect(world().notices.map((n) => n.kind)).toEqual(["ok", "ok"]);
             expect(notices()).toEqual([
-                expect.stringContaining(
-                    "gp20: an answer from another device sent to Anki (Good). ",
-                ),
+                "gp20: an answer from another device sent to Anki (Good).",
+                expect.stringContaining("gp20: Good → review"),
             ]);
         });
 
         it("warns for several collapsed into one, with no history", async () => {
             await stored([1, 3], { answered: 3, fromHistory: 0 });
-            expect(world().notices.map((n) => n.kind)).toEqual(["warn"]);
+            expect(world().notices.map((n) => n.kind)).toEqual([
+                "warn",
+                "ok",
+                "ok",
+            ]);
             expect(notices()).toEqual([
-                expect.stringContaining(
-                    "gp20: 3 answers from another device sent to Anki as one (a miss: Again, then Good for its wrap-up): their order is unknown. ",
-                ),
+                "gp20: 3 answers from another device sent to Anki as one (a miss: Again, then Good for its wrap-up): their order is unknown.",
+                again("gp20"),
+                expect.stringContaining("gp20: Good → review"),
             ]);
         });
 
         it("warns for older answers collapsed beside history answers", async () => {
             await stored([3], { answered: 3, fromHistory: 1 });
-            expect(world().notices.map((n) => n.kind)).toEqual(["warn"]);
+            expect(world().notices.map((n) => n.kind)).toEqual(["warn", "ok"]);
             expect(notices()).toEqual([
-                expect.stringContaining(
-                    "gp20: 3 answers from another device sent to Anki (Good); the oldest 2 of them as one, their order is unknown. ",
-                ),
+                "gp20: 3 answers from another device sent to Anki (Good); the oldest 2 of them as one, their order is unknown.",
+                expect.stringContaining("gp20: Good → review"),
             ]);
         });
 
         it("tells what wasn't sent", async () => {
             await stored([3], { answered: 3, fromHistory: 1, skipped: 1 });
-            expect(world().notices.map((n) => n.kind)).toEqual(["ok"]);
+            expect(world().notices.map((n) => n.kind)).toEqual(["ok", "ok"]);
             expect(notices()).toEqual([
-                expect.stringContaining(
-                    "gp20: 2 answers from another device sent to Anki (Good); 1 not sent (turned off in Experiments). ",
-                ),
+                "gp20: 2 answers from another device sent to Anki (Good); 1 not sent (turned off in Experiments).",
+                expect.stringContaining("gp20: Good → review"),
             ]);
         });
     });
@@ -1755,8 +1766,10 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         };
         await t.full();
         expect(answers()).toEqual(["answer 3800 1"]);
+        // The Again that reached Anki is told as the run ends.
         expect(notices()).toEqual([
             "Answer not sent to Anki yet: AnkiConnect answerCards: Anki closed It will be retried.",
+            again("gp38"),
         ]);
         expect((await t.loadAnswers()).map((a) => a.grade)).toEqual([3]);
         // The next check finds the Good waiting: it sends it, and queues nothing.
@@ -1807,10 +1820,13 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         world().answersLeft = 1;
         await t.full();
         expect(answers()).toEqual(["answer 3700 1"]);
-        // Told of the refusal only: the run isn't over.
+        // Told of the refusal and the Again Anki took; the run's source isn't,
+        // for the run isn't over, and nothing follows on Bunpro.
         expect(notices()).toEqual([
             "gp37: Anki refused Good (card open in Anki's reviewer?). Will retry.",
+            again("gp37"),
         ]);
+        expect(world().bunpro).toEqual([]);
         expect((await t.loadAnswers()).map((a) => a.grade)).toEqual([3]);
         world().answersLeft = Infinity;
         await t.full();

@@ -322,8 +322,35 @@ describe("forwarding", () => {
         ]);
         expect(await t.loadAnswers()).toEqual([]);
         expect(
-            world().notices.filter((n) => n.text.startsWith("gp85:")),
-        ).toHaveLength(1);
+            world()
+                .notices.filter((n) => n.text.startsWith("gp85:"))
+                .map((n) => n.text.split(" → ")[0]),
+        ).toEqual(["gp85: Again", "gp85: Good"]);
+    });
+
+    it("tells the answers Anki took when a run is cut off, without following it on Bunpro", async () => {
+        setup([due(87)]);
+        world().answersLeft = 1;
+        await t.saveAnswer({ reviewId: 870, grade: 1, at: NOW });
+        await t.saveAnswer({ reviewId: 870, grade: 3, at: NOW + 1 });
+        await t.saveAnswer({ reviewId: 870, grade: 3, at: NOW + 2 });
+        await t.settled();
+        expect(answers()).toEqual(["answer 8700 1"]);
+        expect(world().notices.map((n) => n.text)).toEqual([
+            "gp87: Anki refused Good (card open in Anki's reviewer?). Will retry.",
+            expect.stringMatching(/^gp87: Again → relearning, next step /),
+        ]);
+        expect(world().bunpro).toEqual([]);
+        // The rest goes next time, and that run's last answer is followed.
+        world().notices.length = 0;
+        world().answersLeft = Infinity;
+        await t.settled();
+        expect(answers()).toHaveLength(3);
+        expect(world().notices.map((n) => n.text)).toEqual([
+            expect.stringMatching(/^gp87: Good → review, 10 d$/),
+            expect.stringMatching(/^gp87: Good → review, 10 d · Bunpro stage /),
+        ]);
+        expect(world().bunpro).toHaveLength(1);
     });
 
     it("skips a buried stub's answer with a warning, and sends the next", async () => {
@@ -395,7 +422,7 @@ describe("waiting answers", () => {
         expect(await t.loadAnswers()).toEqual([]);
     });
 
-    it("are told of and followed on Bunpro once, after the last of a review's run", async () => {
+    it("are each told, and the last of a review's run followed on Bunpro", async () => {
         setup([due(74), due(75)]);
         await t.saveAnswer({ reviewId: 740, grade: 3, at: NOW });
         await t.saveAnswer({ reviewId: 740, grade: 3, at: NOW + 1 });
@@ -404,6 +431,7 @@ describe("waiting answers", () => {
         await t.settled();
         expect(answers()).toHaveLength(3);
         expect(world().notices.map((n) => n.text.slice(0, 5))).toEqual([
+            "gp74:",
             "gp74:",
             "gp75:",
         ]);

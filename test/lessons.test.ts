@@ -126,29 +126,45 @@ describe("lesson quizzes", () => {
 describe("bridging a new lesson", () => {
     it("adds a stub, answers the write-up, misses and lesson, then parks it", async () => {
         newLesson(95);
-        await answer(95, true, 1);
+        await answer(95, true, 2);
         expect(world().anki.at(0)).toBe("add 9501");
         expect(answers()).toEqual([
             "answer 9500 1",
             "answer 9500 1",
+            "answer 9500 1",
             "answer 9500 3",
         ]);
-        // Bunpro's counts, exact each time (the write-up and the miss aren't
+        // Bunpro's counts, exact each time (the write-up and the misses aren't
         // Bunpro answers); the stub is followed once, after the last answer.
-        expect(world().anki.filter((a) => a.startsWith("counts"))).toEqual([
-            "counts 9501 1/0",
-            "counts 9501 1/0",
-            "counts 9501 1/0",
+        expect(world().anki.filter((a) => a.startsWith("counts"))).toEqual(
+            Array(4).fill("counts 9501 1/0"),
+        );
+        expect(world().notices.map((n) => n.kind)).toEqual([
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
         ]);
-        expect(world().notices.map((n) => n.kind)).toEqual(["ok"]);
         expect(await t.loadAnswers()).toEqual([]);
         const stage = expectedStage(dayStart(DAY0 + 10));
-        expect(review(95).streak).toBe(stage);
-        expect(notices()).toMatch(
-            new RegExp(
-                `^gp95: new lesson bridged, Again \\(write-up\\) → Again ×1 \\(misses\\) → Good → review, 10 d · Bunpro stage ${stage}$`,
+        const told = world().notices.map((n) => n.text);
+        expect(told).toEqual([
+            "gp95: new lesson bridged.",
+            expect.stringMatching(
+                /^gp95: Again \(write-up\) → \w+, next step /,
             ),
-        );
+            expect.stringMatching(
+                /^gp95: Again \(miss\) → relearning, next step /,
+            ),
+            expect.stringMatching(
+                /^gp95: Again \(miss\) → relearning, next step /,
+            ),
+            `gp95: Good → review, 10 d · Bunpro stage ${stage}`,
+        ]);
+        expect(review(95).streak).toBe(stage);
+        // Only the last answer moved the Bunpro item.
+        expect(world().bunpro).toEqual([`set 950 ${stage}`]);
     });
 
     it("leaves Bunpro's wrap-up alone after a missed lesson answer", async () => {
@@ -156,9 +172,11 @@ describe("bridging a new lesson", () => {
         await answer(96, false);
         expect(answers()).toEqual(["answer 9600 1", "answer 9600 1"]);
         expect(world().bunpro).toEqual([]);
-        expect(notices()).toMatch(
-            /^gp96: new lesson bridged, Again \(write-up\) → Again → relearning, next step /,
-        );
+        expect(world().notices.map((n) => n.text)).toEqual([
+            "gp96: new lesson bridged.",
+            expect.stringMatching(/^gp96: Again \(write-up\) → /),
+            expect.stringMatching(/^gp96: Again → relearning, next step /),
+        ]);
     });
 
     it("does nothing for a type that isn't switched on", async () => {
@@ -192,9 +210,11 @@ describe("bridging a new lesson", () => {
         await answer(100, true);
         expect(answers()).toEqual(["answer 10000 1"]);
         // The rest waits, and goes after the write-up when Anki takes it.
-        expect(notices()).toBe(
+        // The write-up's notice is told now, as the run ends; its source isn't, for the run isn't done.
+        expect(world().notices.map((n) => n.text)).toEqual([
             "gp100: Anki refused Good (card open in Anki's reviewer?). Will retry.",
-        );
+            expect.stringMatching(/^gp100: Again \(write-up\) → /),
+        ]);
         expect((await t.loadAnswers()).map((a) => a.grade)).toEqual([3]);
         world().answersLeft = Infinity;
         await t.settled();
@@ -204,14 +224,27 @@ describe("bridging a new lesson", () => {
 
     it("warns when the new stub can't be followed on Bunpro", async () => {
         newLesson(102);
-        world().before["cards.get"] = () => {
-            throw new Error("no such card");
+        // Fails the write-up's read and the last answer's (the first and third
+        // reads of a card; a hook runs once, so it arms itself again).
+        let reads = 0;
+        const fail = () => {
+            reads++;
+            world().before["cards.get"] = fail;
+            if (reads === 1 || reads === 3) throw new Error("no such card");
+            return undefined;
         };
+        world().before["cards.get"] = fail;
         await answer(102, true);
-        expect(world().notices.map((n) => n.kind)).toEqual(["warn"]);
-        expect(notices()).toBe(
-            "gp102: new lesson bridged, Again (write-up) → Good sent to Anki, but couldn't follow it on Bunpro: AnkiError: AnkiConnect cards.get: no such card",
-        );
+        expect(world().notices.map((n) => n.kind)).toEqual([
+            "ok",
+            "warn",
+            "warn",
+        ]);
+        expect(world().notices.map((n) => n.text)).toEqual([
+            "gp102: new lesson bridged.",
+            "gp102: Again (write-up) sent to Anki, but couldn't read the card: AnkiError: AnkiConnect cards.get: no such card",
+            "gp102: Good sent to Anki, but couldn't follow it on Bunpro: AnkiError: AnkiConnect cards.get: no such card",
+        ]);
     });
 
     it("warns, and leaves it to its page, when bridging fails", async () => {

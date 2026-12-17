@@ -102,6 +102,26 @@ export const formatDay = (ms: number) => {
         : at.toLocaleDateString(undefined, { dateStyle: "medium" });
 };
 
+/** What the card is: "review, 3 d", "relearning, next step 2:48 PM". */
+function describeState(state: Awaited<ReturnType<typeof cardState>>): string {
+    const { type, interval, wantedAt } = state;
+    const when =
+        type === "review"
+            ? `, ${interval} d`
+            : wantedAt !== null
+              ? `, next step ${formatTime(wantedAt)}`
+              : "";
+    return `${type}${when}`;
+}
+
+/** An answer that doesn't move the Bunpro item: "Again → relearning, next step 2:48 PM". */
+export async function describeAnswer(
+    cardId: number,
+    label: string,
+): Promise<string> {
+    return `${label} → ${describeState(await cardState(cardId))}`;
+}
+
 /**
  * After an answer to a stub: read when Anki next wants it and, after a correct
  * answer, re-park the Bunpro item to match (near the interval of a review
@@ -117,7 +137,8 @@ export async function followAnki(
     label: string,
     correct: boolean,
 ): Promise<string> {
-    const { type, interval, wantedAt } = await cardState(stub.cardId);
+    const state = await cardState(stub.cardId);
+    const { type, interval, wantedAt } = state;
     let bunpro = "";
     if (correct && wantedAt !== null && stub.item) {
         try {
@@ -136,11 +157,5 @@ export async function followAnki(
             );
         }
     }
-    const when =
-        type === "review"
-            ? `, ${interval} d`
-            : wantedAt !== null
-              ? `, next step ${formatTime(wantedAt)}`
-              : "";
-    return `${label} → ${type}${when}${bunpro}`;
+    return `${label} → ${describeState(state)}${bunpro}`;
 }

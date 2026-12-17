@@ -66,7 +66,7 @@ async function pageLoads(...reviews: ReturnType<typeof record>[]) {
 }
 
 describe("misses given elsewhere, still in wrap-up", () => {
-    it("sends one Again for each, with Bunpro's counts, and tells once", async () => {
+    it("sends one Again for each, with Bunpro's counts, and tells each", async () => {
         waiting(70, 3);
         await pageLoads(record(70, 2));
         expect(answers()).toEqual(["answer 7000 1", "answer 7000 1"]);
@@ -76,9 +76,13 @@ describe("misses given elsewhere, still in wrap-up", () => {
         ]);
         expect(notices()).toEqual([
             "gp70: Recovered 2 misses still in wrap-up from a review started on another device; their exact times unknown. Sent 2 answers not yet in Anki (Again, Again).",
+            // One notice for each Again, though the two read alike.
+            expect.stringMatching(/^gp70: Again → relearning/),
             expect.stringMatching(/^gp70: Again → relearning/),
         ]);
-        expect(world().notices.map((n) => n.kind)).toEqual(["ok", "ok"]);
+        expect(world().notices.map((n) => n.kind)).toEqual(["ok", "ok", "ok"]);
+        // Each is asked to be shown, though the two Again lines read alike.
+        expect(world().repeated).toEqual(notices());
         expect(await t.loadAnswers()).toEqual([]);
     });
 

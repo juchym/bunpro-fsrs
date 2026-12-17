@@ -14,8 +14,8 @@
  *
  * `applyToStub` answers the stub and records Bunpro's counts. The Bunpro item
  * follows Anki (is re-parked) and the user is told once for the waiting answers
- * of a review: after its last one. `afterAnswers` runs syncing under
- * the same lock, after the waiting answers.
+ * of a review: after its last one. Each answer gets a notice of its own.
+ * `afterAnswers` runs syncing under the same lock, after the waiting answers.
  */
 import { AnkiError } from "@/anki/connect";
 import {
@@ -36,7 +36,7 @@ import { QueueStorageError } from "@/queueDb";
 import { bridgeLesson, lessonAnswers, takeLesson } from "./autoBridge";
 import type { Answer } from "./events";
 import { foundNotices, told, wrapupNotice } from "./foundNotices";
-import { followAnki } from "./repark";
+import { describeAnswer, followAnki } from "./repark";
 import { recoverSending } from "./sending";
 import {
     adoptLegacyAnswers,
@@ -142,6 +142,8 @@ export function forwardAnswer(answer: BunproAnswer): void {
 interface Run {
     /** The grades Anki took. */
     grades: (1 | 3)[];
+    /** The notices of the answers Anki took before the last, not told yet. */
+    lines: { text: string; failed: boolean }[];
     /** The lesson, once its stub was made. */
     lesson?: Lesson;
     /** Bunpro's state when the stub was made: the counts of the lesson's answers. */
@@ -160,8 +162,20 @@ export async function flushPending(): Promise<void> {
     // A tab still running an older script version may have written the old list.
     await adoptLegacyAnswers();
     // One run per review: answers of several reviews may be interleaved in the
-    // queue (found at the same moment), but each review is told and followed once.
+    // queue (found at the same moment), but each review's source is told and
+    // followed once.
     const runs = new Map<number, Run>();
+    try {
+        await sendWaiting(runs);
+    } finally {
+        // A run cut off (held, stopped or failed) still tells the answers Anki
+        // took; its source is told when its last answer is finally sent.
+        for (const run of runs.values()) tellLines(run);
+    }
+}
+
+/** Sends the waiting answers, a run for each review in `runs`. */
+async function sendWaiting(runs: Map<number, Run>): Promise<void> {
     // Reviews whose queue has to wait.
     const held = new Set<number>();
     for (;;) {
@@ -173,7 +187,7 @@ export async function flushPending(): Promise<void> {
         const last = waiting.every(
             (a) => a === next || a.reviewId !== next.reviewId,
         );
-        const run = runs.get(next.reviewId) ?? { grades: [] };
+        const run = runs.get(next.reviewId) ?? { grades: [], lines: [] };
         runs.set(next.reviewId, run);
         const outcome = await forward(next, run, last);
         if (outcome === "stop") return;
@@ -182,7 +196,12 @@ export async function flushPending(): Promise<void> {
             continue;
         }
         await deleteAnswer(next);
-        if (last) runs.delete(next.reviewId);
+        if (last) {
+            // Normally told already; not if the last answer wasn't sent (its
+            // stub is gone or blocked now).
+            tellLines(run);
+            runs.delete(next.reviewId);
+        }
     }
 }
 
@@ -260,8 +279,11 @@ async function forward(
             }
         }
         if (stored.wrapup) run.wrapup = stored.wrapup;
+        const sent = sentLabel(run, label);
         run.grades.push(stored.grade);
-        if (last) await tell(stub, stored, run);
+        // Read now, while the card is as this answer left it.
+        if (last) await tell(stub, stored, run, sent);
+        else run.lines.push(await lineOf(stub, sent));
         return "done";
     } catch (error) {
         notify(
@@ -278,39 +300,64 @@ async function forward(
 const EACH = { repeat: true };
 
 /**
- * Follows the last answer of a run on Bunpro, and tells the user what the run
- * did, by where it came from: given here, found by syncing, or a lesson.
+ * How the answer being sent is told: a lesson's first answer is the write-up's
+ * Again, then come its quiz misses; the rest are named by their grade.
  */
-async function tell(stub: Stub, last: StoredAnswer, run: Run): Promise<void> {
+function sentLabel({ lesson, grades }: Run, label: string): string {
+    if (lesson && grades.length === 0) return "Again (write-up)";
+    if (lesson && grades.length <= lesson.misses) return "Again (miss)";
+    return label;
+}
+
+/** The notice of an answer that isn't its run's last: what it did to the card, without following on Bunpro. */
+async function lineOf(
+    stub: Stub,
+    label: string,
+): Promise<Run["lines"][number]> {
+    try {
+        return {
+            text: `${stub.name}: ${await describeAnswer(stub.cardId, label)}`,
+            failed: false,
+        };
+    } catch (error) {
+        // The answer is in Anki; only its telling failed.
+        return {
+            text: `${stub.name}: ${label} sent to Anki, but couldn't read the card: ${String(error)}`,
+            failed: true,
+        };
+    }
+}
+
+/** Tells the answers of the run that haven't been told, once each. */
+function tellLines(run: Run): void {
+    for (const { text, failed } of run.lines.splice(0))
+        notify(failed ? "warn" : "ok", text, EACH);
+}
+
+/**
+ * Tells what a run did, by where it came from: given here, found by syncing,
+ * or a lesson; then each answer Anki took, in order. The last answer follows
+ * on Bunpro, and its notice ends the run's.
+ */
+async function tell(
+    stub: Stub,
+    last: StoredAnswer,
+    run: Run,
+    sent: string,
+): Promise<void> {
     const correct = last.grade === 3;
-    const label = correct ? "Good" : "Again";
     const { lesson } = run;
-    const sent = lesson
-        ? `Again (write-up) → ${lesson.misses > 0 ? `Again ×${lesson.misses} (misses) → ` : ""}${label}`
-        : label;
-    const { followed, followFailed } = await follow(
-        stub,
-        last.reviewId,
-        sent,
-        correct,
-    );
     if (lesson) {
-        notify(
-            followFailed ? "warn" : "ok",
-            `${stub.name}: new lesson bridged, ${followed}`,
-            EACH,
-        );
+        notify("ok", `${stub.name}: new lesson bridged.`, EACH);
     } else if (run.wrapup) {
         notify(
             "ok",
             `${stub.name}: ${wrapupNotice(run.wrapup.misses, true)}`,
             EACH,
         );
-        tellFollowed(stub, followed, followFailed);
     } else if (last.found?.sources) {
         for (const text of foundNotices(last.found.sources, last.review))
             notify("ok", `${stub.name}: ${text}`, EACH);
-        tellFollowed(stub, followed, followFailed);
     } else if (last.found) {
         // Stored before the sources were kept: told by its totals.
         const { fromHistory, skipped = 0 } = last.found;
@@ -323,19 +370,25 @@ async function tell(stub: Stub, last: StoredAnswer, run: Run): Promise<void> {
         const given =
             run.grades.length > 1
                 ? "a miss: Again, then Good for its wrap-up"
-                : label;
+                : sent;
         const how =
             fromHistory === 0
                 ? `${collapsed ? " as one" : ""} (${given})${collapsed ? ": their order is unknown" : ""}`
                 : ` (${told(run.grades)})${collapsed ? `; the oldest ${older} of them as one, their order is unknown` : ""}`;
         notify(
-            collapsed || followFailed ? "warn" : "ok",
-            `${stub.name}: ${answered === 1 ? "an answer" : `${answered} answers`} from another device sent to Anki${how}${skipped > 0 ? `; ${skipped} not sent (turned off in Experiments)` : ""}. ${followed}`,
+            collapsed ? "warn" : "ok",
+            `${stub.name}: ${answered === 1 ? "an answer" : `${answered} answers`} from another device sent to Anki${how}${skipped > 0 ? `; ${skipped} not sent (turned off in Experiments)` : ""}.`,
             EACH,
         );
-    } else {
-        tellFollowed(stub, followed, followFailed);
     }
+    tellLines(run);
+    const { followed, followFailed } = await follow(
+        stub,
+        last.reviewId,
+        sent,
+        correct,
+    );
+    tellFollowed(stub, followed, followFailed);
 }
 
 /** Tells how the Bunpro item followed Anki: a notice of its own. */

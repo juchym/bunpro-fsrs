@@ -6,8 +6,10 @@
   answer given here is marked before Bunpro counts it, and the mark goes when the
   answer is queued, so a sync can't take it for one given elsewhere. A mark left by a
   closed tab is ignored.
-- Each answer gets its own notice, even when it reads the same as one already
-  shown.
+- Each answer sent to Anki gets its own notice ("Again → relearning, next step 2:48
+  PM"), also within a run found by syncing or made by a lesson, even when it reads the
+  same as one already shown. The Bunpro item follows only the last of them. A lesson
+  is first told as "new lesson bridged.".
 - Answers given elsewhere are told in one notice for each source they were recovered
   from (the last session, the last 24 hours, older than 24 hours): the reviews
   recovered from Bunpro (Correct or Missed), what that source loses (exact times,
@@ -16,8 +18,8 @@
   may not be accurate. A source whose Experiments switch is off is told as detected
   and ignored, also when that leaves nothing to send. The notice for misses still in
   a wrap-up (from a review started on another device) says their exact times are
-  unknown, and is shown once also when the wrap-up switch is off. How the Bunpro item
-  followed Anki is a notice of its own after these.
+  unknown, and is shown once also when the wrap-up switch is off. The answers sent are
+  told one by one after these.
   The fourth Experiments switch is now called "Recover answers older than 24 hours".
 - Long sync notices show the first three items and say how many more; the full list
   is in the browser console.

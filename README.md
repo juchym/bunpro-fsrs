@@ -103,8 +103,9 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
   both history lists have is told under the last session, unless only the last 24 hours
   sent it. Past 100 reviews of an item the older notice adds that its Missed count may
   not be accurate. A source whose switch is off is told as "Detected" with "Ignored".
-  Misses still in a wrap-up say their exact times are unknown. How the Bunpro item
-  followed Anki is a separate notice after these.
+  Misses still in a wrap-up say their exact times are unknown. After these comes one
+  notice for each answer sent ("Again → relearning, next step 2:48 PM"), the last with
+  the Bunpro item's new stage; a new lesson is told as "new lesson bridged." first.
 - **Each way of recovering answers has a switch under Experiments in Settings, all
   on:** "Recover answers from unfinished wrap-ups", "…from the last session", "…from the
   last 24 hours" and "Recover answers older than 24 hours". Turning one off means those answers aren't
