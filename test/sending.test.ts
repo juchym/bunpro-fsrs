@@ -70,7 +70,7 @@ describe("a send that is cut short", () => {
         world().before.getReviewsOfCards = () => {
             asked++;
         };
-        t.forwardAnswer({ reviewId: 100, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 100, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(answers()).toEqual(["answer 1000 3"]);
         expect(asked).toBe(1);
@@ -84,7 +84,7 @@ describe("a send that is cut short", () => {
         world().before.updateNoteFields = () => {
             seen = marker(1100);
         };
-        t.forwardAnswer({ reviewId: 110, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 110, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(await seen).toEqual({
             at: NOW,
@@ -98,7 +98,7 @@ describe("a send that is cut short", () => {
     it("doesn't send again when Anki took the answer but its reply was lost", async () => {
         setup([due(12)]);
         world().lostReplies = 1;
-        t.forwardAnswer({ reviewId: 120, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 120, correct: true, at: NOW, token: "t" });
         await t.settled(); // the retry
         expect(answers()).toEqual(["answer 1200 3"]);
         expect(world().anki).toContain(`counts 1201 6/0`);
@@ -118,7 +118,7 @@ describe("a send that is cut short", () => {
         world().before.answerCards = () => {
             throw new Error("collection is locked");
         };
-        t.forwardAnswer({ reviewId: 130, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 130, correct: true, at: NOW, token: "t" });
         // Every lookup of the log, with the marker as it is at that moment
         // (a hook runs once, so it sets itself again).
         const seen: ReturnType<typeof marker>[] = [];
@@ -142,7 +142,7 @@ describe("a send that is cut short", () => {
             throw new Error("collection is locked");
         };
         logged(1400, NOW - 1);
-        t.forwardAnswer({ reviewId: 140, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 140, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(answers()).toEqual(["answer 1400 3"]);
     });
@@ -292,7 +292,7 @@ describe("a send that is cut short", () => {
 describe("a send to a stub without recorded counts", () => {
     it("sends and settles with nothing to write", async () => {
         setup([{ ...due(23), counts: null }]);
-        t.forwardAnswer({ reviewId: 230, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 230, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(world().anki).toEqual(["answer 2300 3"]);
         expect(await marker(2300)).toBeNull();
@@ -306,7 +306,7 @@ describe("a send whose counts weren't written", () => {
         world().before.updateNoteFields = () => {
             throw new Error("note is open in the editor");
         };
-        t.forwardAnswer({ reviewId: 300, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 300, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(warn).toHaveBeenCalled();
         expect(await marker(3000)).not.toBeNull();

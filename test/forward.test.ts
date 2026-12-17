@@ -50,7 +50,7 @@ const due = (gp: number) => ({
 describe("forwarding", () => {
     it("sends a correct answer as Good, records the counts and re-parks", async () => {
         setup([due(60)]);
-        t.forwardAnswer({ reviewId: 600, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 600, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(answers()).toEqual(["answer 6000 3"]);
         expect(world().anki).toContain(`counts 6001 6/0`);
@@ -63,7 +63,7 @@ describe("forwarding", () => {
 
     it("asks for its notice to be shown even when one like it is still up", async () => {
         setup([due(61)]);
-        t.forwardAnswer({ reviewId: 610, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 610, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(world().notices).toHaveLength(1);
         expect(world().repeated).toEqual([notices()]);
@@ -75,7 +75,7 @@ describe("forwarding", () => {
         world().before["cards.get"] = () => {
             stub(93).goodIvl = 40;
         };
-        t.forwardAnswer({ reviewId: 930, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 930, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(review(93).streak).toBe(8);
         expect(notices()).toBe("gp93: Good → review, 40 d · Bunpro stage 8");
@@ -89,21 +89,21 @@ describe("forwarding", () => {
             s.due = Math.floor(NOW / 1000) + 3600;
             s.goodIvl = 30;
         };
-        t.forwardAnswer({ reviewId: 940, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 940, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(review(94).streak).toBe(1);
     });
 
     it("parks at stage 1, not 0, when Anki wants it again today", async () => {
         setup([{ ...due(92), goodIvl: 0 }]);
-        t.forwardAnswer({ reviewId: 920, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 920, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(review(92).streak).toBe(1);
     });
 
     it("sends a miss as Again and leaves Bunpro's wrap-up alone", async () => {
         setup([due(61)]);
-        t.forwardAnswer({ reviewId: 610, correct: false, at: NOW });
+        t.forwardAnswer({ reviewId: 610, correct: false, at: NOW, token: "t" });
         await t.settled();
         expect(answers()).toEqual(["answer 6100 1"]);
         // Bunpro counts nothing for a miss until its wrap-up is passed.
@@ -120,7 +120,12 @@ describe("forwarding", () => {
     it("counts a Good after Agains as one answer and one miss, however many Agains", async () => {
         setup([due(62)]);
         [false, false, true].forEach((correct, i) =>
-            t.forwardAnswer({ reviewId: 620, correct, at: NOW + i }),
+            t.forwardAnswer({
+                reviewId: 620,
+                correct,
+                at: NOW + i,
+                token: "t",
+            }),
         );
         await t.settled();
         expect(answers()).toEqual([
@@ -138,14 +143,14 @@ describe("forwarding", () => {
             { cardId: 6300, id: 1, ease: 1 },
             { cardId: 6300, id: 2, ease: 3 },
         );
-        t.forwardAnswer({ reviewId: 630, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 630, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(counts(6300)).toBe("counts 6301 6/0");
     });
 
     it("leaves the counts of a stub without any alone", async () => {
         setup([{ ...due(64), counts: null }]);
-        t.forwardAnswer({ reviewId: 640, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 640, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(answers()).toEqual(["answer 6400 3"]);
         expect(world().anki.filter((a) => a.startsWith("counts"))).toEqual([]);
@@ -154,7 +159,7 @@ describe("forwarding", () => {
     it("leaves Bunpro alone after Good when Anki's day number is unknown", async () => {
         setup([due(90)]);
         world().dayUnknown = true;
-        t.forwardAnswer({ reviewId: 900, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 900, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(answers()).toEqual(["answer 9000 3"]);
         expect(world().bunpro).toEqual([]);
@@ -164,7 +169,7 @@ describe("forwarding", () => {
     it("warns when the item leaves Bunpro while it's re-parked", async () => {
         setup([due(91)]);
         world().onHydrate = () => world().reviews.delete(91);
-        t.forwardAnswer({ reviewId: 910, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 910, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(answers()).toEqual(["answer 9100 3"]);
         expect(world().bunpro).toEqual([]);
@@ -180,7 +185,7 @@ describe("forwarding", () => {
     it("records the counts at once, even if Bunpro then fails", async () => {
         setup([due(62)]);
         world().failSet.add(620);
-        t.forwardAnswer({ reviewId: 620, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 620, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(world().anki).toEqual(["answer 6200 3", `counts 6201 6/0`]);
         expect(await t.loadAnswers()).toEqual([]);
@@ -189,7 +194,7 @@ describe("forwarding", () => {
     it("keeps an answer while Anki is down and sends it once later", async () => {
         setup([due(63)]);
         world().ankiDown = true;
-        t.forwardAnswer({ reviewId: 630, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 630, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(await t.loadAnswers()).toHaveLength(1);
         expect(notices()).toContain(
@@ -204,7 +209,7 @@ describe("forwarding", () => {
     it("keeps an answer Anki refuses (card open in its reviewer)", async () => {
         setup([due(64)]);
         world().refuse.add(6400);
-        t.forwardAnswer({ reviewId: 640, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 640, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(await t.loadAnswers()).toHaveLength(1);
         expect(notices()).toContain("Will retry");
@@ -212,7 +217,7 @@ describe("forwarding", () => {
 
     it("sends an answer given elsewhere earlier than one sent from this browser", async () => {
         setup([due(65)]);
-        t.forwardAnswer({ reviewId: 650, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 650, correct: true, at: NOW, token: "t" });
         await t.settled();
         // Bunpro's history only tells the hour, so it can sort before the browser's answer.
         await t.saveAnswer({ reviewId: 650, grade: 3, at: NOW - 25 * 60000 });
@@ -226,13 +231,18 @@ describe("forwarding", () => {
         world().refuse.add(7400);
         stub(75).queue = -3;
         for (const correct of [false, true]) {
-            t.forwardAnswer({ reviewId: 740, correct, at: NOW });
+            t.forwardAnswer({ reviewId: 740, correct, at: NOW, token: "t" });
             await t.settled();
             const grade = correct ? "Good" : "Again";
             expect(notices()).toContain(`gp74: Anki refused ${grade} (card`);
             world().notices.length = 0;
             await t.clearAnswers(); // the refused one would wait ahead of the next
-            t.forwardAnswer({ reviewId: 750, correct, at: NOW + 1 });
+            t.forwardAnswer({
+                reviewId: 750,
+                correct,
+                at: NOW + 1,
+                token: "t",
+            });
             await t.settled();
             expect(notices()).toContain(`so ${grade} wasn't sent`);
             world().notices.length = 0;
@@ -242,7 +252,7 @@ describe("forwarding", () => {
 
     it("keeps an answer for a stub whose state a newer script wrote, and warns", async () => {
         setup([{ ...due(80), rawCounts: '{"v":2,"times_studied":5}' }]);
-        t.forwardAnswer({ reviewId: 800, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 800, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(answers()).toEqual([]);
         expect(world().anki).toEqual([]);
@@ -319,8 +329,13 @@ describe("forwarding", () => {
     it("skips a buried stub's answer with a warning, and sends the next", async () => {
         setup([due(67), due(68)]);
         stub(67).queue = -3;
-        t.forwardAnswer({ reviewId: 670, correct: true, at: NOW });
-        t.forwardAnswer({ reviewId: 680, correct: true, at: NOW + 1 });
+        t.forwardAnswer({ reviewId: 670, correct: true, at: NOW, token: "t" });
+        t.forwardAnswer({
+            reviewId: 680,
+            correct: true,
+            at: NOW + 1,
+            token: "t",
+        });
         await t.settled();
         expect(answers()).toEqual(["answer 6800 3"]);
         expect(notices()).toContain("gp67: the stub is buried in Anki");
@@ -329,7 +344,7 @@ describe("forwarding", () => {
     it("waits while signed in to another Bunpro account", async () => {
         setup([due(69)]);
         world().userId = 2;
-        t.forwardAnswer({ reviewId: 690, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 690, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(answers()).toEqual([]);
         expect(await t.loadAnswers()).toHaveLength(1);
@@ -357,7 +372,12 @@ describe("forwarding", () => {
 
     it("drops an answer for an item that isn't bridged", async () => {
         setup([]);
-        t.forwardAnswer({ reviewId: 12345, correct: true, at: NOW });
+        t.forwardAnswer({
+            reviewId: 12345,
+            correct: true,
+            at: NOW,
+            token: "t",
+        });
         await t.settled();
         expect(await t.loadAnswers()).toEqual([]);
         expect(world().anki).toEqual([]);
@@ -425,7 +445,7 @@ describe("when something fails", () => {
         world().before.updateNoteFields = () => {
             throw new Error("note is open in the editor");
         };
-        t.forwardAnswer({ reviewId: 930, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 930, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(world().anki).toEqual(["answer 9300 3"]);
         expect(review(93).next).toBeGreaterThan(NOW);
@@ -441,7 +461,7 @@ describe("when something fails", () => {
         world().before["cards.get"] = () => {
             throw new Error("no such card");
         };
-        t.forwardAnswer({ reviewId: 940, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 940, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(answers()).toEqual(["answer 9400 3"]);
         expect(world().bunpro).toEqual([]);
@@ -457,7 +477,7 @@ describe("when something fails", () => {
 describe("unusual cases", () => {
     it("keeps nothing while not linked", async () => {
         await t.clearLink();
-        t.forwardAnswer({ reviewId: 880, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 880, correct: true, at: NOW, token: "t" });
         expect(await t.loadAnswers()).toEqual([]);
     });
 
@@ -474,7 +494,7 @@ describe("unusual cases", () => {
     it("tells the user, and sends nothing, when IndexedDB can't store the answer", async () => {
         setup([due(81)]);
         Object.defineProperty(globalThis, "indexedDB", { value: undefined });
-        t.forwardAnswer({ reviewId: 810, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 810, correct: true, at: NOW, token: "t" });
         await t.settled().catch(() => undefined);
         expect(world().notices.map((n) => n.kind)).toEqual(["warn"]);
         expect(notices()).toMatch(
@@ -490,7 +510,7 @@ describe("unusual cases", () => {
                 throw new Error("the disk is full");
             },
         );
-        t.forwardAnswer({ reviewId: 820, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 820, correct: true, at: NOW, token: "t" });
         await t.settled().catch(() => undefined);
         expect(notices()).toBe(
             "Can't store answers in this browser's storage (IndexedDB): the disk is full",
@@ -503,7 +523,7 @@ describe("unusual cases", () => {
         world().before.answerCards = () => {
             throw new Error("collection is locked");
         };
-        t.forwardAnswer({ reviewId: 890, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 890, correct: true, at: NOW, token: "t" });
         await t.settled(); // the retry
         expect(world().notices.at(0)?.text).toBe(
             "Answer not sent to Anki yet: AnkiConnect answerCards: collection is locked It will be retried.",
@@ -515,7 +535,7 @@ describe("unusual cases", () => {
     it("sends an answer again at once when Anki says it's not at top of queue", async () => {
         setup([due(85)]);
         world().queueMisses = 1;
-        t.forwardAnswer({ reviewId: 850, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 850, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(answers()).toEqual(["answer 8500 3"]);
         expect(world().notices.map((n) => n.kind)).toEqual(["ok"]);
@@ -525,7 +545,7 @@ describe("unusual cases", () => {
     it("keeps an answer Anki says twice is not at top of queue", async () => {
         setup([due(86)]);
         world().queueMisses = 99; // every try, the retries too
-        t.forwardAnswer({ reviewId: 860, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 860, correct: true, at: NOW, token: "t" });
         await t.settled(); // the retry
         expect(world().notices.at(0)?.text).toBe(
             "Answer not sent to Anki yet: AnkiConnect answerCards: not at top of queue It will be retried.",
@@ -541,7 +561,7 @@ describe("unusual cases", () => {
             requests++;
             throw new Error("collection is locked");
         };
-        t.forwardAnswer({ reviewId: 870, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 870, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(requests).toBe(1);
     });
@@ -549,7 +569,7 @@ describe("unusual cases", () => {
     it("keeps an answer when Anki's reply makes no sense, and sends it on the retry", async () => {
         setup([due(84)]);
         world().before.cardsInfo = () => null;
-        t.forwardAnswer({ reviewId: 840, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 840, correct: true, at: NOW, token: "t" });
         await t.settled(); // the retry
         expect(world().notices.at(0)?.text).toMatch(
             /^Answer not sent to Anki yet: TypeError: /,
@@ -561,7 +581,7 @@ describe("unusual cases", () => {
         setup([due(83)]);
         // Re-parking's read after setting the stage.
         atHydrate(2, () => (review(83).next = null));
-        t.forwardAnswer({ reviewId: 830, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 830, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(notices()).toBe(
             `gp83: Good → review, 10 d · Bunpro stage ${review(83).streak}`,
@@ -574,7 +594,7 @@ describe("unusual cases", () => {
         world().before["cards.get"] = () => {
             stub(82).queue = 3;
         };
-        t.forwardAnswer({ reviewId: 820, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 820, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(world().bunpro).toEqual([]);
         expect(notices()).toBe("gp82: Good → learning");
@@ -587,7 +607,7 @@ describe("the Web Lock", () => {
     it("isn't needed where the browser has none", async () => {
         vi.stubGlobal("navigator", {});
         setup([due(85)]);
-        t.forwardAnswer({ reviewId: 850, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 850, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(answers()).toEqual(["answer 8500 3"]);
     });
@@ -598,7 +618,7 @@ describe("the Web Lock", () => {
             locks: { request: () => Promise.reject(new Error("sandboxed")) },
         });
         setup([due(86)]);
-        t.forwardAnswer({ reviewId: 860, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 860, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(answers()).toEqual(["answer 8600 3"]);
         expect(warn).toHaveBeenCalledWith(
@@ -619,7 +639,7 @@ describe("the Web Lock", () => {
         world().before.answerCards = () => {
             took = true;
         };
-        t.forwardAnswer({ reviewId: 880, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 880, correct: true, at: NOW, token: "t" });
         // Each step lets storage and the fakes' replies move on. A wait for
         // storage to settle (it was 100 ms) would outlast all of them.
         let steps = 0;
@@ -646,7 +666,7 @@ describe("the Web Lock", () => {
             },
         });
         setup([due(87)]);
-        t.forwardAnswer({ reviewId: 870, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 870, correct: true, at: NOW, token: "t" });
         await t.settled().catch(() => undefined);
         expect(answers()).toEqual(["answer 8700 3"]);
         expect(error).toHaveBeenCalledWith(new Error("lock lost"));
@@ -662,8 +682,14 @@ describe("across tabs", () => {
                 reviewId: (70 + i) * 10,
                 correct: true,
                 at: NOW + i,
+                token: "t",
             });
-        t.forwardAnswer({ reviewId: 760, correct: false, at: NOW + 6 });
+        t.forwardAnswer({
+            reviewId: 760,
+            correct: false,
+            at: NOW + 6,
+            token: "t",
+        });
         await t.settled();
         world().ankiDown = false;
         const other = await load();
@@ -690,7 +716,7 @@ describe("across tabs", () => {
             },
         ]);
         world().ankiDown = true;
-        t.forwardAnswer({ reviewId: 800, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 800, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect((await t.loadAnswers())[0]?.lesson).toEqual({
             type: "GrammarPoint",

@@ -98,8 +98,8 @@ export interface AnkiNew {
 }
 
 /**
- * Misses given elsewhere that are still in wrap-up (`review.pendingMisses`),
- * settled: Anki gets an Again for each it hasn't heard (wrapupMisses.ts).
+ * Misses given elsewhere that are still in wrap-up (`review.pendingMisses`):
+ * Anki gets an Again for each it hasn't heard (wrapupMisses.ts).
  * Part of event 1, found at a sync instead of when a review page opens.
  */
 interface UnheardMisses {

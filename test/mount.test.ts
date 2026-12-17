@@ -20,13 +20,27 @@ const LINK = {
     bunproUsername: "user1",
 };
 
+// The one document keeps the listeners every start of the script added: a later
+// test's event would reach the earlier tests' modules too, and their queued
+// work would run against the later test's world.
+const listening: [string, EventListenerOrEventListenerObject][] = [];
+
 beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"], now: NOW });
     resetWorld();
     vi.resetModules();
     history.replaceState(null, "", "/dashboard");
+    const add = document.addEventListener.bind(document);
+    vi.spyOn(document, "addEventListener").mockImplementation(
+        (type, listener, options) => {
+            listening.push([type, listener]);
+            add(type, listener, options);
+        },
+    );
 });
 afterEach(() => {
+    for (const [type, listener] of listening.splice(0))
+        document.removeEventListener(type, listener);
     cleanup();
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -317,6 +331,9 @@ describe("start-up", () => {
     it("queues the misses the review page lists", async () => {
         await pageListsMiss(true);
         await vi.waitFor(() => expect(world().anki).toContain("answer 7000 1"));
+        // The task may still be finishing: let it end before the world is reset.
+        const { afterAnswers } = await import("@/bridge/forward");
+        await afterAnswers(async () => {});
     });
 
     it("queues nothing from the page's list with the wrap-up switch off", async () => {

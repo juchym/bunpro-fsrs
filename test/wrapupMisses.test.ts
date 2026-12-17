@@ -166,7 +166,7 @@ describe("misses given elsewhere, still in wrap-up", () => {
     it("sends the wrap-up answered here as Good after the Agains", async () => {
         waiting(75, 3);
         await pageLoads(record(75, 2));
-        t.forwardAnswer({ reviewId: 750, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 750, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(answers()).toEqual([
             "answer 7500 1",
@@ -184,7 +184,12 @@ describe("an answer given here while the page's list waited for the lock", () =>
         let release = () => {};
         t.enqueue(() => new Promise<void>((resolve) => (release = resolve)));
         t.enqueue(() => wrapup.queueWrapupMisses([record(88, 2)], NOW));
-        t.forwardAnswer({ reviewId: 880, correct: true, at: NOW + 5000 });
+        t.forwardAnswer({
+            reviewId: 880,
+            correct: true,
+            at: NOW + 5000,
+            token: "t",
+        });
         await new Promise((resolve) => setTimeout(resolve, 20));
         release();
         await t.settled();

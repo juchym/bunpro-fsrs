@@ -1,5 +1,5 @@
 /**
- * The queue's storage: waiting answers and send markers, in the IndexedDB of
+ * The queue's storage: waiting answers, send markers and in-flight markers, in the IndexedDB of
  * the page's origin. Tampermonkey's storage keeps a copy per tab, which can
  * lag behind another tab's writes (measured in Zen: always at first after a
  * Web Lock handoff); IndexedDB has no such copy, and each tab's transactions
@@ -10,9 +10,12 @@ import { messageOf } from "@/util";
 const DB_NAME = "bunpro-fsrs";
 const DB_VERSION = 1;
 
-/** `answers` is keyed by answerKey, `sending` by the stub's card ID. */
-export type Store = "answers" | "sending";
-const STORES: readonly Store[] = ["answers", "sending"];
+/**
+ * `answers` is keyed by answerKey, `sending` by the stub's card ID, `inflight`
+ * by the token of the answer request it marks.
+ */
+export type Store = "answers" | "sending" | "inflight";
+const STORES: readonly Store[] = ["answers", "sending", "inflight"];
 
 /** IndexedDB isn't usable here (blocked, refused in private modes, full). */
 export class QueueStorageError extends Error {
@@ -33,7 +36,15 @@ function connect(): Promise<IDBDatabase> {
         request.onupgradeneeded = () => {
             for (const store of STORES) request.result.createObjectStore(store);
         };
-        request.onsuccess = () => resolve(request.result);
+        request.onsuccess = () => {
+            const db = request.result;
+            // Let a later version upgrade the database, as this one waited for none.
+            db.onversionchange = () => {
+                db.close();
+                opened = null;
+            };
+            resolve(db);
+        };
         request.onerror = () => reject(new Error(String(request.error)));
     });
 }
@@ -48,18 +59,18 @@ function open(): Promise<IDBDatabase> {
 }
 
 /**
- * Runs `act` in a transaction of its own on `store`; it makes its requests and
+ * Runs `act` in a transaction of its own on `stores`; it makes its requests and
  * returns how to read the result, which is given once the transaction has
  * completed (written, for a write).
  */
-async function transact<T>(
-    store: Store,
+async function transactOn<T>(
+    stores: readonly Store[],
     mode: IDBTransactionMode,
-    act: (objects: IDBObjectStore) => () => T,
+    act: (transaction: IDBTransaction) => () => T,
 ): Promise<T> {
     try {
-        const transaction = (await open()).transaction(store, mode);
-        const result = act(transaction.objectStore(store));
+        const transaction = (await open()).transaction([...stores], mode);
+        const result = act(transaction);
         return await new Promise<T>((resolve, reject) => {
             transaction.oncomplete = () => resolve(result());
             // A failed request aborts the transaction, with its error.
@@ -71,6 +82,16 @@ async function transact<T>(
     }
 }
 
+/** `transactOn` for one store. */
+const transact = <T>(
+    store: Store,
+    mode: IDBTransactionMode,
+    act: (objects: IDBObjectStore) => () => T,
+): Promise<T> =>
+    transactOn([store], mode, (transaction) =>
+        act(transaction.objectStore(store)),
+    );
+
 export const putEntry = (
     store: Store,
     key: IDBValidKey,
@@ -80,6 +101,25 @@ export const putEntry = (
         objects.put(value, key);
         return () => undefined;
     });
+
+/**
+ * Puts the entries and deletes the key in one transaction, so no reader sees
+ * one without the other.
+ */
+export const putAndDelete = (
+    puts: readonly { store: Store; key: IDBValidKey; value: unknown }[],
+    gone: { store: Store; key: IDBValidKey },
+): Promise<void> =>
+    transactOn(
+        [...new Set([...puts.map((put) => put.store), gone.store])],
+        "readwrite",
+        (transaction) => {
+            for (const { store, key, value } of puts)
+                transaction.objectStore(store).put(value, key);
+            transaction.objectStore(gone.store).delete(gone.key);
+            return () => undefined;
+        },
+    );
 
 /** The value under `key`, or undefined. */
 export const getEntry = (store: Store, key: IDBValidKey): Promise<unknown> =>

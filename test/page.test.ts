@@ -15,12 +15,25 @@ const NOW = new Date(2026, 11, 13, 10, 0).getTime();
 setMaxListeners(0, document);
 const API = "https://api.bunpro.jp/api/frontend";
 
+// The one document keeps the listeners of every page() before: they would
+// acknowledge announcements meant for the page under test.
+const listening: [string, EventListenerOrEventListenerObject][] = [];
+
 beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"], now: NOW });
     resetWorld();
     vi.resetModules();
+    const add = document.addEventListener.bind(document);
+    vi.spyOn(document, "addEventListener").mockImplementation(
+        (type, listener, options) => {
+            listening.push([type, listener]);
+            add(type, listener, options);
+        },
+    );
 });
 afterEach(() => {
+    for (const [type, listener] of listening.splice(0))
+        document.removeEventListener(type, listener);
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -35,6 +48,9 @@ type Fetch = (input: unknown, init?: RequestInit) => Promise<Response>;
  */
 async function page(
     reply: (url: string) => Response = () => new Response("{}"),
+    start: (token: string, reviewId: number) => Promise<void> = () =>
+        Promise.resolve(),
+    end: () => Promise<void> = () => Promise.resolve(),
 ) {
     const scripts: { textContent: string; remove: () => void }[] = [];
     Object.assign(document, {
@@ -47,7 +63,19 @@ async function page(
     const heard: unknown[] = [];
     const lessons: unknown[] = [];
     const pending: unknown[] = [];
-    answers.watchAnswers((a) => heard.push(a));
+    const started: { token: string; reviewId: number }[] = [];
+    const failed: string[] = [];
+    answers.watchAnswers({
+        start: (token, reviewId) => {
+            started.push({ token, reviewId });
+            return start(token, reviewId);
+        },
+        answer: (a) => heard.push(a),
+        failed: (token) => {
+            failed.push(token);
+            return end();
+        },
+    });
     answers.watchPendingReviews((reviews) => pending.push(reviews));
     answers.watchLessons((items) => lessons.push(items));
     Reflect.deleteProperty(document, "createElement");
@@ -62,6 +90,8 @@ async function page(
     const context = vm.createContext({
         window: win,
         document,
+        setTimeout,
+        clearTimeout,
         CustomEvent,
         Event,
         Request,
@@ -72,6 +102,8 @@ async function page(
     return {
         win,
         heard,
+        started,
+        failed,
         lessons,
         pending,
         answers,
@@ -95,7 +127,7 @@ describe("the answer hook", () => {
             method: "POST",
             body: JSON.stringify({ correct: false }),
         });
-        expect(heard).toEqual([
+        expect(heard).toMatchObject([
             { reviewId: 5, correct: true, at: NOW },
             { reviewId: 6, correct: false, at: NOW },
         ]);
@@ -167,7 +199,7 @@ describe("the answer hook", () => {
         const { heard } = await page();
         document.dispatchEvent(
             new CustomEvent("bunpro-fsrs:answer", {
-                detail: JSON.stringify({ reviewId: 5, body: "{}" }),
+                detail: JSON.stringify({ reviewId: 5, body: "{}", token: "a" }),
             }),
         );
         expect(heard).toEqual([]);
@@ -184,10 +216,182 @@ describe("the answer hook", () => {
             head: { append: (s: unknown) => appended.push(s) },
         });
         const { watchAnswers } = await import("@/bunpro/answers");
-        watchAnswers(() => undefined);
+        watchAnswers({
+            start: () => Promise.resolve(),
+            answer: () => undefined,
+            failed: () => Promise.resolve(),
+        });
         Reflect.deleteProperty(document, "createElement");
         Reflect.deleteProperty(document, "head");
         expect(appended).toHaveLength(1);
+    });
+});
+
+describe("announcing an answer request", () => {
+    const body = JSON.stringify({ correct: true });
+    const post = { method: "POST", body };
+    const slow = () => new Promise<void>(() => undefined);
+
+    it("marks the request before it goes out, and reports the answer under the same token", async () => {
+        let startedBefore = -1;
+        const { win, heard, started } = await page(() => {
+            startedBefore = started.length;
+            return new Response("{}");
+        });
+        await win.fetch(`${API}/reviews/5/update`, post);
+        expect(startedBefore).toBe(1);
+        expect(started).toMatchObject([{ reviewId: 5 }]);
+        expect(heard).toMatchObject([
+            { reviewId: 5, token: started[0]?.token },
+        ]);
+    });
+
+    it("waits for the acknowledgement of that request only", async () => {
+        vi.useFakeTimers({
+            toFake: ["Date", "setTimeout", "clearTimeout"],
+            now: NOW,
+        });
+        let release = () => {};
+        const { win, started } = await page(
+            () => new Response("{}"),
+            () => new Promise<void>((resolve) => (release = resolve)),
+        );
+        document.dispatchEvent(
+            new CustomEvent("bunpro-fsrs:answer-ack", { detail: "other" }),
+        );
+        let answered = false as boolean;
+        void win
+            .fetch(`${API}/reviews/5/update`, post)
+            .then(() => (answered = true));
+        await vi.advanceTimersByTimeAsync(10);
+        expect(started).toHaveLength(1);
+        expect(answered).toBe(false);
+        release();
+        await vi.advanceTimersByTimeAsync(10);
+        expect(answered).toBe(true);
+    });
+
+    it("sends the request after 1 s without an acknowledgement", async () => {
+        vi.useFakeTimers({
+            toFake: ["Date", "setTimeout", "clearTimeout"],
+            now: NOW,
+        });
+        let sent = false as boolean;
+        const { win } = await page(() => {
+            sent = true;
+            return new Response("{}");
+        }, slow);
+        void win.fetch(`${API}/reviews/5/update`, post);
+        await vi.advanceTimersByTimeAsync(999);
+        expect(sent).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(sent).toBe(true);
+    });
+
+    it("sends it after 1 s when the script can't mark it, and says so in the console", async () => {
+        vi.useFakeTimers({
+            toFake: ["Date", "setTimeout", "clearTimeout"],
+            now: NOW,
+        });
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const { win, heard } = await page(
+            () => new Response("{}"),
+            () => Promise.reject(new Error("no storage")),
+        );
+        const answered = win.fetch(`${API}/reviews/5/update`, post);
+        await vi.advanceTimersByTimeAsync(1000);
+        await answered;
+        expect(heard).toHaveLength(1);
+        expect(warn).toHaveBeenCalledWith(
+            "[bunpro-fsrs] couldn't mark an answer as in flight",
+            expect.any(Error),
+        );
+    });
+
+    it("gives each request its own token", async () => {
+        const { win, started, heard } = await page();
+        await Promise.all([
+            win.fetch(`${API}/reviews/5/update`, post),
+            win.fetch(`${API}/reviews/5/update`, post),
+        ]);
+        expect(new Set(started.map((s) => s.token)).size).toBe(2);
+        expect(heard.map((a) => (a as { token: string }).token).sort()).toEqual(
+            started.map((s) => s.token).sort(),
+        );
+    });
+
+    it("announces nothing for other requests", async () => {
+        const { win, started } = await page();
+        await win.fetch(`${API}/reviews/5/update`); // GET
+        await win.fetch(`${API}/reviews/5/update`, { method: "POST" }); // no text body
+        await win.fetch(`${API}/learn/quiz`, post);
+        expect(started).toEqual([]);
+    });
+
+    it("reports a request Bunpro refused as failed, and still gives the response", async () => {
+        const { win, started, failed, heard } = await page(
+            () => new Response("{}", { status: 500 }),
+        );
+        const response = await win.fetch(`${API}/reviews/5/update`, post);
+        expect(response.status).toBe(500);
+        expect(failed).toEqual([started[0]?.token]);
+        expect(heard).toEqual([]);
+    });
+
+    it("reports a request that threw as failed, and throws the same error", async () => {
+        const boom = new Error("offline");
+        const { win, started, failed, heard } = await page(() => {
+            throw boom;
+        });
+        await expect(win.fetch(`${API}/reviews/5/update`, post)).rejects.toBe(
+            boom,
+        );
+        expect(failed).toEqual([started[0]?.token]);
+        expect(heard).toEqual([]);
+    });
+
+    it("lets other requests that throw pass the error on, reporting nothing", async () => {
+        const boom = new Error("offline");
+        const { win, failed } = await page(() => {
+            throw boom;
+        });
+        await expect(win.fetch(`${API}/learn/quiz`, post)).rejects.toBe(boom);
+        expect(failed).toEqual([]);
+    });
+
+    it("logs a failed-request event it can't read, and an unreadable start", async () => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        await page();
+        document.dispatchEvent(
+            new CustomEvent("bunpro-fsrs:answer-failed", { detail: "{}" }),
+        );
+        document.dispatchEvent(
+            new CustomEvent("bunpro-fsrs:answer-start", { detail: "{}" }),
+        );
+        expect(error).toHaveBeenCalledWith(
+            "[bunpro-fsrs] could not read a failed answer",
+            expect.anything(),
+        );
+        expect(error).toHaveBeenCalledWith(
+            "[bunpro-fsrs] could not read an answer request",
+            expect.anything(),
+        );
+    });
+
+    it("logs when it can't clear the marker of a failed request", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const { win, failed } = await page(
+            () => new Response("{}", { status: 500 }),
+            undefined,
+            () => Promise.reject(new Error("no storage")),
+        );
+        await win.fetch(`${API}/reviews/5/update`, post);
+        await settle();
+        expect(failed).toHaveLength(1);
+        expect(warn).toHaveBeenCalledWith(
+            "[bunpro-fsrs] couldn't clear an answer's in-flight marker",
+            expect.any(Error),
+        );
     });
 });
 

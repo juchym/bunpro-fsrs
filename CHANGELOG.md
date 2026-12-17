@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Answers given elsewhere are found at the next sync, without waiting two minutes: an
+  answer given here is marked before Bunpro counts it, and the mark goes when the
+  answer is queued, so a sync can't take it for one given elsewhere. A mark left by a
+  closed tab is ignored.
 - Each answer gets its own notice, even when it reads the same as one already
   shown.
 - Answers given elsewhere are told in one notice for each source they were recovered

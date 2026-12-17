@@ -69,6 +69,7 @@ import {
     handleFoundAnswers,
     type Notice,
 } from "./handle";
+import { isInflight } from "./inflight";
 import { recoverSending } from "./sending";
 import { queueUnheard } from "./wrapupMisses";
 import { messageOf, plural, shortList } from "@/util";
@@ -198,12 +199,14 @@ async function sync(
             : new Set<number>();
     const byItem = new Map(reviews.map((r) => [itemKey(r.item), r]));
     /**
-     * An answer captured here is on its way to the stub: leave the stub to it
-     * (and the next check sees it in step). Read afresh each time, since an
-     * answer may come in while Bunpro or Anki is being asked.
+     * An answer captured here is on its way to the stub, or on its way to
+     * Bunpro (Bunpro may be counting it already): leave the stub to it (and
+     * the next check sees it in step). Read afresh each time, since an answer
+     * may come in while Bunpro or Anki is being asked.
      */
     const waiting = async (stub: Stub) =>
-        (await loadAnswers()).some((p) => p.reviewId === stub.reviewId);
+        (await loadAnswers()).some((p) => p.reviewId === stub.reviewId) ||
+        (await isInflight(stub.reviewId));
 
     // Asked once, and only if some stub has answers from elsewhere. Without
     // it, the totals tell what they were.
@@ -236,7 +239,6 @@ async function sync(
                 full,
                 today,
             });
-            if (plan.kind === "skip") continue;
             if (plan.kind === "problem") {
                 problems.push(plan);
                 continue;

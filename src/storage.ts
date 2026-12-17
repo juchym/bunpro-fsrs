@@ -1,6 +1,6 @@
 /**
- * Script settings in Tampermonkey's storage (the waiting answers and send
- * markers are in IndexedDB: queueDb.ts). Anki stays the source of truth.
+ * Script settings in Tampermonkey's storage (the waiting answers, send and
+ * in-flight markers are in IndexedDB: queueDb.ts). Anki stays the source of truth.
  */
 import * as z from "@/schema";
 import { GM_deleteValue, GM_getValue, GM_setValue } from "$";
@@ -12,6 +12,7 @@ import {
     clearStore,
     deleteEntries,
     getEntry,
+    putAndDelete,
     putEntry,
 } from "@/queueDb";
 
@@ -57,6 +58,7 @@ export async function clearLink(): Promise<void> {
     try {
         await clearAnswers();
         await clearSendings();
+        await clearInflight();
     } finally {
         // The link is gone even if the queue couldn't be cleared.
         window.dispatchEvent(new Event(LINK_EVENT));
@@ -205,9 +207,25 @@ export const answerKey = ({
     at,
 }: Pick<StoredAnswer, "reviewId" | "at">) => `answer:${reviewId}:${at}`;
 
+const answerEntry = (answer: StoredAnswer) => ({
+    store: "answers" as const,
+    key: answerKey(answer),
+    value: { v: FORMAT, ...answer },
+});
+
 /** Stores the answer under its own key, reading nothing. */
 export const saveAnswer = (answer: StoredAnswer): Promise<void> =>
     putEntry("answers", answerKey(answer), { v: FORMAT, ...answer });
+
+/**
+ * Stores the answers an answer request made and deletes the request's
+ * in-flight marker, in one transaction: there is no moment with neither.
+ */
+export const saveAnswersAndEndFlight = (
+    answers: readonly StoredAnswer[],
+    token: string,
+): Promise<void> =>
+    putAndDelete(answers.map(answerEntry), { store: "inflight", key: token });
 
 /**
  * Every waiting answer, oldest first. An entry that can't be read is deleted;
@@ -295,6 +313,48 @@ export const deleteSending = (cardId: number): Promise<void> =>
 
 /** Forgets every marker (with the link: the cards are no longer ours to send to). */
 const clearSendings = (): Promise<void> => clearStore("sending");
+
+/**
+ * An answer request on its way to Bunpro, written before the request goes out
+ * and deleted once it is answered (with the answer's own entry, if it was
+ * taken). Until then Bunpro may already count the answer while this browser
+ * has none queued: syncing leaves the review alone. Its tab holds a Web Lock
+ * for as long as the page lives; with no lock held the tab is gone, the
+ * marker abandoned.
+ */
+const InflightSchema = z.object({
+    v: z.literal(FORMAT),
+    token: z.string(),
+    reviewId: z.number(),
+    /** The tab that sent the request (see bridge/inflight.ts). */
+    tab: z.string(),
+    /** When the request was about to go out (ms). */
+    at: z.number(),
+});
+export type Inflight = Omit<z.infer<typeof InflightSchema>, "v">;
+
+export const saveInflight = (marker: Inflight): Promise<void> =>
+    putEntry("inflight", marker.token, { v: FORMAT, ...marker });
+
+/** The markers. One that can't be read is deleted; one from a newer script version is skipped. */
+export async function loadInflight(): Promise<Inflight[]> {
+    const found: Inflight[] = [];
+    const unreadable: IDBValidKey[] = [];
+    for (const [key, raw] of await allEntries("inflight")) {
+        const parsed = InflightSchema.safeParse(raw);
+        if (parsed.success) {
+            const { v: _, ...marker } = parsed.data;
+            found.push(marker);
+        } else if (!fromNewerVersion(raw)) unreadable.push(key);
+    }
+    if (unreadable.length > 0) await deleteEntries("inflight", unreadable);
+    return found;
+}
+
+export const deleteInflight = (tokens: readonly string[]): Promise<void> =>
+    deleteEntries("inflight", tokens);
+
+const clearInflight = (): Promise<void> => clearStore("inflight");
 
 /**
  * Version 0.2.4 and before kept the waiting answers as one shared list in

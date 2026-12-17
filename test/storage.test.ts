@@ -25,6 +25,8 @@ beforeEach(async () => {
 const withoutIndexedDb = () =>
     Object.defineProperty(globalThis, "indexedDB", { value: undefined });
 
+const flight = { token: "a", reviewId: 10, tab: "t", at: 1 };
+
 describe("the experiments", () => {
     const ALL_ON = {
         wrapups: true,
@@ -70,10 +72,12 @@ describe("the link", () => {
         ]);
         world().gm.set("syncLastRun", 5);
         await st.saveSending(100, { at: 1, grade: 3, counts: null });
+        await st.saveInflight(flight);
         await st.clearLink();
         expect(st.loadLink()).toBeNull();
         expect(await st.loadAnswers()).toEqual([]);
         expect(await st.loadSending(100)).toBeNull();
+        expect(await st.loadInflight()).toEqual([]);
         expect([...world().gm.keys()].sort()).toEqual([
             "ankiLink",
             "syncLastRun",
@@ -347,6 +351,70 @@ describe("answers from the old shared list", () => {
     });
 });
 
+describe("the in-flight markers", () => {
+    it("load back as saved, and go by token", async () => {
+        await st.saveInflight(flight);
+        await st.saveInflight({ ...flight, token: "b" });
+        expect((await st.loadInflight()).map((m) => m.token)).toEqual([
+            "a",
+            "b",
+        ]);
+        await st.deleteInflight(["a"]);
+        expect(await st.loadInflight()).toEqual([{ ...flight, token: "b" }]);
+    });
+
+    it("delete an unreadable one", async () => {
+        await st.saveInflight(flight);
+        await db.putEntry("inflight", "b", { v: 1, token: 5 });
+        expect(await st.loadInflight()).toEqual([flight]);
+        expect((await db.allEntries("inflight")).map(([key]) => key)).toEqual([
+            "a",
+        ]);
+    });
+
+    it("leave one from a newer script version alone", async () => {
+        const newer = { v: 2, shape: "unknown" };
+        await db.putEntry("inflight", "b", newer);
+        expect(await st.loadInflight()).toEqual([]);
+        expect(await db.getEntry("inflight", "b")).toEqual(newer);
+    });
+
+    it("end with the answers saved, in one transaction", async () => {
+        await st.saveInflight(flight);
+        await st.saveAnswersAndEndFlight(
+            [
+                { reviewId: 10, grade: 1, at: 1 },
+                { reviewId: 10, grade: 3, at: 2 },
+            ],
+            "a",
+        );
+        expect(await st.loadInflight()).toEqual([]);
+        expect(await st.loadAnswers()).toHaveLength(2);
+    });
+
+    it("stay when the answers can't be saved", async () => {
+        await st.saveInflight(flight);
+        // The same key added twice in one transaction: the second is refused, which aborts it.
+        vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
+            this: IDBObjectStore,
+            value: unknown,
+            key?: IDBValidKey,
+        ) {
+            this.add(value, key);
+            return this.add(value, key);
+        });
+        await expect(
+            st.saveAnswersAndEndFlight(
+                [{ reviewId: 10, grade: 3, at: 1 }],
+                "a",
+            ),
+        ).rejects.toThrow(/IndexedDB/);
+        vi.restoreAllMocks();
+        expect(await st.loadInflight()).toEqual([flight]);
+        expect(await st.loadAnswers()).toEqual([]);
+    });
+});
+
 describe("send markers", () => {
     const sending = {
         at: 5,
@@ -427,6 +495,17 @@ describe("when IndexedDB can't be used", () => {
         });
         await st.saveAnswer(answer);
         expect(await st.loadAnswers()).toEqual([answer]);
+    });
+
+    it("lets a later version upgrade the database", async () => {
+        await st.saveAnswer(answer);
+        const upgraded = await new Promise<IDBDatabase>((done) => {
+            const request = indexedDB.open("bunpro-fsrs", 2);
+            request.onsuccess = () => done(request.result);
+        });
+        // Not blocked: this version's connection closed itself.
+        expect(upgraded.version).toBe(2);
+        upgraded.close();
     });
 
     it("says so where a write fails", async () => {

@@ -5,12 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import type { AnkiDay } from "@/anki/stubs";
 import type { ReviewState } from "@/bunpro/items";
-import {
-    type DetectInput,
-    detect,
-    PREEMPT_MS,
-    SETTLE_MS,
-} from "@/bridge/detect";
+import { type DetectInput, detect, PREEMPT_MS } from "@/bridge/detect";
 import type { Step } from "@/bridge/events";
 
 const NOW = new Date(2026, 11, 13, 10, 0).getTime();
@@ -165,36 +160,41 @@ describe("due status", () => {
 });
 
 describe("an item mid-wrap-up on Bunpro", () => {
-    // Changed just now, so its misses aren't looked at yet (see below).
+    // Changed just now: its misses are looked at all the same.
     const open = { pendingMisses: 1, updatedAt: NOW };
     const past = iso(NOW - HOUR);
     it("is left alone though due on Bunpro and not in Anki", () => {
         expect(kinds(input({}, { ...open, nextReview: past }))).toEqual([
+            "unheardMisses",
             "inStep",
         ]);
     });
     it("is left alone though it would be released soon", () => {
         const nextReview = iso(NOW + HOUR);
-        expect(kinds(input({}, { ...open, nextReview }))).toEqual(["inStep"]);
+        expect(kinds(input({}, { ...open, nextReview }))).toEqual([
+            "unheardMisses",
+            "inStep",
+        ]);
     });
     it("is left alone though due in Anki and not on Bunpro", () => {
         const nextReview = iso(NOW + HOUR);
         expect(
             kinds(input({ dueInAnki: true }, { ...open, nextReview })),
-        ).toEqual(["inStep"]);
+        ).toEqual(["unheardMisses", "inStep"]);
     });
     it("is left alone at stage 0 or without a date", () => {
         expect(
             kinds(input({ dueInAnki: true }, { ...open, streak: 0 })),
-        ).toEqual(["inStep"]);
+        ).toEqual(["unheardMisses", "inStep"]);
         expect(
             kinds(input({ today: null }, { ...open, nextReview: past })),
-        ).toEqual(["inStep"]);
+        ).toEqual(["unheardMisses", "inStep"]);
     });
     it("still has its counts recorded", () => {
         const stub = { ...input().stub, counts: null };
         expect(kinds(input({ stub }, { ...open, nextReview: past }))).toEqual([
             "counts",
+            "unheardMisses",
             "inStep",
         ]);
     });
@@ -205,7 +205,6 @@ describe("an item mid-wrap-up on Bunpro", () => {
                     {},
                     {
                         ...open,
-                        updatedAt: NOW - SETTLE_MS,
                         timesStudied: 5,
                         accuracy: 80,
                     },
@@ -213,10 +212,10 @@ describe("an item mid-wrap-up on Bunpro", () => {
             ),
         ).toEqual(["found"]);
     });
-    it("has its misses queued once it has been unchanged for a while", () => {
-        const settled = { ...open, updatedAt: NOW - SETTLE_MS };
-        expect(kinds(input({}, settled))).toEqual(["unheardMisses", "inStep"]);
-        expect(kinds(input({}, { ...settled, updatedAt: null }))).toEqual([
+    it("has its misses queued at once, however recently it changed", () => {
+        const changed = { ...open, updatedAt: NOW - 1 };
+        expect(kinds(input({}, changed))).toEqual(["unheardMisses", "inStep"]);
+        expect(kinds(input({}, { ...open, updatedAt: null }))).toEqual([
             "unheardMisses",
             "inStep",
         ]);
@@ -228,10 +227,6 @@ describe("an item mid-wrap-up on Bunpro", () => {
             "unheardMisses",
             "inStep",
         ]);
-    });
-    it("has none queued while it is still changing", () => {
-        const recent = { ...open, updatedAt: NOW - SETTLE_MS + 1 };
-        expect(kinds(input({}, recent))).toEqual(["inStep"]);
     });
     it("is not a reason to skip the new-in-Anki branch", () => {
         const stub = { ...input().stub, queue: 0 };
@@ -366,16 +361,9 @@ describe("answers given elsewhere", () => {
             },
         ]);
     });
-    const asOf = (updatedAt: number | null) =>
-        detect(input({ dueInAnki: true }, { ...elsewhere, updatedAt })).kind;
-    it("wait while the review has just changed", () => {
-        expect(asOf(NOW - SETTLE_MS + 1)).toBe("skip");
-    });
-    it("go through once the review has settled", () => {
-        expect(asOf(NOW - SETTLE_MS)).toBe("steps");
-    });
-    it("go through if Bunpro gave no time", () => {
-        expect(asOf(null)).toBe("steps");
+    it("are brought in at once, however recently the review changed", () => {
+        const recent = { ...elsewhere, updatedAt: NOW - 1 };
+        expect(kinds(input({ dueInAnki: true }, recent))).toEqual(["found"]);
     });
 });
 
@@ -395,14 +383,9 @@ describe("a drop in answers", () => {
         const none = { ...reset, timesStudied: 0 };
         expect(kinds(input({}, none))).toEqual(["bunproReset"]);
     });
-    const asOf = (updatedAt: number | null) =>
-        detect(input({}, { ...reset, updatedAt })).kind;
-    it("waits while the review has just changed", () => {
-        expect(asOf(NOW - SETTLE_MS + 1)).toBe("skip");
-    });
-    it("goes through once the review has settled", () => {
-        expect(asOf(NOW - SETTLE_MS)).toBe("steps");
-        expect(asOf(null)).toBe("steps");
+    it("is found at once, however recently the review changed", () => {
+        const recent = { ...reset, updatedAt: NOW - 1 };
+        expect(kinds(input({}, recent))).toEqual(["bunproReset"]);
     });
     it("only has Bunpro's counts adopted if Bunpro gave no reset time", () => {
         expect(kinds(input({}, { ...reset, startedAt: null }))).toEqual([

@@ -85,7 +85,7 @@ describe("lesson quizzes", () => {
             },
         ]);
         world().ankiDown = true; // so the answers stay waiting
-        t.forwardAnswer({ reviewId: 10, correct: true, at: NOW });
+        t.forwardAnswer({ reviewId: 10, correct: true, at: NOW, token: "t" });
         await t.settled();
         // The write-up's Again, then the answer Bunpro recorded; the first
         // carries the lesson.

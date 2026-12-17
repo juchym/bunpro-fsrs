@@ -46,7 +46,7 @@ import {
     type Lesson,
     loadAnswers,
     loadLink,
-    saveAnswer,
+    saveAnswersAndEndFlight,
     saveSending,
     type StoredAnswer,
 } from "@/storage";
@@ -126,7 +126,7 @@ export function forwardAnswer(answer: BunproAnswer): void {
         : [{ reviewId: answer.reviewId, grade, at: answer.at }];
     // Stored without waiting for the lock; the flush (and any sync after it
     // in this tab) starts once it is.
-    const stored = Promise.all(answers.map(saveAnswer)).then(
+    const stored = saveAnswersAndEndFlight(answers, answer.token).then(
         () => true,
         (error: unknown) => {
             notify("warn", messageOf(error));

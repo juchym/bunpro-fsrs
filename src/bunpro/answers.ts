@@ -6,6 +6,12 @@
  * second request from the wrap-up re-ask. Ghost and self-study reviews use
  * their own routes and are ignored here.
  *
+ * Bunpro counts an answer as soon as it has the request, but it is reported
+ * only once Bunpro has replied. So before an answer request goes out, the page
+ * announces it and waits (at most ACK_WAIT_MS) for the script to mark it as in
+ * flight and acknowledge; after the reply it reports the answer, or that the
+ * request failed, under the same token.
+ *
  * The fetch wrapper runs in the page itself (an injected <script>), not in the
  * userscript sandbox: in Firefox the page can't call functions defined in the
  * sandbox. It reports answers with a DOM event whose detail is a JSON string,
@@ -16,6 +22,11 @@ import { readReview, ReviewRecord, type ReviewState } from "./items";
 import { pageHead } from "@/util";
 
 const EVENT = "bunpro-fsrs:answer";
+const START_EVENT = "bunpro-fsrs:answer-start";
+const ACK_EVENT = "bunpro-fsrs:answer-ack";
+const FAILED_EVENT = "bunpro-fsrs:answer-failed";
+/** How long the page waits for the script's acknowledgement before sending the request anyway. */
+const ACK_WAIT_MS = 1000;
 const LESSON_EVENT = "bunpro-fsrs:lessons";
 const PENDING_EVENT = "bunpro-fsrs:pending-reviews";
 const REFRESH_EVENT = "bunpro-fsrs:refresh-due";
@@ -62,22 +73,60 @@ const PAGE_HOOK = `(() => {
         }
         document.dispatchEvent(new CustomEvent(${JSON.stringify(PENDING_EVENT)}, { detail: JSON.stringify(reviews) }));
     };
-    window.fetch = async function (input, init) {
-        const response = await pageFetch.apply(this, arguments);
+    const send = (event, detail) => {
         try {
-            const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+            document.dispatchEvent(new CustomEvent(event, { detail: JSON.stringify(detail) }));
+        } catch (error) {
+            console.error("[bunpro-fsrs] answer hook", error);
+        }
+    };
+    // Tells the script an answer request is about to go out, and waits for its
+    // acknowledgement (or gives up, so a broken script never holds Bunpro up).
+    const announce = (reviewId) => new Promise((resolve) => {
+        const token = Math.random().toString(36).slice(2) + Date.now().toString(36);
+        const done = () => {
+            clearTimeout(timer);
+            document.removeEventListener(${JSON.stringify(ACK_EVENT)}, onAck);
+            resolve(token);
+        };
+        const onAck = (e) => { if (e.detail === token) done(); };
+        const timer = setTimeout(done, ${ACK_WAIT_MS});
+        document.addEventListener(${JSON.stringify(ACK_EVENT)}, onAck);
+        send(${JSON.stringify(START_EVENT)}, { token, reviewId });
+    });
+    window.fetch = async function (input, init) {
+        let url = "";
+        let verb = "GET";
+        let token = null;
+        try {
+            url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
             const method = (init && init.method) || (input instanceof Request ? input.method : "GET");
-            if (LESSON.test(url) && response.ok && method.toUpperCase() === "POST") {
+            verb = method.toUpperCase();
+            const match = ANSWER.exec(url);
+            if (match && verb === "POST" && init && typeof init.body === "string") {
+                token = await announce(Number(match[1]));
+            }
+        } catch (error) {
+            console.error("[bunpro-fsrs] answer hook", error);
+        }
+        let response;
+        try {
+            response = await pageFetch.apply(this, arguments);
+        } catch (error) {
+            if (token) send(${JSON.stringify(FAILED_EVENT)}, { token });
+            throw error;
+        }
+        try {
+            if (LESSON.test(url) && response.ok && verb === "POST") {
                 reportLessons(response).catch((error) => console.error("[bunpro-fsrs] lesson hook", error));
             }
-            if (PENDING.test(url) && response.ok && method.toUpperCase() === "GET") {
+            if (PENDING.test(url) && response.ok && verb === "GET") {
                 reportPending(response).catch((error) => console.error("[bunpro-fsrs] pending reviews hook", error));
             }
-            const match = ANSWER.exec(url);
-            if (match && response.ok && method.toUpperCase() === "POST" && init && typeof init.body === "string") {
-                document.dispatchEvent(new CustomEvent(${JSON.stringify(EVENT)}, {
-                    detail: JSON.stringify({ reviewId: Number(match[1]), body: init.body }),
-                }));
+            if (token && response.ok) {
+                send(${JSON.stringify(EVENT)}, { reviewId: Number(ANSWER.exec(url)[1]), body: init.body, token });
+            } else if (token) {
+                send(${JSON.stringify(FAILED_EVENT)}, { token });
             }
         } catch (error) {
             console.error("[bunpro-fsrs] answer hook", error);
@@ -89,12 +138,17 @@ const PAGE_HOOK = `(() => {
 const Detail = z.object({
     reviewId: z.number(),
     body: z.string(),
+    token: z.string(),
 });
+const StartDetail = z.object({ token: z.string(), reviewId: z.number() });
+const FailedDetail = z.object({ token: z.string() });
 
 const AnswerBody = z.object({ correct: z.boolean() });
 
 export interface BunproAnswer {
     reviewId: number;
+    /** The token of the request, which the script marked as in flight. */
+    token: string;
     correct: boolean;
     /** When Bunpro confirmed the answer (ms since epoch). */
     at: number;
@@ -163,11 +217,49 @@ export function refreshDueCounts(): void {
     setTimeout(send, FOCUS_THROTTLE_MS + 500);
 }
 
-export function watchAnswers(onAnswer: (answer: BunproAnswer) => void): void {
+export interface AnswerHandlers {
+    /** An answer request is about to go out; resolves once it is marked as in flight. */
+    start: (token: string, reviewId: number) => Promise<void>;
+    /** Bunpro took the answer. */
+    answer: (answer: BunproAnswer) => void;
+    /** The request didn't go through: nothing was answered. */
+    failed: (token: string) => Promise<void>;
+}
+
+export function watchAnswers(handlers: AnswerHandlers): void {
+    const logged = (what: string) => (error: unknown) =>
+        console.warn(`[bunpro-fsrs] ${what}`, error);
+    // Acknowledged only once marked: if marking fails the page goes ahead at
+    // its cap, and the answer's own save reports the storage trouble.
+    listen(
+        START_EVENT,
+        StartDetail,
+        "an answer request",
+        ({ token, reviewId }) =>
+            void handlers
+                .start(token, reviewId)
+                .then(
+                    () =>
+                        document.dispatchEvent(
+                            new CustomEvent(ACK_EVENT, { detail: token }),
+                        ),
+                    logged("couldn't mark an answer as in flight"),
+                ),
+    );
+    listen(
+        FAILED_EVENT,
+        FailedDetail,
+        "a failed answer",
+        ({ token }) =>
+            void handlers
+                .failed(token)
+                .catch(logged("couldn't clear an answer's in-flight marker")),
+    );
     listen(EVENT, Detail, "an answer", (detail) => {
         const body = AnswerBody.parse(JSON.parse(detail.body));
-        onAnswer({
+        handlers.answer({
             reviewId: detail.reviewId,
+            token: detail.token,
             correct: body.correct,
             at: Date.now(),
         });

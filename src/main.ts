@@ -1,6 +1,7 @@
 import { GM, GM_registerMenuCommand } from "$";
 
 import { enqueue, forwardAnswer } from "./bridge/forward";
+import { endInflight, markInflight } from "./bridge/inflight";
 import { syncDue, watchSyncDue } from "./bridge/syncDue";
 import { queueWrapupMisses } from "./bridge/wrapupMisses";
 import { rememberLessons } from "./bridge/autoBridge";
@@ -17,7 +18,11 @@ import { openSettings } from "./ui/dialog";
 function start() {
     watchLessons(rememberLessons);
     watchLessonMisses();
-    watchAnswers(forwardAnswer);
+    watchAnswers({
+        start: markInflight,
+        answer: forwardAnswer,
+        failed: endInflight,
+    });
     watchPendingReviews((reviews) => {
         const seen = Date.now();
         // Read now, not at start: another tab may have changed it.

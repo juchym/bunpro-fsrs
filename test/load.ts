@@ -15,13 +15,15 @@ const LINK = {
 
 export async function load() {
     vi.resetModules();
-    const [sync, forward, storage, autoBridge, queue] = await Promise.all([
-        import("@/bridge/syncDue"),
-        import("@/bridge/forward"),
-        import("@/storage"),
-        import("@/bridge/autoBridge"),
-        import("@/queueDb"),
-    ]);
+    const [sync, forward, inflight, storage, autoBridge, queue] =
+        await Promise.all([
+            import("@/bridge/syncDue"),
+            import("@/bridge/forward"),
+            import("@/bridge/inflight"),
+            import("@/storage"),
+            import("@/bridge/autoBridge"),
+            import("@/queueDb"),
+        ]);
     if (!storage.loadLink()) storage.saveLink(LINK, { quiet: true });
     const full = () => sync.syncDue({ manual: true, quiet: true });
     /** An automatic run within the hour after a full check: a quick check. */
@@ -34,6 +36,7 @@ export async function load() {
     return {
         ...sync,
         ...forward,
+        ...inflight,
         ...storage,
         ...autoBridge,
         ...queue,
