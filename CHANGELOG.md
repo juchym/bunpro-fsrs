@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Each answer gets its own notice, even when it reads the same as one already
+  shown.
 - Answers given elsewhere are told in one notice for each source they were recovered
   from (the last 24 hours, the last session, older than 24 hours): the reviews
   recovered from Bunpro (Correct or Missed), what that source loses (exact times,

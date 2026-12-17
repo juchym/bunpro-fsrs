@@ -384,6 +384,9 @@ function wrapupNotice(misses: number): string {
     return `Recovered ${plural(misses, "miss", "misses")} still in wrap-up on another device; ${lost} unknown. Sent ${plural(misses, "answer")} not yet in Anki (${grades}).`;
 }
 
+/** An answer's notice is its own event: shown even when it reads like one still up. */
+const EACH = { repeat: true };
+
 /**
  * Follows the last answer of a run on Bunpro, and tells the user what the run
  * did, by where it came from: given here, found by syncing, or a lesson.
@@ -405,13 +408,14 @@ async function tell(stub: Stub, last: StoredAnswer, run: Run): Promise<void> {
         notify(
             followFailed ? "warn" : "ok",
             `${stub.name}: new lesson bridged, ${followed}`,
+            EACH,
         );
     } else if (run.wrapup) {
-        notify("ok", `${stub.name}: ${wrapupNotice(run.wrapup.misses)}`);
+        notify("ok", `${stub.name}: ${wrapupNotice(run.wrapup.misses)}`, EACH);
         tellFollowed(stub, followed, followFailed);
     } else if (last.found?.sources) {
         for (const text of foundNotices(last.found.sources, last.review))
-            notify("ok", `${stub.name}: ${text}`);
+            notify("ok", `${stub.name}: ${text}`, EACH);
         tellFollowed(stub, followed, followFailed);
     } else if (last.found) {
         // Stored before the sources were kept: told by its totals.
@@ -433,6 +437,7 @@ async function tell(stub: Stub, last: StoredAnswer, run: Run): Promise<void> {
         notify(
             collapsed || followFailed ? "warn" : "ok",
             `${stub.name}: ${answered === 1 ? "an answer" : `${answered} answers`} from another device sent to Anki${how}${skipped > 0 ? `; ${skipped} not sent (turned off in Experiments)` : ""}. ${followed}`,
+            EACH,
         );
     } else {
         tellFollowed(stub, followed, followFailed);
@@ -441,7 +446,7 @@ async function tell(stub: Stub, last: StoredAnswer, run: Run): Promise<void> {
 
 /** Tells how the Bunpro item followed Anki: a notice of its own. */
 function tellFollowed(stub: Stub, followed: string, failed: boolean): void {
-    notify(failed ? "warn" : "ok", `${stub.name}: ${followed}`);
+    notify(failed ? "warn" : "ok", `${stub.name}: ${followed}`, EACH);
 }
 
 type Applied =

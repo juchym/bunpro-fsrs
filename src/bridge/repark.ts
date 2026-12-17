@@ -132,6 +132,7 @@ export async function followAnki(
             notify(
                 "warn",
                 `${stub.name}: couldn't move it on Bunpro: ${String(error)}`,
+                { repeat: true },
             );
         }
     }

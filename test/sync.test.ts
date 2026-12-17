@@ -2219,6 +2219,13 @@ describe("runs", () => {
         expect(await t.syncDue({ quiet: true })).toEqual([]);
     });
 
+    it("keeps the duplicate check for a sync report", async () => {
+        await t.clearLink();
+        await t.syncDue({ manual: true });
+        expect(world().notices).toHaveLength(1);
+        expect(world().repeated).toEqual([]);
+    });
+
     it("runs on load, on a path change, every minute and when the tab is shown", async () => {
         setup([{ gp: 53, isDue: true, next: NOW + D }]);
         world().gm.set("syncLastFull", Date.now());

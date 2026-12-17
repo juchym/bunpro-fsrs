@@ -136,6 +136,14 @@ describe("notices", () => {
         expect(shown()).toEqual(["notice warn: Synced", "notice ok: Synced"]);
     });
 
+    it("show a repeat of a notice again when asked to", async () => {
+        const { notify } = await load();
+        notify("ok", "Again", { repeat: true });
+        notify("ok", "Again", { repeat: true });
+        notify("ok", "Again");
+        expect(shown()).toEqual(["notice ok: Again", "notice ok: Again"]);
+    });
+
     it("offer Dismiss all from two notices on", async () => {
         const { notify } = await load();
         notify("ok", "One");

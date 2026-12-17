@@ -101,6 +101,8 @@ export interface World {
     /** Anki writes, e.g. "answer 100 3", "counts 101 6/0". */
     anki: string[];
     notices: { kind: string; text: string }[];
+    /** The texts of the notices that asked to be shown even as a repeat. */
+    repeated: string[];
     refreshes: number;
     userId: number;
     /** The account's SRS interval modifiers, as /user gives them (absent: not sent). */
@@ -277,6 +279,7 @@ export function resetWorld(): World {
         bunpro: [],
         anki: [],
         notices: [],
+        repeated: [],
         refreshes: 0,
         userId: 1,
         modifiers: { grammar: 1, vocab: 1 },

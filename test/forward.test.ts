@@ -61,6 +61,14 @@ describe("forwarding", () => {
         );
     });
 
+    it("asks for its notice to be shown even when one like it is still up", async () => {
+        setup([due(61)]);
+        t.forwardAnswer({ reviewId: 610, correct: true, at: NOW });
+        await t.settled();
+        expect(world().notices).toHaveLength(1);
+        expect(world().repeated).toEqual([notices()]);
+    });
+
     it("parks a review card near its interval when Anki wants it sooner", async () => {
         setup([due(93)]);
         // Anki's interval grows to 40 d while its due day stays 10 d out.
@@ -163,6 +171,10 @@ describe("forwarding", () => {
         expect(notices()).toBe(
             "gp91: couldn't move it on Bunpro: Error: Bunpro has no review 910 for this item any more. | gp91: Good → review, 10 d",
         );
+        expect(world().repeated).toEqual([
+            "gp91: couldn't move it on Bunpro: Error: Bunpro has no review 910 for this item any more.",
+            "gp91: Good → review, 10 d",
+        ]);
     });
 
     it("records the counts at once, even if Bunpro then fails", async () => {

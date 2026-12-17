@@ -36,13 +36,21 @@ function syncDismissAll(box: HTMLElement): void {
     }
 }
 
-/** Notices stay until closed, so none is missed; a repeat of one shown isn't added. */
-export function notify(kind: "ok" | "warn", text: string): void {
+/**
+ * Notices stay until closed, so none is missed. A repeat of one shown isn't
+ * added, so a report that comes round again (the sync) doesn't pile up; `repeat`
+ * is for a separate event (an answer) that must be seen even if it reads the same.
+ */
+export function notify(
+    kind: "ok" | "warn",
+    text: string,
+    options: { repeat?: boolean } = {},
+): void {
     console.info(`[bunpro-fsrs] ${text}`);
     if (!pageBody()) return;
     const box = container();
     const shown = [...box.querySelectorAll(`.notice.${kind} .text`)];
-    if (shown.some((t) => t.textContent === text)) return;
+    if (!options.repeat && shown.some((t) => t.textContent === text)) return;
     const el = document.createElement("div");
     el.className = `notice ${kind}`;
     const message = document.createElement("span");
