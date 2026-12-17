@@ -65,6 +65,7 @@ async function page(
     const pending: unknown[] = [];
     const started: { token: string; reviewId: number }[] = [];
     const failed: string[] = [];
+    const actions: (number[] | null)[] = [];
     answers.watchAnswers({
         start: (token, reviewId) => {
             started.push({ token, reviewId });
@@ -76,6 +77,7 @@ async function page(
             return end();
         },
     });
+    answers.watchReviewActions((ids) => actions.push(ids));
     answers.watchPendingReviews((reviews) => pending.push(reviews));
     answers.watchLessons((items) => lessons.push(items));
     Reflect.deleteProperty(document, "createElement");
@@ -104,6 +106,7 @@ async function page(
         heard,
         started,
         failed,
+        actions,
         lessons,
         pending,
         answers,
@@ -463,6 +466,86 @@ describe("lesson quizzes", () => {
         expect(error).toHaveBeenCalledWith(
             "[bunpro-fsrs] lesson hook",
             expect.any(SyntaxError),
+        );
+    });
+});
+
+describe("changes made to reviews on the page", () => {
+    const ACTION = `${API}/reviews/update_via_action_type`;
+    const patch = (body: string) => ({ method: "PATCH", body });
+    const reset = JSON.stringify({
+        action_type: "reset",
+        deck_id: null,
+        review_ids: [63066856, 7],
+        reviewables: [["Vocab", 1030]],
+    });
+
+    it("reports the review IDs of a change Bunpro took", async () => {
+        const { win, actions } = await page();
+        await win.fetch(ACTION, patch(reset));
+        await win.fetch(`${API}/reviews/5/update_via_action_type?x=1`, {
+            method: "patch",
+            body: JSON.stringify({
+                action_type: "set_streak",
+                review_ids: [5],
+            }),
+        });
+        expect(actions).toEqual([[63066856, 7], [5]]);
+    });
+
+    it("reports none for a body without review IDs, or that isn't readable", async () => {
+        const { win, actions } = await page();
+        await win.fetch(ACTION, patch(JSON.stringify({ action_type: "x" })));
+        await win.fetch(
+            ACTION,
+            patch(JSON.stringify({ action_type: "x", review_ids: [] })),
+        );
+        await win.fetch(ACTION, patch(JSON.stringify({ review_ids: [1] })));
+        await win.fetch(ACTION, patch("not json"));
+        expect(actions).toEqual([null, null, null, null]);
+    });
+
+    it("ignores failed requests, other methods and URLs, and bodies that aren't text", async () => {
+        const { win, actions } = await page(
+            (url) =>
+                new Response("{}", { status: url.includes("/9/") ? 500 : 200 }),
+        );
+        await win.fetch(
+            `${API}/reviews/9/update_via_action_type`,
+            patch(reset),
+        );
+        await win.fetch(ACTION, { method: "POST", body: reset });
+        await win.fetch(ACTION); // GET
+        await win.fetch(`${API}/reviews/update_via_action_types`, patch(reset));
+        await win.fetch(`${API}/decks/update_via_action_type`, patch(reset));
+        await win.fetch(ACTION, { method: "PATCH" });
+        expect(actions).toEqual([]);
+    });
+
+    it("passes the page's request through when the hook fails", async () => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const { win, actions } = await page();
+        const res = await win.fetch(ACTION, {
+            method: "PATCH",
+            get body(): string {
+                throw new Error("unreadable");
+            },
+        });
+        expect(res.ok).toBe(true);
+        expect(actions).toEqual([]);
+        expect(error).toHaveBeenCalled();
+    });
+
+    it("logs an action event it can't read", async () => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const { actions } = await page();
+        document.dispatchEvent(
+            new CustomEvent("bunpro-fsrs:review-action", { detail: "{}" }),
+        );
+        expect(actions).toEqual([]);
+        expect(error).toHaveBeenCalledWith(
+            "[bunpro-fsrs] could not read a review action",
+            expect.anything(),
         );
     });
 });

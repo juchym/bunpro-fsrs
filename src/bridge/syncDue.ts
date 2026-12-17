@@ -30,6 +30,11 @@
  * within the next 70 minutes before Anki wants them. Both run under the forwarding lock after
  * waiting answers are sent, and skip stubs whose answers are still waiting.
  * Suspended and buried stubs are left alone.
+ *
+ * A change made on Bunpro's page (reset, set stage) is checked at once, for
+ * the reviews it names only, by all four rules as in a full check. That
+ * doesn't count as a full check. A request found while another sync runs
+ * waits for it.
  */
 import { anki } from "@/anki/connect";
 import { STATE_FIELD, UPGRADE_HINT } from "@/anki/stub";
@@ -97,9 +102,16 @@ export const lastSyncRun = (): number => lastSyncRunAt.load();
  * Automatic runs report only what they changed (and each problem once). A
  * manual run (menu, Settings) is always a full check and always reports.
  * `quiet` returns the reports without toasts (Settings shows them inline).
+ * `full` makes an automatic run a full check; `only` limits it to the stubs
+ * of these review IDs. Both wait for a running sync instead of skipping.
  */
 export async function syncDue(
-    options: { manual?: boolean; quiet?: boolean } = {},
+    options: {
+        manual?: boolean;
+        quiet?: boolean;
+        full?: boolean;
+        only?: number[];
+    } = {},
 ): Promise<SyncReport[]> {
     const reports: SyncReport[] = [];
     const report = (kind: SyncReport["kind"], text: string) => {
@@ -113,8 +125,8 @@ export async function syncDue(
         return reports;
     }
     if (current) {
-        // An automatic run skips; a manual one waits, then does its full check.
-        if (!options.manual) return reports;
+        // A plain automatic run skips; the others wait, then do their check.
+        if (!options.manual && !options.full && !options.only) return reports;
         await current;
     }
     if (options.manual) {
@@ -126,7 +138,7 @@ export async function syncDue(
     } else if (await pausedForAccount(link, (text) => report("warn", text))) {
         return reports;
     }
-    const run = afterAnswers(() => sync(link, !!options.manual, report));
+    const run = afterAnswers(() => sync(link, options, report));
     const mine = run.then(
         () => undefined,
         () => undefined,
@@ -147,24 +159,42 @@ export async function syncDue(
 
 async function sync(
     link: AnkiLink,
-    manual: boolean,
+    options: {
+        manual?: boolean;
+        full?: boolean;
+        only?: number[];
+        /** A second look at reset items (see the end). */
+        recheck?: boolean;
+    },
     report: (kind: SyncReport["kind"], text: string) => void,
 ): Promise<void> {
     const now = Date.now();
-    // Decided under the lock, so tabs share one full check an hour.
-    const full = manual || now - lastFullSyncAt.load() > FULL_EVERY_MS;
+    const manual = !!options.manual;
+    const { only } = options;
+    // Decided under the lock, so tabs share one full check an hour. A check
+    // of some reviews applies every rule to them, but isn't the hourly one.
+    const full =
+        manual ||
+        !!options.full ||
+        only !== undefined ||
+        now - lastFullSyncAt.load() > FULL_EVERY_MS;
+    const counted = full && only === undefined;
     const active = `mid:${link.noteTypeId} -is:suspended -is:buried`;
     const due = new Set(
         await anki<number[]>("findCards", { query: `${active} is:due` }),
     );
     // New stubs too: one reset in Anki resets its item on Bunpro (event 4).
     const cards = await anki<number[]>("findCards", {
-        query: full ? active : `${active} (is:due OR is:new)`,
+        query: only
+            ? `${active} (${only.map((id) => `"ReviewId:${id}"`).join(" OR ")})`
+            : full
+              ? active
+              : `${active} (is:due OR is:new)`,
     });
     // Recorded once Anki answered: a run cut short by a page load doesn't count.
     lastSyncRunAt.save(now);
     if (cards.length === 0) {
-        if (full) lastFullSyncAt.save(now);
+        if (counted) lastFullSyncAt.save(now);
         if (manual) report("ok", "No bridged items to sync.");
         return;
     }
@@ -221,6 +251,7 @@ async function sync(
     const moved: string[] = [];
     const reset: string[] = [];
     const problems: Problem[] = [];
+    const resetOnBunpro: number[] = [];
     let inStep = 0;
     const tell = (notice: Notice) => report(notice.level, notice.text);
     for (const stub of stubs) {
@@ -280,6 +311,7 @@ async function sync(
                         }
                         break;
                     case "bunproReset":
+                        resetOnBunpro.push(stub.reviewId);
                         for (const notice of await handleReset(
                             stub,
                             step,
@@ -321,7 +353,7 @@ async function sync(
     await flushPending();
 
     // A full check counts once it got through (rule 2 waits an hour after it).
-    if (full) lastFullSyncAt.save(now);
+    if (counted) lastFullSyncAt.save(now);
 
     // Bunpro's review button and badge show the new due counts at once. Only
     // rules 1 and 2 change them: an item answered elsewhere wasn't due anyway.
@@ -381,7 +413,14 @@ async function sync(
             ),
         );
     // Only the current problems: a fixed one is reported again if it recurs.
-    reportedProblems.save(problems.map((p) => p.key));
+    // A check of some reviews only knows theirs (keys start with the review
+    // ID; NO_FIELD has none and stays): the others are kept as they were.
+    const others = only
+        ? reportedProblems
+              .load()
+              .filter((key) => !only.includes(Number(key.split(":")[0])))
+        : [];
+    reportedProblems.save([...others, ...problems.map((p) => p.key)]);
     if (
         manual &&
         made.length === 0 &&
@@ -392,6 +431,16 @@ async function sync(
         report(
             "ok",
             `Nothing to change: Bunpro matches Anki for ${inStep === 1 ? "the bridged item" : `all ${inStep} bridged items`}.`,
+        );
+    // Telling a reset ends that item's check (detect.ts leaves its due status
+    // to the next one), and a quick check never asks about items not due in
+    // Anki. So an item reset on its page is looked at again now, to follow
+    // Anki at once. Once only: its counts are now the stub's.
+    if (only && !options.recheck && resetOnBunpro.length > 0)
+        await sync(
+            link,
+            { ...options, only: resetOnBunpro, recheck: true },
+            report,
         );
 }
 
@@ -417,6 +466,13 @@ function listed(
  */
 const isReviewPage = (path: string) =>
     /^\/(reviews|summary|dashboard)(\/|$)/.test(path);
+
+/**
+ * Checks what a change made on Bunpro's page touched: the reviews it names, or
+ * everything if it doesn't say (null).
+ */
+export const syncAfterAction = (reviewIds: number[] | null): Promise<unknown> =>
+    syncDue(reviewIds ? { only: reviewIds } : { full: true });
 
 /**
  * On load, on every path change, when the tab becomes visible, and every

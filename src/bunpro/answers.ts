@@ -4,7 +4,8 @@
  * Bunpro sends one `POST /reviews/{id}/update` per final answer, when the user
  * moves on to the next item (an undone attempt is never sent). A miss sends a
  * second request from the wrap-up re-ask. Ghost and self-study reviews use
- * their own routes and are ignored here.
+ * their own routes and are ignored here. Changes to reviews made on the page
+ * (reset, set stage: `PATCH /reviews/update_via_action_type`) are reported too.
  *
  * Bunpro counts an answer as soon as it has the request, but it is reported
  * only once Bunpro has replied. So before an answer request goes out, the page
@@ -27,6 +28,7 @@ const ACK_EVENT = "bunpro-fsrs:answer-ack";
 const FAILED_EVENT = "bunpro-fsrs:answer-failed";
 /** How long the page waits for the script's acknowledgement before sending the request anyway. */
 const ACK_WAIT_MS = 1000;
+const ACTION_EVENT = "bunpro-fsrs:review-action";
 const LESSON_EVENT = "bunpro-fsrs:lessons";
 const PENDING_EVENT = "bunpro-fsrs:pending-reviews";
 const REFRESH_EVENT = "bunpro-fsrs:refresh-due";
@@ -42,6 +44,8 @@ const PAGE_HOOK = `(() => {
     const pageFetch = window.fetch;
     const ANSWER = /^https:\\/\\/api\\.bunpro\\.jp\\/api\\/frontend\\/reviews\\/(\\d+)\\/update(?:\\?|$)/;
     const LESSON = /^https:\\/\\/api\\.bunpro\\.jp\\/api\\/frontend\\/learn\\/quiz(?:\\?|$)/;
+    // Reset, set stage and the like, from the item's page or a review list.
+    const ACTION = /^https:\\/\\/api\\.bunpro\\.jp\\/api\\/frontend\\/reviews(?:\\/\\d+)?\\/update_via_action_type(?:\\?|$)/;
     const PENDING = /^https:\\/\\/api\\.bunpro\\.jp\\/api\\/frontend\\/reviews\\/quiz_index(?:\\?|$)/;
     // Lesson quiz items: review ID, item and its title and slug.
     const reportLessons = async (response) => {
@@ -123,6 +127,9 @@ const PAGE_HOOK = `(() => {
             if (PENDING.test(url) && response.ok && verb === "GET") {
                 reportPending(response).catch((error) => console.error("[bunpro-fsrs] pending reviews hook", error));
             }
+            if (ACTION.test(url) && response.ok && verb === "PATCH" && init && typeof init.body === "string") {
+                send(${JSON.stringify(ACTION_EVENT)}, { body: init.body });
+            }
             if (token && response.ok) {
                 send(${JSON.stringify(EVENT)}, { reviewId: Number(ANSWER.exec(url)[1]), body: init.body, token });
             } else if (token) {
@@ -139,6 +146,11 @@ const Detail = z.object({
     reviewId: z.number(),
     body: z.string(),
     token: z.string(),
+});
+const ActionDetail = z.object({ body: z.string() });
+const ActionBody = z.object({
+    action_type: z.string(),
+    review_ids: z.optional(z.array(z.number())),
 });
 const StartDetail = z.object({ token: z.string(), reviewId: z.number() });
 const FailedDetail = z.object({ token: z.string() });
@@ -187,6 +199,30 @@ export function watchPendingReviews(
     listen(PENDING_EVENT, z.array(ReviewRecord), "pending reviews", (records) =>
         onReviews(records.flatMap((record) => readReview(record) ?? [])),
     );
+}
+
+/**
+ * Changes made on Bunpro's page to reviews (reset, set stage, ...), reported
+ * by the page hook once Bunpro took them: the review IDs they name, or null if
+ * the request doesn't say which. The script's own changes (streak.ts) go out
+ * through GM_xmlhttpRequest, not the page's fetch, so they never come back here.
+ */
+export function watchReviewActions(
+    onAction: (reviewIds: number[] | null) => void,
+): void {
+    listen(ACTION_EVENT, ActionDetail, "a review action", ({ body }) =>
+        onAction(reviewIdsOf(body)),
+    );
+}
+
+function reviewIdsOf(body: string): number[] | null {
+    try {
+        const parsed = ActionBody.safeParse(JSON.parse(body));
+        const ids = parsed.success ? parsed.data.review_ids : undefined;
+        return ids?.length ? ids : null;
+    } catch {
+        return null;
+    }
 }
 
 /** Handles the page hook's `event`: its detail is JSON matching `schema`. */

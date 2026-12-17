@@ -7,7 +7,7 @@
 import { cleanup, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { resetWorld, setup, world } from "./fakes/world";
+import { DAY0, resetWorld, setup, world } from "./fakes/world";
 
 const NOW = new Date(2026, 11, 13, 10, 0).getTime();
 const LINK = {
@@ -25,8 +25,28 @@ const LINK = {
 // work would run against the later test's world.
 const listening: [string, EventListenerOrEventListenerObject][] = [];
 
+// Timers the script starts (the sync poll, the path watcher) would fire after
+// the test's page is gone, so they're recorded and cleared after each test.
+const started: { clear: () => void }[] = [];
+const realSetTimeout = globalThis.setTimeout;
+const realSetInterval = globalThis.setInterval;
+
 beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+        ...args: Parameters<typeof setTimeout>
+    ) => {
+        const id = realSetTimeout(...args);
+        started.push({ clear: () => clearTimeout(id) });
+        return id;
+    }) as typeof setTimeout);
+    vi.spyOn(globalThis, "setInterval").mockImplementation(((
+        ...args: Parameters<typeof setInterval>
+    ) => {
+        const id = realSetInterval(...args);
+        started.push({ clear: () => clearInterval(id) });
+        return id;
+    }) as typeof setInterval);
     resetWorld();
     vi.resetModules();
     history.replaceState(null, "", "/dashboard");
@@ -39,6 +59,7 @@ beforeEach(() => {
     );
 });
 afterEach(() => {
+    for (const timer of started.splice(0)) timer.clear();
     for (const [type, listener] of listening.splice(0))
         document.removeEventListener(type, listener);
     cleanup();
@@ -340,6 +361,36 @@ describe("start-up", () => {
         await pageListsMiss(false);
         await new Promise((resolve) => setTimeout(resolve, 50));
         expect(world().anki.filter((a) => a.startsWith("answer"))).toEqual([]);
+    });
+
+    it("checks the items a change on Bunpro's page names", async () => {
+        // Still loading: syncing never starts, so no timer outlives the test.
+        Object.defineProperty(document, "readyState", {
+            value: "loading",
+            configurable: true,
+        });
+        setup([
+            { gp: 71, due: DAY0 + 3, next: NOW - 3600e3 },
+            { gp: 72, due: DAY0 + 3, next: NOW - 3600e3 },
+        ]);
+        const storage = await import("@/storage");
+        storage.saveLink(LINK, { quiet: true });
+        await import("@/main");
+        document.dispatchEvent(
+            new CustomEvent("bunpro-fsrs:review-action", {
+                detail: JSON.stringify({
+                    body: JSON.stringify({
+                        action_type: "set_streak",
+                        review_ids: [710],
+                    }),
+                }),
+            }),
+        );
+        await vi.waitFor(() => expect(world().bunpro).toHaveLength(1));
+        Reflect.deleteProperty(document, "readyState");
+        expect(world().bunpro[0]).toMatch(/^set 710 /);
+        const { afterAnswers } = await import("@/bridge/forward");
+        await afterAnswers(async () => {});
     });
 
     it("waits for the page when it starts early", async () => {

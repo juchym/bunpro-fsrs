@@ -2,13 +2,14 @@ import { GM, GM_registerMenuCommand } from "$";
 
 import { enqueue, forwardAnswer } from "./bridge/forward";
 import { endInflight, markInflight } from "./bridge/inflight";
-import { syncDue, watchSyncDue } from "./bridge/syncDue";
+import { syncAfterAction, syncDue, watchSyncDue } from "./bridge/syncDue";
 import { queueWrapupMisses } from "./bridge/wrapupMisses";
 import { rememberLessons } from "./bridge/autoBridge";
 import {
     watchAnswers,
     watchLessons,
     watchPendingReviews,
+    watchReviewActions,
 } from "./bunpro/answers";
 import { watchLessonMisses } from "./bunpro/lessonMisses";
 import { loadExperiments } from "./storage";
@@ -23,6 +24,7 @@ function start() {
         answer: forwardAnswer,
         failed: endInflight,
     });
+    watchReviewActions((reviewIds) => void syncAfterAction(reviewIds));
     watchPendingReviews((reviews) => {
         const seen = Date.now();
         // Read now, not at start: another tab may have changed it.

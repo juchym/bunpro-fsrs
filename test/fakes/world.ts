@@ -132,6 +132,8 @@ export interface World {
     dayCardOffset: number;
     /** Runs once, on the next hydrate request (to act "meanwhile"). */
     onHydrate: (() => void) | null;
+    /** The item IDs asked for in hydrate requests, in order. */
+    hydrated: number[];
     /**
      * Runs once, just before the next AnkiConnect action or method of that
      * name: throwing fails it, returning a value replaces Anki's reply.
@@ -294,6 +296,7 @@ export function resetWorld(): World {
         dayUnknown: false,
         dayCardOffset: 0,
         onHydrate: null,
+        hydrated: [],
         before: {},
         decks: { Default: 9, Bunpro: 1 },
         presets: new Map([
@@ -714,6 +717,7 @@ export function bunpro(
         const hook = w.onHydrate;
         w.onHydrate = null;
         hook?.();
+        w.hydrated.push(...body.reviewables.map(([, id]) => id));
         const data = body.reviewables.flatMap(([t, id]) => {
             const r = w.reviews.get(id);
             if (!r) return [];
@@ -960,10 +964,13 @@ function v6(action: string, p: AnkiParams): unknown {
                 return [...w.stubs]
                     .filter(([, s]) => s.gp === Number(gp[1]))
                     .map(([c]) => c);
-            const rid = /ReviewId:(\d+)/.exec(q);
-            if (rid)
+            // One or several (`"ReviewId:1" OR "ReviewId:2"`).
+            const rids = [...q.matchAll(/ReviewId:(\d+)/g)].map((m) =>
+                Number(m[1]),
+            );
+            if (rids.length > 0)
                 return [...w.stubs]
-                    .filter(([, s]) => s.reviewId === Number(rid[1]))
+                    .filter(([, s]) => rids.includes(s.reviewId))
                     .map(([c]) => c);
             if (q.includes("(is:due OR is:new)"))
                 return all

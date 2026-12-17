@@ -1442,6 +1442,8 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 );
             });
 
+            // 91 answers and notices: over the 5 s default when the test
+            // workers compete for the CPU.
             it("tells nothing of older answers when all come from the history", async () => {
                 elsewhere(20, 101, 0);
                 for (let i = 0; i < 91; i++)
@@ -1464,7 +1466,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 expect(world().notices.map((n) => n.kind)).toEqual(
                     Array(93).fill("ok"),
                 );
-            });
+            }, 30_000);
         });
 
         it("reads the last session when the last 24 hours have nothing", async () => {
@@ -2159,6 +2161,225 @@ describe("an item reset on Bunpro", () => {
         review(108).updated = SETTLED; // following Anki touched it
         expect(reported(await auto())).toBe(true);
         expect(reported(await auto())).toBe(false);
+    });
+});
+
+describe("a change made on Bunpro's page", () => {
+    /** Stub at 10/2, not due in Anki; Bunpro's item then reset, so due there. */
+    const resetItem = (gp: number) => {
+        setup([
+            {
+                gp,
+                studied: 10,
+                acc: 80,
+                counts: "10/2",
+                updated: NOW - 10 * 60e3,
+                due: DAY0 + 3,
+                next: NOW + 3 * D,
+            },
+        ]);
+        resetOnBunpro(gp, NOW - 60e3);
+        Object.assign(review(gp), { next: NOW });
+    };
+    /** The hourly full check ran just now. */
+    const afterFull = () => world().gm.set("syncLastFull", Date.now());
+
+    it("checks a reset item against Anki at once, and no other stub", async () => {
+        setup(
+            [300, 301].map((gp) => ({
+                gp,
+                studied: 10,
+                acc: 80,
+                counts: "10/2",
+                updated: NOW - 10 * 60e3,
+                due: DAY0 + 3,
+                next: NOW + 3 * D,
+            })),
+        );
+        resetOnBunpro(300, NOW - 60e3);
+        Object.assign(review(300), { next: NOW });
+        review(301).next = NOW - H; // due on Bunpro too, but not asked about
+        afterFull();
+        await t.syncAfterAction([review(300).id]);
+        expect(new Set(world().hydrated)).toEqual(new Set([300]));
+        expect(world().notices.map((n) => n.kind)).toEqual(["warn", "ok"]);
+        expect(world().notices[0]?.text).toContain("gp300: reset on Bunpro.");
+        expect(world().anki).toContain("counts 30001 0/0");
+        expect(review(301).streak).toBe(5);
+    });
+
+    it("re-parks a reset item in the same check", async () => {
+        resetItem(305);
+        afterFull();
+        await t.syncAfterAction([review(305).id]);
+        expect(world().notices.map((n) => n.kind)).toEqual(["warn", "ok"]);
+        expect(world().anki).toContain("counts 30501 0/0");
+        expect(world().bunpro).toEqual([expect.stringMatching(/^set 3050 /)]);
+        expect(nextOf(305)).toBeGreaterThan(NOW);
+    });
+
+    it("re-parks an item whose stage was lowered, though not due in Anki", async () => {
+        setup([{ gp: 310, due: DAY0 + 3, next: NOW + 3 * D }]);
+        Object.assign(review(310), { streak: 2, next: NOW - 1000 });
+        afterFull();
+        await t.syncAfterAction([review(310).id]);
+        expect(world().bunpro).toEqual([expect.stringMatching(/^set 3100 /)]);
+        expect(review(310).streak).toBeGreaterThan(2);
+        expect(nextOf(310)).toBeGreaterThan(NOW);
+    });
+
+    it("doesn't ask Bunpro about an id that isn't bridged", async () => {
+        setup([{ gp: 320, due: DAY0 + 3, next: NOW - H }]);
+        afterFull();
+        await t.syncAfterAction([999]);
+        expect(world().hydrated).toEqual([]);
+        expect(world().bunpro).toEqual([]);
+    });
+
+    it("checks every stub when the action doesn't say which items", async () => {
+        setup([
+            { gp: 330, due: DAY0 + 3, next: NOW - H },
+            { gp: 331, due: DAY0 + 3, next: NOW - H },
+        ]);
+        afterFull();
+        await t.syncAfterAction(null);
+        expect(new Set(world().hydrated)).toEqual(new Set([330, 331]));
+        expect(world().bunpro).toHaveLength(2);
+        expect(world().gm.get("syncLastFull")).toBe(NOW);
+    });
+
+    it("counts as a full check when it checks every stub", async () => {
+        setup([{ gp: 335, due: DAY0 + 3, next: NOW + 3 * D }]);
+        world().gm.set("syncLastFull", 0);
+        await t.syncAfterAction(null);
+        expect(world().gm.get("syncLastFull")).toBe(NOW);
+    });
+
+    it("leaves the time of the last full check alone", async () => {
+        setup([{ gp: 340, due: DAY0 + 3, next: NOW - H }]);
+        world().gm.set("syncLastFull", NOW - 30 * 60e3);
+        await t.syncAfterAction([review(340).id]);
+        expect(world().bunpro).toHaveLength(1);
+        expect(world().gm.get("syncLastFull")).toBe(NOW - 30 * 60e3);
+        setup([]);
+        await t.syncAfterAction([1]);
+        expect(world().gm.get("syncLastFull")).toBe(NOW - 30 * 60e3);
+    });
+
+    it("is checked after a sync that is running, not dropped", async () => {
+        setup([
+            { gp: 350, isDue: true, next: NOW - H },
+            { gp: 351, due: DAY0 + 3, next: NOW - H },
+        ]);
+        afterFull();
+        let action: Promise<unknown> | undefined;
+        // While the quick check asks Bunpro, the user acts on the page.
+        world().onHydrate = () => {
+            action = t.syncAfterAction([review(351).id]);
+        };
+        await t.syncDue({ quiet: true });
+        expect(world().bunpro).toEqual([]); // the quick check leaves rule 2
+        await action;
+        expect(world().bunpro).toHaveLength(1);
+        expect(review(351).streak).toBeGreaterThan(5);
+    });
+
+    it("keeps the problems already reported for the stubs it doesn't check", async () => {
+        setup([
+            { gp: 370, streak: 0, isDue: true, next: NOW + H },
+            { gp: 371, due: DAY0 + 3, next: NOW + 3 * D },
+        ]);
+        expect(texts(await t.quick())).toContain("already at stage 0");
+        await t.syncAfterAction([review(371).id]);
+        expect(world().gm.get("syncWarned")).toEqual(["3700:stage0"]);
+        expect(texts(await t.quick())).not.toContain("already at stage 0");
+    });
+
+    it("a request for every stub made while a sync runs is still carried out", async () => {
+        setup([
+            { gp: 352, isDue: true, next: NOW - H },
+            { gp: 353, due: DAY0 + 3, next: NOW - H },
+        ]);
+        afterFull();
+        let action: Promise<unknown> | undefined;
+        world().onHydrate = () => {
+            action = t.syncAfterAction(null);
+        };
+        await t.syncDue({ quiet: true });
+        expect(world().bunpro).toEqual([]); // the quick check leaves rule 2
+        await action;
+        expect(review(353).streak).toBeGreaterThan(5);
+    });
+
+    it("forgets the problem of a checked stub once it is gone, and keeps the others", async () => {
+        setup([
+            { gp: 372, streak: 0, isDue: true, next: NOW + H },
+            { gp: 373, streak: 0, isDue: true, next: NOW + H },
+        ]);
+        await t.quick();
+        expect(world().gm.get("syncWarned")).toEqual([
+            "3720:stage0",
+            "3730:stage0",
+        ]);
+        review(373).streak = 5;
+        await t.syncAfterAction([review(373).id]);
+        expect(world().gm.get("syncWarned")).toEqual(["3720:stage0"]);
+        // Back at stage 0: reported again.
+        review(373).streak = 0;
+        review(373).next = NOW + H;
+        expect(texts(await t.quick())).toContain("gp373 (already at stage 0)");
+    });
+
+    describe("looking at a reset item again", () => {
+        const dueInAnki = (gp: number) => {
+            resetItem(gp);
+            world().stubs.forEach((stub) => (stub.isDue = true));
+        };
+
+        // A second pass that fails is only logged; none must be tried.
+        let warn: ReturnType<typeof vi.spyOn>;
+        beforeEach(() => {
+            warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        });
+        afterEach(() => expect(warn).not.toHaveBeenCalled());
+
+        it("is done once for a reset item, not for others", async () => {
+            resetItem(380);
+            afterFull();
+            await t.syncAfterAction([review(380).id]);
+            const withReset = world().hydrated.length;
+            setup([{ gp: 381, due: DAY0 + 3, next: NOW + 3 * D }]);
+            world().hydrated.length = 0;
+            await t.syncAfterAction([review(381).id]);
+            // One look at Bunpro; with a reset: that, the look again and the re-park's.
+            expect(world().hydrated).toEqual([381]);
+            expect(withReset).toBe(4);
+        });
+
+        it("is not done in a full check", async () => {
+            resetItem(382);
+            expect(texts(await t.full())).toContain("reset on Bunpro");
+            expect(world().hydrated).toEqual([382]);
+        });
+
+        it("is not done in a quick check", async () => {
+            dueInAnki(383);
+            expect(texts(await t.quick())).toContain("reset on Bunpro");
+            expect(world().hydrated).toEqual([383]);
+        });
+    });
+
+    it("waits for a waiting answer to be sent first", async () => {
+        setup([{ gp: 360, due: DAY0 + 3, next: NOW + 3 * D }]);
+        afterFull();
+        t.forwardAnswer({
+            reviewId: review(360).id,
+            token: "a",
+            correct: true,
+            at: NOW,
+        });
+        await t.syncAfterAction([review(360).id]);
+        expect(world().anki[0]).toBe("answer 36000 3");
     });
 });
 
