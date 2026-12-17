@@ -75,7 +75,7 @@ describe("misses given elsewhere, still in wrap-up", () => {
             "counts 7001 10/1",
         ]);
         expect(notices()).toEqual([
-            "gp70: Recovered 2 misses still in wrap-up on another device; their exact times unknown. Sent 2 answers not yet in Anki (Again, Again).",
+            "gp70: Recovered 2 misses still in wrap-up from a review started on another device; their exact times unknown. Sent 2 answers not yet in Anki (Again, Again).",
             expect.stringMatching(/^gp70: Again → relearning/),
         ]);
         expect(world().notices.map((n) => n.kind)).toEqual(["ok", "ok"]);
@@ -140,7 +140,7 @@ describe("misses given elsewhere, still in wrap-up", () => {
         waiting(73, 3);
         await pageLoads(record(73, 1));
         expect(notices()).toEqual([
-            "gp73: Recovered 1 miss still in wrap-up on another device; its exact time unknown. Sent 1 answer not yet in Anki (Again).",
+            "gp73: Recovered 1 miss still in wrap-up from a review started on another device; its exact time unknown. Sent 1 answer not yet in Anki (Again).",
             expect.stringMatching(/^gp73: Again → /),
         ]);
     });
@@ -154,7 +154,7 @@ describe("misses given elsewhere, still in wrap-up", () => {
         expect(world().notices).toEqual([
             {
                 kind: "ok",
-                text: "gp74: Recovered 1 miss still in wrap-up on another device; its exact time unknown. Sent 1 answer not yet in Anki (Again).",
+                text: "gp74: Recovered 1 miss still in wrap-up from a review started on another device; its exact time unknown. Sent 1 answer not yet in Anki (Again).",
             },
             {
                 kind: "warn",

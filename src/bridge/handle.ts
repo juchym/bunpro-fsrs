@@ -24,9 +24,10 @@ import type {
     RecordCounts,
     ReviewReplaced,
 } from "./events";
+import { foundNotices } from "./foundNotices";
 import { unpairedEntries } from "./pairing";
 import { formatDay, repark } from "./repark";
-import { messageOf, plural } from "@/util";
+import { messageOf } from "@/util";
 
 /** Something to tell the user now. */
 export interface Notice {
@@ -84,8 +85,9 @@ type Source = "last24h" | "lastSession" | "older";
  * taken for older answers either. A history entry is sent if a route it was
  * listed by is on (last session, last 24 hours); the one answer for the older
  * ones only if that switch is on. With nothing sent, only the counts are
- * recorded, so the next sync doesn't find the same answers again; `skipped`
- * tells the notice how many weren't sent, and `sources` by which switch.
+ * recorded, so the next sync doesn't find the same answers again; `sources`
+ * tells by which switch how many weren't sent. Returns the notices for what
+ * was left out when nothing was sent (otherwise the sent answers tell it).
  *
  * `rows` are the card's review-log rows. Their Agains at the end are the ones
  * Anki already has for the attempt open when the stub last got an answer (a
@@ -97,7 +99,7 @@ export async function handleFoundAnswers(
     event: FoundAnswers,
     history: readonly HistoryEntry[],
     rows: readonly ReviewRow[],
-): Promise<void> {
+): Promise<Notice[]> {
     const { reviewId, misses, answered, review } = event;
     const experiments = loadExperiments();
     // The history is newest first; the stub lacks `answered` of the entries
@@ -107,10 +109,12 @@ export async function handleFoundAnswers(
         rows,
     ).slice(0, answered);
     const takenMisses = taken.filter((entry) => !entry.correct).length;
-    // A sent entry both lists have counts under the last 24 hours if that
-    // switch is on, else under the last session: the one that got it sent.
+    // A sent entry both lists have counts under the last session if that
+    // switch is on, else under the last 24 hours: the one that got it sent.
     const sourceOf = ({ sources }: HistoryEntry): Source =>
-        sources.last24h && experiments.last24h ? "last24h" : "lastSession";
+        sources.lastSession && experiments.lastSession
+            ? "lastSession"
+            : "last24h";
     const sent = taken.filter(
         ({ sources }) =>
             (sources.lastSession && experiments.lastSession) ||
@@ -136,23 +140,13 @@ export async function handleFoundAnswers(
     }
     const { open } = answersSince(rows, 0);
     if (open > 0 && queued[0]?.grade === 1) queued.shift();
-    // A history entry not sent counts under the last 24 hours if it has them.
+    // A history entry not sent counts under the last session if it has it.
     const leftOf = (source: Source) =>
         notSent.filter(
             ({ sources }) =>
-                (sources.last24h ? "last24h" : "lastSession") === source,
+                (sources.lastSession ? "lastSession" : "last24h") === source,
         );
     const skipped = notSent.length + (experiments.older ? 0 : olderCount);
-    if (queued.length === 0) {
-        console.info(
-            `[bunpro-fsrs] ${stub.name}: ${plural(skipped, "review")} from elsewhere not sent (turned off in Experiments)`,
-        );
-        await writeCounts(stub.noteId, countsOf(review));
-        return;
-    }
-    // Inferred answers are older than every history entry: they take the ms
-    // just before the oldest taken hour (or before now), in their order.
-    const inferred = queued.filter(({ hour }) => hour === undefined).length;
     const sentGrades = (source: Source) =>
         queued.filter((q) => q.source === source).map((q) => q.grade);
     // What a source sent, or, if its switch is off, what it would have sent.
@@ -183,6 +177,23 @@ export async function handleFoundAnswers(
                 .map(({ correct }) => correct),
         };
     };
+    const sources = () => ({
+        lastSession: part("lastSession"),
+        last24h: part("last24h"),
+        older: part("older"),
+    });
+    if (queued.length === 0) {
+        await writeCounts(stub.noteId, countsOf(review));
+        // Nothing was sent, so no answer tells what was found: say it here.
+        return foundNotices(sources(), review).map((text) => ({
+            kind: "notice",
+            level: "ok",
+            text: `${stub.name}: ${text}`,
+        }));
+    }
+    // Inferred answers are older than every history entry: they take the ms
+    // just before the oldest taken hour (or before now), in their order.
+    const inferred = queued.filter(({ hour }) => hour === undefined).length;
     const oldest = taken.at(-1)?.hour ?? Date.now();
     // All stored before the sync goes on: it must see them as waiting. A
     // second sync can't find more answers for the item while these wait
@@ -200,17 +211,14 @@ export async function handleFoundAnswers(
                               answered,
                               fromHistory: sent.length,
                               ...(skipped > 0 ? { skipped } : {}),
-                              sources: {
-                                  last24h: part("last24h"),
-                                  lastSession: part("lastSession"),
-                                  older: part("older"),
-                              },
+                              sources: sources(),
                           },
                       }
                     : {}),
             }),
         ),
     );
+    return [];
 }
 
 /**
@@ -228,13 +236,14 @@ export async function handleReset(
     event: BunproReset,
     history: readonly HistoryEntry[],
     rows: readonly ReviewRow[],
-): Promise<Notice> {
+): Promise<Notice[]> {
     const { review } = event;
     const counts = countsOf(review);
     const { goods, missedGoods } = answersSince(rows, event.startedAt);
     const answered = counts.studied - goods;
+    let found: Notice[] = [];
     if (answered > 0)
-        await handleFoundAnswers(
+        found = await handleFoundAnswers(
             stub,
             {
                 kind: "found",
@@ -247,11 +256,14 @@ export async function handleReset(
             rows.filter((row) => row.id >= event.startedAt),
         );
     else await writeCounts(stub.noteId, counts);
-    return {
-        kind: "notice",
-        level: "warn",
-        text: `${stub.name}: reset on Bunpro. Anki keeps its schedule and Bunpro follows it; to start over, reset its stub in Anki.`,
-    };
+    return [
+        {
+            kind: "notice",
+            level: "warn",
+            text: `${stub.name}: reset on Bunpro. Anki keeps its schedule and Bunpro follows it; to start over, reset its stub in Anki.`,
+        },
+        ...found,
+    ];
 }
 
 /**

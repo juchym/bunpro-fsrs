@@ -96,14 +96,15 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
   not be accurate. Reviews older than 24 hours from a session that isn't your last one are
   recovered this way too, even if that session ended within the 24 hours.
 - **One notice per source.** What is recovered from elsewhere is told by where it came
-  from (the last 24 hours, the last session, older than 24 hours): the reviews found
+  from (the last session, the last 24 hours, older than 24 hours): the reviews found
   (Correct or Missed; counts when there are more than three), what that source loses
   (exact times and repeated misses; for older reviews also their order), and, as its
-  own sentence, the answers sent to Anki with their grades, "not yet in Anki". Past 100
-  reviews of an item the older notice adds that its Missed count may not be accurate. A
-  source whose switch is off is told as "Detected" with "Ignored". Misses still in a
-  wrap-up say their exact times are unknown. How the Bunpro item followed Anki is a
-  separate notice after these.
+  own sentence, the answers sent to Anki with their grades, "not yet in Anki". A review
+  both history lists have is told under the last session, unless only the last 24 hours
+  sent it. Past 100 reviews of an item the older notice adds that its Missed count may
+  not be accurate. A source whose switch is off is told as "Detected" with "Ignored".
+  Misses still in a wrap-up say their exact times are unknown. How the Bunpro item
+  followed Anki is a separate notice after these.
 - **Each way of recovering answers has a switch under Experiments in Settings, all
   on:** "Recover answers from unfinished wrap-ups", "…from the last session", "…from the
   last 24 hours" and "Recover answers older than 24 hours". Turning one off means those answers aren't

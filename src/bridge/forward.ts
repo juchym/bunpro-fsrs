@@ -35,6 +35,7 @@ import { QueueStorageError } from "@/queueDb";
 
 import { bridgeLesson, lessonAnswers, takeLesson } from "./autoBridge";
 import type { Answer } from "./events";
+import { foundNotices, told, wrapupNotice } from "./foundNotices";
 import { followAnki } from "./repark";
 import { recoverSending } from "./sending";
 import {
@@ -42,7 +43,6 @@ import {
     answerKey,
     deleteAnswer,
     deleteSending,
-    type FoundPart,
     type Lesson,
     loadAnswers,
     loadLink,
@@ -51,7 +51,7 @@ import {
     type StoredAnswer,
 } from "@/storage";
 import { notify } from "@/ui/notice";
-import { messageOf, plural } from "@/util";
+import { messageOf } from "@/util";
 
 let chain: Promise<void> = Promise.resolve();
 
@@ -274,116 +274,6 @@ async function forward(
     }
 }
 
-/** The grades of answers sent, as "Good; Again, Good": a miss is Again, then Good for its wrap-up. */
-function told(grades: readonly (1 | 3)[]): string {
-    const answers: string[] = [];
-    for (let i = 0; i < grades.length; i++) {
-        const miss = grades[i] === 1;
-        answers.push(miss ? "Again, Good" : "Good");
-        if (miss) i++;
-    }
-    return answers.join("; ");
-}
-
-type FoundSources = NonNullable<NonNullable<StoredAnswer["found"]>["sources"]>;
-
-/** How many reviews a notice lists one by one; more are told as counts. */
-const LISTED_REVIEWS = 3;
-
-/** "2 Correct, 1 Missed": a zero part left out. */
-function tally(correct: number, missed: number): string {
-    return [
-        correct > 0 ? `${correct} Correct` : "",
-        missed > 0 ? `${missed} Missed` : "",
-    ]
-        .filter(Boolean)
-        .join(", ");
-}
-
-/** Whether each review was correct, oldest first; from the grades if it wasn't stored (a miss is Again, then Good). */
-function correctness({ reviews, grades }: FoundPart): boolean[] {
-    if (reviews) return reviews;
-    const flags: boolean[] = [];
-    for (let i = 0; i < grades.length; i++) {
-        const miss = grades[i] === 1;
-        flags.push(!miss);
-        if (miss) i++;
-    }
-    return flags;
-}
-
-/** What a source sent, as its own sentence; or, if its switch is off, that it was ignored. */
-function outcome({ sent, grades }: FoundPart): string {
-    return sent > 0
-        ? `Sent ${plural(grades.length, "answer")} not yet in Anki (${told(grades)}).`
-        : "Ignored: turned off in Experiments.";
-}
-
-/** One of Bunpro's history lists: its reviews, what that list loses, and what was done. */
-function historyNotice(
-    part: FoundPart,
-    source: "last24h" | "lastSession",
-): string {
-    const n = part.sent || part.left;
-    const flags = correctness(part);
-    const reviews =
-        flags.length > LISTED_REVIEWS
-            ? tally(
-                  flags.filter(Boolean).length,
-                  flags.filter((c) => !c).length,
-              )
-            : flags.map((c) => (c ? "Correct" : "Missed")).join(", ");
-    const what =
-        source === "last24h" ? "the last 24 hours" : "the last session";
-    const lost = `${n > 1 ? "their exact times" : "its exact time"} and repeated misses unknown`;
-    return `${part.sent > 0 ? "Recovered" : "Detected"} ${plural(n, "review")} from ${what} (${reviews}); ${lost}. ${outcome(part)}`;
-}
-
-/**
- * The older answers (those the history doesn't reach), told by the totals
- * alone: how many of them were misses. Past 100 answers accuracy, a whole
- * percent, can't pin that count.
- */
-function olderNotice(part: FoundPart, overHundred: boolean): string {
-    const n = part.sent || part.left;
-    const { missed } = part;
-    const counts =
-        missed === undefined ? "" : ` (${tally(n - missed, missed)})`;
-    const lost = `${n > 1 ? "their times, order" : "its time"} and number of repeated misses unknown`;
-    const caveat = overHundred
-        ? " You've reviewed this over 100 times, so the Missed count may not be accurate."
-        : "";
-    return `${part.sent > 0 ? "Recovered" : "Detected"} ${plural(n, "review")} older than 24 hours${counts}; ${lost}.${caveat} ${outcome(part)}`;
-}
-
-/**
- * Tells answers found by syncing, one notice for each source (an Experiments
- * switch) that had any, whether sent or left out.
- */
-function foundNotices(
-    { last24h, lastSession, older }: FoundSources,
-    review: ReviewState | undefined,
-): string[] {
-    const notices: string[] = [];
-    for (const [source, part] of [
-        ["last24h", last24h],
-        ["lastSession", lastSession],
-    ] as const) {
-        if (part.sent > 0 || part.left > 0)
-            notices.push(historyNotice(part, source));
-    }
-    if (older.sent > 0 || older.left > 0)
-        notices.push(olderNotice(older, (review?.timesStudied ?? 0) > 100));
-    return notices;
-}
-
-/** Misses given elsewhere that are still in wrap-up, each an Again. */
-function wrapupNotice(misses: number): string {
-    const lost = misses === 1 ? "its exact time" : "their exact times";
-    const grades = Array<string>(misses).fill("Again").join(", ");
-    return `Recovered ${plural(misses, "miss", "misses")} still in wrap-up on another device; ${lost} unknown. Sent ${plural(misses, "answer")} not yet in Anki (${grades}).`;
-}
-
 /** An answer's notice is its own event: shown even when it reads like one still up. */
 const EACH = { repeat: true };
 
@@ -411,7 +301,11 @@ async function tell(stub: Stub, last: StoredAnswer, run: Run): Promise<void> {
             EACH,
         );
     } else if (run.wrapup) {
-        notify("ok", `${stub.name}: ${wrapupNotice(run.wrapup.misses)}`, EACH);
+        notify(
+            "ok",
+            `${stub.name}: ${wrapupNotice(run.wrapup.misses, true)}`,
+            EACH,
+        );
         tellFollowed(stub, followed, followFailed);
     } else if (last.found?.sources) {
         for (const text of foundNotices(last.found.sources, last.review))

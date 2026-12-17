@@ -13,7 +13,8 @@
  * at the end of Anki's log and of the answers waiting from before `seen`; the
  * ones queued are dated just before `seen`, so they sort before any later answer.
  *
- * Switched off in Experiments (storage.ts), the callers don't queue them.
+ * Switched off in Experiments (storage.ts), the callers don't queue them;
+ * syncing tells them once (ignoreUnheard).
  *
  * Known gap: if Anki can't be reached when the page loads, these misses aren't
  * queued, and a later sync finds one Again for the attempt from the history.
@@ -25,9 +26,10 @@ import {
     type Stub,
 } from "@/anki/stubs";
 import type { ReviewState } from "@/bunpro/items";
-import { loadAnswers, loadLink, saveAnswer } from "@/storage";
+import { ignoredWrapups, loadAnswers, loadLink, saveAnswer } from "@/storage";
 
 import { flushPending } from "./forward";
+import { wrapupNotice } from "./foundNotices";
 
 /**
  * Queues the Agains Anki lacks for these reviews, and sends the waiting
@@ -48,15 +50,12 @@ export async function queueWrapupMisses(
     await flushPending();
 }
 
-/**
- * Stores one Again for each of the review's misses that Anki hasn't heard.
- * Syncing uses it too, for the items it finds in wrap-up.
- */
-export async function queueUnheard(
+/** How many of the review's misses in wrap-up Anki hasn't heard (nor waits to). */
+async function unheardCount(
     stub: Stub,
     review: ReviewState,
     seen: number,
-): Promise<void> {
+): Promise<number> {
     const misses = review.pendingMisses;
     // Waiting answers are sent after Anki's log rows, in the order of `at`.
     const waiting = (await loadAnswers())
@@ -66,7 +65,19 @@ export async function queueUnheard(
         ...(await reviewEases(stub.cardId)),
         ...waiting,
     ]);
-    const unheard = misses - heard;
+    return Math.max(0, misses - heard);
+}
+
+/**
+ * Stores one Again for each of the review's misses that Anki hasn't heard.
+ * Syncing uses it too, for the items it finds in wrap-up.
+ */
+export async function queueUnheard(
+    stub: Stub,
+    review: ReviewState,
+    seen: number,
+): Promise<void> {
+    const unheard = await unheardCount(stub, review, seen);
     if (unheard <= 0) return;
     // `updatedAt` changes with anything that touches the review, so it can't
     // date the misses: they are placed a ms apart, the last just before `seen`,
@@ -91,4 +102,38 @@ export async function queueUnheard(
             }),
         ),
     );
+}
+
+/** The misses of each review already told as ignored, by review id. */
+const toldIgnored = (): Map<number, number> =>
+    new Map(ignoredWrapups.load().map((e) => [e.reviewId, e.misses]));
+
+const saveIgnored = (told: Map<number, number>): void =>
+    ignoredWrapups.save(
+        [...told].map(([reviewId, misses]) => ({ reviewId, misses })),
+    );
+
+/**
+ * With the switch off the unheard misses stay unheard, so each sync would find
+ * them again: the notice for the ones not told yet (null if none), remembering
+ * how many were told. Only the misses beyond those told count as new.
+ */
+export async function ignoreUnheard(
+    stub: Stub,
+    review: ReviewState,
+    seen: number,
+): Promise<string | null> {
+    const unheard = await unheardCount(stub, review, seen);
+    const told = toldIgnored();
+    const fresh = unheard - (told.get(review.id) ?? 0);
+    if (fresh <= 0) return null;
+    told.set(review.id, unheard);
+    saveIgnored(told);
+    return `${stub.name}: ${wrapupNotice(fresh, false)}`;
+}
+
+/** Forgets what was told for a review that left its wrap-up, so a later one is told again. */
+export function forgetIgnored(reviewId: number): void {
+    const told = toldIgnored();
+    if (told.delete(reviewId)) saveIgnored(told);
 }

@@ -71,7 +71,7 @@ import {
 } from "./handle";
 import { isInflight } from "./inflight";
 import { recoverSending } from "./sending";
-import { queueUnheard } from "./wrapupMisses";
+import { forgetIgnored, ignoreUnheard, queueUnheard } from "./wrapupMisses";
 import { messageOf, plural, shortList } from "@/util";
 
 const NO_FIELD = "noCountsField";
@@ -230,9 +230,13 @@ async function sync(
         try {
             // First, so detect sees the counts of a send that was cut short.
             await recoverSending(stub);
+            const review = byItem.get(itemKey(item)) ?? null;
+            // Out of its wrap-up: a later one is told again.
+            if (review?.pendingMisses === 0) forgetIgnored(review.id);
+
             const plan = detect({
                 stub,
-                review: byItem.get(itemKey(item)) ?? null,
+                review,
                 dueInAnki: due.has(stub.cardId),
                 hasHistory: scheduled.has(stub.cardId),
                 now,
@@ -252,28 +256,37 @@ async function sync(
                         await handleCounts(stub, step);
                         break;
                     case "found":
-                        await handleFoundAnswers(
+                        for (const notice of await handleFoundAnswers(
                             stub,
                             step,
                             await historyOnce(),
                             await reviewRows(stub.cardId),
-                        );
+                        ))
+                            tell(notice);
                         break;
                     case "unheardMisses":
                         // Left alone either way (inStep follows); only the
-                        // Agains aren't queued when the switch is off.
+                        // Agains aren't queued when the switch is off, which
+                        // is told once.
                         if (loadExperiments().wrapups)
                             await queueUnheard(stub, step.review, now);
+                        else {
+                            const text = await ignoreUnheard(
+                                stub,
+                                step.review,
+                                now,
+                            );
+                            if (text) report("ok", text);
+                        }
                         break;
                     case "bunproReset":
-                        tell(
-                            await handleReset(
-                                stub,
-                                step,
-                                await historyOnce(),
-                                await reviewRows(stub.cardId),
-                            ),
-                        );
+                        for (const notice of await handleReset(
+                            stub,
+                            step,
+                            await historyOnce(),
+                            await reviewRows(stub.cardId),
+                        ))
+                            tell(notice);
                         break;
                     case "ankiDue":
                         await handleAnkiDue(stub, item, step);

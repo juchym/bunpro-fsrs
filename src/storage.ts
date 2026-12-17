@@ -454,3 +454,12 @@ export const reportedProblems = stored<string[]>(
     z.array(z.string()),
     [],
 );
+/**
+ * Misses in wrap-up that syncing told were ignored (their Experiments switch
+ * is off), one entry per review; so each is told once.
+ */
+export const ignoredWrapups = stored(
+    "syncIgnoredWrapups",
+    z.array(z.object({ reviewId: z.number(), misses: z.number() })),
+    [],
+);
