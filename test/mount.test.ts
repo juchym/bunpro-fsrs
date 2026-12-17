@@ -158,25 +158,13 @@ describe("notices", () => {
         expect(shown()).toEqual(["notice ok: Again"]);
     });
 
-    it("show a repeat of a notice once, until it is closed", async () => {
+    it("show a notice that reads like one still up", async () => {
         const { notify } = await load();
         notify("ok", "Synced");
         notify("ok", "Synced");
-        expect(shown()).toEqual(["notice ok: Synced"]);
-        notify("warn", "Synced");
-        expect(shown()).toEqual(["notice ok: Synced", "notice warn: Synced"]);
+        expect(shown()).toEqual(["notice ok: Synced", "notice ok: Synced"]);
         click(".close");
-        expect(shown()).toEqual(["notice warn: Synced"]);
-        notify("ok", "Synced");
-        expect(shown()).toEqual(["notice warn: Synced", "notice ok: Synced"]);
-    });
-
-    it("show a repeat of a notice again when asked to", async () => {
-        const { notify } = await load();
-        notify("ok", "Again", { repeat: true });
-        notify("ok", "Again", { repeat: true });
-        notify("ok", "Again");
-        expect(shown()).toEqual(["notice ok: Again", "notice ok: Again"]);
+        expect(shown()).toEqual(["notice ok: Synced"]);
     });
 
     it("offer Dismiss all from two notices on", async () => {

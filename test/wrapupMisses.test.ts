@@ -81,8 +81,6 @@ describe("misses given elsewhere, still in wrap-up", () => {
             expect.stringMatching(/^gp70: Again → relearning/),
         ]);
         expect(world().notices.map((n) => n.kind)).toEqual(["ok", "ok", "ok"]);
-        // Each is asked to be shown, though the two Again lines read alike.
-        expect(world().repeated).toEqual(notices());
         expect(await t.loadAnswers()).toEqual([]);
     });
 

@@ -8,9 +8,8 @@ import { vi } from "vitest";
 import { world } from "./world";
 
 vi.mock("@/ui/notice", () => ({
-    notify: (kind: string, text: string, options?: { repeat?: boolean }) => {
+    notify: (kind: string, text: string) => {
         world().notices.push({ kind, text });
-        if (options?.repeat) world().repeated.push(text);
     },
 }));
 

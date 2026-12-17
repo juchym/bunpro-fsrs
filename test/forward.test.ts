@@ -61,14 +61,6 @@ describe("forwarding", () => {
         );
     });
 
-    it("asks for its notice to be shown even when one like it is still up", async () => {
-        setup([due(61)]);
-        t.forwardAnswer({ reviewId: 610, correct: true, at: NOW, token: "t" });
-        await t.settled();
-        expect(world().notices).toHaveLength(1);
-        expect(world().repeated).toEqual([notices()]);
-    });
-
     it("parks a review card near its interval when Anki wants it sooner", async () => {
         setup([due(93)]);
         // Anki's interval grows to 40 d while its due day stays 10 d out.
@@ -176,10 +168,6 @@ describe("forwarding", () => {
         expect(notices()).toBe(
             "gp91: couldn't move it on Bunpro: Error: Bunpro has no review 910 for this item any more. | gp91: Good → review, 10 d",
         );
-        expect(world().repeated).toEqual([
-            "gp91: couldn't move it on Bunpro: Error: Bunpro has no review 910 for this item any more.",
-            "gp91: Good → review, 10 d",
-        ]);
     });
 
     it("records the counts at once, even if Bunpro then fails", async () => {
@@ -204,6 +192,45 @@ describe("forwarding", () => {
         await t.settled();
         expect(answers()).toEqual(["answer 6300 3"]);
         expect(await t.loadAnswers()).toEqual([]);
+    });
+
+    it("tells Anki is down once across flushes, and again if it fails after coming back", async () => {
+        setup([due(63), due(65)]);
+        const told = () => notices().match(/Answer not sent/g)?.length ?? 0;
+        world().ankiDown = true;
+        t.forwardAnswer({ reviewId: 630, correct: true, at: NOW, token: "t" });
+        await t.settled();
+        await t.settled();
+        await t.settled();
+        expect(told()).toBe(1);
+        world().ankiDown = false;
+        await t.settled();
+        expect(await t.loadAnswers()).toEqual([]);
+        world().ankiDown = true;
+        t.forwardAnswer({ reviewId: 650, correct: true, at: NOW, token: "t" });
+        await t.settled();
+        expect(told()).toBe(2);
+    });
+
+    it("tells a refused answer once however often it is retried, then each other answer", async () => {
+        setup([due(64), due(66)]);
+        const told = () => notices().match(/Anki refused/g)?.length ?? 0;
+        world().refuse.add(6400);
+        t.forwardAnswer({ reviewId: 640, correct: true, at: NOW, token: "t" });
+        await t.settled();
+        await t.settled();
+        await t.settled();
+        expect(told()).toBe(1);
+        world().refuse.add(6600);
+        t.forwardAnswer({ reviewId: 660, correct: true, at: NOW, token: "t" });
+        await t.settled();
+        expect(told()).toBe(2);
+        world().refuse.delete(6400);
+        await t.settled();
+        world().refuse.add(6400);
+        t.forwardAnswer({ reviewId: 640, correct: false, at: NOW, token: "t" });
+        await t.settled();
+        expect(told()).toBe(3);
     });
 
     it("keeps an answer Anki refuses (card open in its reviewer)", async () => {
@@ -261,10 +288,11 @@ describe("forwarding", () => {
             "gp80: its bridge state was written by a newer version of this script, so Good wasn't sent. Update the script. Will retry.",
         );
         expect(stub(80).counts).toBe('{"v":2,"times_studied":5}');
-        // It isn't dropped, however long it waits.
+        // It isn't dropped, however long it waits; and it's told only once.
         vi.setSystemTime(NOW + 2 * D);
         await t.settled();
         expect(await t.loadAnswers()).toHaveLength(1);
+        expect(notices().match(/newer version/g)).toHaveLength(1);
         expect(notices()).not.toContain("Dropped");
     });
 

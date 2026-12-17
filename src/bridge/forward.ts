@@ -212,6 +212,20 @@ async function sendWaiting(runs: Map<number, Run>): Promise<void> {
  */
 type Outcome = "done" | "hold" | "stop";
 
+/** Whether the user was told Anki can't take answers; cleared when one is sent. */
+let ankiProblemTold = false;
+
+/** The warning shown for each held answer, until it's sent: a retry meets it again. */
+const warned = new Map<string, string>();
+
+/** Warns that a waiting answer is held, once for each reason until it's sent. */
+function warnOnce(stored: StoredAnswer, text: string): void {
+    const key = answerKey(stored);
+    if (warned.get(key) === text) return;
+    warned.set(key, text);
+    notify("warn", text);
+}
+
 /** Sends one waiting answer to its stub. */
 async function forward(
     stored: StoredAnswer,
@@ -244,8 +258,8 @@ async function forward(
         if (!stub) return "done";
         if (stub.newer) {
             // Kept, like a refused answer, in case the script is updated in time.
-            notify(
-                "warn",
+            warnOnce(
+                stored,
                 `${stub.name}: its bridge state was written by a newer version of this script, so ${label} wasn't sent. Update the script. Will retry.`,
             );
             return "hold";
@@ -271,13 +285,15 @@ async function forward(
                     );
                     return "done";
                 }
-                notify(
-                    "warn",
+                warnOnce(
+                    stored,
                     `${stub.name}: Anki refused ${label} (card open in Anki's reviewer?). Will retry.`,
                 );
                 return "hold";
             }
         }
+        ankiProblemTold = false;
+        warned.delete(answerKey(stored));
         if (stored.wrapup) run.wrapup = stored.wrapup;
         const sent = sentLabel(run, label);
         run.grades.push(stored.grade);
@@ -286,18 +302,19 @@ async function forward(
         else run.lines.push(await lineOf(stub, sent));
         return "done";
     } catch (error) {
-        notify(
-            "warn",
-            error instanceof AnkiError
-                ? `Answer not sent to Anki yet: ${error.message} It will be retried.`
-                : `Answer not sent to Anki yet: ${String(error)}`,
-        );
+        // Every flush meets the same problem until it's solved: told once.
+        if (!ankiProblemTold) {
+            ankiProblemTold = true;
+            notify(
+                "warn",
+                error instanceof AnkiError
+                    ? `Answer not sent to Anki yet: ${error.message} It will be retried.`
+                    : `Answer not sent to Anki yet: ${String(error)}`,
+            );
+        }
         return "stop";
     }
 }
-
-/** An answer's notice is its own event: shown even when it reads like one still up. */
-const EACH = { repeat: true };
 
 /**
  * How the answer being sent is told: a lesson's first answer is the write-up's
@@ -331,7 +348,7 @@ async function lineOf(
 /** Tells the answers of the run that haven't been told, once each. */
 function tellLines(run: Run): void {
     for (const { text, failed } of run.lines.splice(0))
-        notify(failed ? "warn" : "ok", text, EACH);
+        notify(failed ? "warn" : "ok", text);
 }
 
 /**
@@ -348,16 +365,12 @@ async function tell(
     const correct = last.grade === 3;
     const { lesson } = run;
     if (lesson) {
-        notify("ok", `${stub.name}: new lesson bridged.`, EACH);
+        notify("ok", `${stub.name}: new lesson bridged.`);
     } else if (run.wrapup) {
-        notify(
-            "ok",
-            `${stub.name}: ${wrapupNotice(run.wrapup.misses, true)}`,
-            EACH,
-        );
+        notify("ok", `${stub.name}: ${wrapupNotice(run.wrapup.misses, true)}`);
     } else if (last.found?.sources) {
         for (const text of foundNotices(last.found.sources, last.review))
-            notify("ok", `${stub.name}: ${text}`, EACH);
+            notify("ok", `${stub.name}: ${text}`);
     } else if (last.found) {
         // Stored before the sources were kept: told by its totals.
         const { fromHistory, skipped = 0 } = last.found;
@@ -378,7 +391,6 @@ async function tell(
         notify(
             collapsed ? "warn" : "ok",
             `${stub.name}: ${answered === 1 ? "an answer" : `${answered} answers`} from another device sent to Anki${how}${skipped > 0 ? `; ${skipped} not sent (turned off in Experiments)` : ""}.`,
-            EACH,
         );
     }
     tellLines(run);
@@ -393,7 +405,7 @@ async function tell(
 
 /** Tells how the Bunpro item followed Anki: a notice of its own. */
 function tellFollowed(stub: Stub, followed: string, failed: boolean): void {
-    notify(failed ? "warn" : "ok", `${stub.name}: ${followed}`, EACH);
+    notify(failed ? "warn" : "ok", `${stub.name}: ${followed}`);
 }
 
 type Applied =

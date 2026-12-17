@@ -2361,6 +2361,18 @@ describe("a change made on Bunpro's page", () => {
             expect(withReset).toBe(4);
         });
 
+        it("is told each time the same item is reset again", async () => {
+            resetItem(384);
+            await t.syncAfterAction([review(384).id]);
+            resetItem(384);
+            await t.syncAfterAction([review(384).id]);
+            const resets = world().notices.filter((n) =>
+                n.text.includes("reset on Bunpro"),
+            );
+            expect(resets).toHaveLength(2);
+            expect(resets[0]).toEqual(resets[1]);
+        });
+
         it("is not done in a full check", async () => {
             resetItem(382);
             expect(texts(await t.full())).toContain("reset on Bunpro");
@@ -2603,11 +2615,11 @@ describe("runs", () => {
         expect(await t.syncDue({ quiet: true })).toEqual([]);
     });
 
-    it("keeps the duplicate check for a sync report", async () => {
+    it("shows a sync report every time, even when it reads the same", async () => {
         await t.clearLink();
         await t.syncDue({ manual: true });
-        expect(world().notices).toHaveLength(1);
-        expect(world().repeated).toEqual([]);
+        await t.syncDue({ manual: true });
+        expect(world().notices).toHaveLength(2);
     });
 
     it("runs on load, on a path change, every minute and when the tab is shown", async () => {

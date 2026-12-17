@@ -13,8 +13,7 @@
   answer is queued, so a sync can't take it for one given elsewhere. A mark left by a
   closed tab is ignored.
 - Each answer sent to Anki gets its own notice ("Again → relearning, next step 2:48
-  PM"), also within a run found by syncing or made by a lesson, even when it reads the
-  same as one already shown. The Bunpro item follows only the last of them. A lesson
+  PM"), also within a run found by syncing or made by a lesson. The Bunpro item follows only the last of them. A lesson
   is first told as "new lesson bridged.".
 - Answers given elsewhere are told in one notice for each source they were recovered
   from (the last session, the last 24 hours, older than 24 hours): the reviews
@@ -45,8 +44,10 @@
   change (it moves with anything that touches the review) but just before the moment
   they were found.
 - Notices in the bottom-left corner stay until closed (a close button on each, and
-  "Dismiss all" when there are several) instead of vanishing after a few seconds. A
-  notice that is already shown isn't added again.
+  "Dismiss all" when there are several) instead of vanishing after a few seconds.
+  Every notice is shown, even when it reads the same as one still up; a retry warning
+  ("Answer not sent to Anki yet", "Anki refused …", "written by a newer version") is
+  told once until it is resolved, not on every retry.
 - A miss given on another device is no longer lost when the item was also answered here
   before the next sync. Before, the sync took the newest answer in Bunpro's history for
   the one it lacked, which was the one given here, and sent its grade again. Now the
