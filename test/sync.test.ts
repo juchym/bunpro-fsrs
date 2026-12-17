@@ -10,7 +10,6 @@ import {
     H,
     countsJson,
     dayStart,
-    expectedStage,
     nextOf,
     queueJustRead,
     resetOnBunpro,
@@ -142,7 +141,13 @@ describe("rule 1: due in Anki → due on Bunpro", () => {
         // After midnight, before the 4 AM rollover: the stub is due on Anki's next day.
         vi.setSystemTime(new Date(2026, 11, 13, 0, 25));
         setup([
-            { gp: 4, due: DAY0 + 1, isDue: false, next: Date.now() + 3 * H },
+            {
+                gp: 4,
+                streak: 7,
+                due: DAY0 + 1,
+                isDue: false,
+                next: Date.now() + 3 * H,
+            },
         ]);
         await t.full();
         expect(world().bunpro).toEqual([]);
@@ -174,40 +179,38 @@ describe("rule 1: due in Anki → due on Bunpro", () => {
 });
 
 describe("rule 2: not due in Anki → not due on Bunpro", () => {
-    it("re-parks to the lowest stage released no earlier than Anki's day start", async () => {
-        // An interval of 0 d puts no floor under it.
-        setup([{ gp: 5, due: DAY0 + 3, goodIvl: 0, next: NOW - H }]);
+    it("raises a stage that is too low, with one write", async () => {
+        // 10 d: stage 7 (12 d) is the lowest of at least 10 d.
+        setup([{ gp: 5, streak: 3, due: DAY0 + 3, next: NOW + D }]);
         const out = await t.full();
-        const stage = expectedStage(dayStart(DAY0 + 3));
-        expect(review(5).streak).toBe(stage);
-        expect(nextOf(5)).toBeGreaterThanOrEqual(dayStart(DAY0 + 3));
+        expect(world().bunpro).toEqual(["set 50 7"]);
         expect(texts(out)).toContain("Moved 1 item");
     });
 
-    it("takes the next stage when Bunpro's 3 AM comes before Anki's 4 AM", async () => {
-        // Anki wants it tomorrow at 4 AM (18 h): stage 3 (1 d) lands at 3 AM, an hour early.
-        setup([{ gp: 6, streak: 2, due: DAY0 + 1, goodIvl: 0, next: NOW - H }]);
+    it("lowers a stage that is too high, then raises it", async () => {
+        setup([{ gp: 6, streak: 9, due: DAY0 + 1, next: NOW + 40 * D }]);
         await t.full();
-        expect(world().bunpro).toEqual(["set 60 3", "set 60 4"]);
-        expect(nextOf(6)).toBeGreaterThanOrEqual(dayStart(DAY0 + 1));
+        expect(world().bunpro).toEqual(["set 60 6", "set 60 7"]);
     });
 
-    it("takes the first stage that reaches Anki's day with hourly timing", async () => {
-        // No 3 AM floor: stage 3 (1 d) is released tomorrow at 10:00.
-        world().rounding = "hourly";
-        setup([
-            { gp: 13, streak: 2, due: DAY0 + 1, goodIvl: 0, next: NOW - H },
-        ]);
+    it("leaves the right stage alone while Bunpro isn't due", async () => {
+        setup([{ gp: 13, streak: 7, due: DAY0 + 1, next: NOW + D }]);
         await t.full();
-        expect(world().bunpro).toEqual(["set 130 3"]);
-        expect(nextOf(13)).toBe(NOW + D);
+        expect(world().bunpro).toEqual([]);
+    });
+
+    it("lowers and raises the right stage when Bunpro has it due", async () => {
+        // Bunpro's 3 AM can come before Anki's 4 AM; only a raise sets the date.
+        setup([{ gp: 16, streak: 7, due: DAY0 + 1, next: NOW - H }]);
+        await t.full();
+        expect(world().bunpro).toEqual(["set 160 6", "set 160 7"]);
     });
 
     it("picks the stage with the SRS interval modifier at once", async () => {
-        // Anki wants it in 3 days (66 h). At ×0.5, stage 5 is 2 d and stage 6 is 4 d.
+        // Anki's interval is 3 d. At ×0.5, stage 5 is 2 d and stage 6 is 4 d.
         world().modifiers = { grammar: 0.5 };
         setup([
-            { gp: 14, streak: 1, due: DAY0 + 3, goodIvl: 0, next: NOW - H },
+            { gp: 14, streak: 1, due: DAY0 + 3, goodIvl: 3, next: NOW - H },
         ]);
         await t.full();
         expect(world().bunpro).toEqual(["set 140 6"]);
@@ -215,25 +218,28 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
     });
 
     it("parks no later than needed with a modifier above 1", async () => {
-        // At ×2, stage 4 (2 d) is 4 d: without the modifier, stage 5 would be 8 d.
+        // At ×2, stage 3 is 2 d and stage 4 (2 d) is 4 d: at least the 3 d.
         world().modifiers = { grammar: 2 };
         setup([
-            { gp: 15, streak: 1, due: DAY0 + 3, goodIvl: 0, next: NOW - H },
+            { gp: 15, streak: 1, due: DAY0 + 3, goodIvl: 3, next: NOW - H },
         ]);
         await t.full();
         expect(world().bunpro).toEqual(["set 150 4"]);
         expect(nextOf(15)).toBeGreaterThanOrEqual(dayStart(DAY0 + 3));
     });
 
-    it("parks at most at stage 11 (never Master)", async () => {
+    it("parks at Master past 176 days, and at stage 11 up to it", async () => {
         setup([
-            { gp: 7, due: DAY0 + 400, next: NOW - H },
+            { gp: 7, due: DAY0 + 400, goodIvl: 400, next: NOW - H },
             // Past even Master's 730 d.
-            { gp: 9, due: DAY0 + 800, next: NOW - H },
+            { gp: 9, due: DAY0 + 800, goodIvl: 800, next: NOW - H },
+            { gp: 17, due: DAY0 + 177, goodIvl: 177, next: NOW - H },
+            { gp: 18, due: DAY0 + 176, goodIvl: 176, next: NOW - H },
         ]);
         await t.full();
-        expect(review(7).streak).toBe(11);
-        expect(review(9).streak).toBe(11);
+        expect([7, 9, 17, 18].map((gp) => review(gp).streak)).toEqual([
+            12, 12, 12, 11,
+        ]);
     });
 
     it("leaves an item in a learning step alone, though it is due on Bunpro", async () => {
@@ -288,10 +294,10 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
                 { gp: 70, queue, due: DAY0 - 5, goodIvl: 30, next: NOW - H },
             ]);
             const out = await t.full();
-            // Its interval puts it at least a day ahead, so no loop.
-            expect(review(70).streak).toBe(8);
+            // 30 d: stage 9 (48 d) is the lowest of at least 30 d.
+            expect(review(70).streak).toBe(9);
             expect(texts(out)).toBe(
-                `Moved 1 item on Bunpro to follow Anki (gp70 → stage 8, ${blocked} in Anki).`,
+                `Moved 1 item on Bunpro to follow Anki (gp70 → stage 9, ${blocked} in Anki).`,
             );
         },
     );
@@ -306,64 +312,62 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
     });
 
     it("is applied by automatic runs over an hour after the last full check", async () => {
-        setup([{ gp: 19, due: DAY0 + 3, goodIvl: 0, next: NOW - H }]);
+        setup([{ gp: 19, due: DAY0 + 3, next: NOW - H }]);
         queueJustRead();
         world().gm.set("syncLastFull", NOW - H);
         await t.syncDue({ quiet: true });
         expect(world().bunpro).toEqual([]);
         world().gm.set("syncLastFull", NOW - H - 1);
         await t.syncDue({ quiet: true });
-        expect(review(19).streak).toBe(expectedStage(dayStart(DAY0 + 3)));
+        expect(review(19).streak).toBe(7);
         expect(world().gm.get("syncLastFull")).toBe(NOW);
     });
 
     it("shows the stage and Anki's date even when Bunpro gives no next date", async () => {
-        setup([{ gp: 59, due: DAY0 + 3, goodIvl: 0, next: NOW - H }]);
-        // The sync's read, re-parking's, then the one after setting the stage.
-        atHydrate(3, () => (review(59).next = null));
+        setup([{ gp: 59, due: DAY0 + 3, next: NOW - H }]);
+        // The sync's read, then re-parking's.
+        atHydrate(2, () => (review(59).next = null));
         const out = await t.full();
         const day = new Date(dayStart(DAY0 + 3)).toLocaleDateString(undefined, {
             dateStyle: "medium",
         });
         expect(texts(out)).toBe(
-            `Moved 1 item on Bunpro to follow Anki (gp59 → stage 5, due in Anki ${day}).`,
+            `Moved 1 item on Bunpro to follow Anki (gp59 → stage 7, due in Anki ${day}).`,
         );
     });
 
     it("parks a review card at the stage of its interval when Anki wants it sooner", async () => {
-        // 30 d: stage 8 (24 d), though Anki wants it tomorrow (stage 3 reaches that).
+        // 30 d: stage 9 (48 d), though Anki wants it tomorrow.
         setup([
             { gp: 61, streak: 1, due: DAY0 + 1, goodIvl: 30, next: NOW - H },
         ]);
         const out = await t.full();
-        expect(world().bunpro).toEqual(["set 610 8"]);
+        expect(world().bunpro).toEqual(["set 610 9"]);
         const day = new Date(dayStart(DAY0 + 1)).toLocaleString(undefined, {
             dateStyle: "medium",
             timeStyle: "short",
         });
         expect(texts(out)).toBe(
-            `Moved 1 item on Bunpro to follow Anki (gp61 → stage 8, due in Anki ${day}).`,
+            `Moved 1 item on Bunpro to follow Anki (gp61 → stage 9, due in Anki ${day}).`,
         );
     });
 
-    it("still raises a stage Bunpro would release early, from the interval's stage", async () => {
-        // 2 d: stage 4 (2 d), which is also the lowest that reaches Anki's day;
-        // Bunpro's 3 AM comes before its 4 AM, so one more.
+    it("doesn't raise the stage for Bunpro's early release", async () => {
+        // 2 d: stage 4 (2 d), though Bunpro's 3 AM comes before Anki's 4 AM.
         setup([
             { gp: 62, streak: 1, due: DAY0 + 2, goodIvl: 2, next: NOW - H },
         ]);
         await t.full();
-        expect(world().bunpro).toEqual(["set 620 4", "set 620 5"]);
+        expect(world().bunpro).toEqual(["set 620 4"]);
     });
 
-    it("keeps the lowest stage that reaches Anki's day when the interval's is lower", async () => {
-        // 3 d, wanted in 3 days: stage 4 (2 d) is the interval's, stage 6 reaches.
+    it("parks at the interval's stage, not at the stage reaching Anki's day", async () => {
+        // 3 d, wanted in 3 days: stage 5 (4 d) is the lowest of at least 3 d.
         setup([
             { gp: 63, streak: 1, due: DAY0 + 3, goodIvl: 3, next: NOW - H },
         ]);
         await t.full();
-        expect(review(63).streak).toBe(expectedStage(dayStart(DAY0 + 3)));
-        expect(review(63).streak).toBeGreaterThan(4);
+        expect(review(63).streak).toBe(5);
     });
 
     it("parks a review card at its interval's stage at once when Bunpro releases it before Anki wants it", async () => {
@@ -377,7 +381,7 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
             },
         ]);
         await t.full();
-        expect(review(65).streak).toBe(8);
+        expect(review(65).streak).toBe(9);
         // Parked far out, it isn't moved again.
         world().bunpro.length = 0;
         await t.full();
@@ -391,37 +395,48 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
         expect(nextOf(64)).toBeGreaterThanOrEqual(dayStart(DAY0 + 3));
     });
 
-    it("reports, and leaves, an item when Anki's day can't be read", async () => {
+    it("parks an item without a date when Anki's day can't be read", async () => {
         setup([{ gp: 54, due: DAY0 + 3, next: NOW - H }]);
         world().before["statistics.getToday"] = () => {
             throw new Error("busy");
         };
         const out = await t.full();
-        expect(world().bunpro).toEqual([]);
-        expect(texts(out)).toContain(
-            "gp54 (couldn't read its due date in Anki)",
+        expect(world().bunpro).toEqual(["set 540 7"]);
+        expect(texts(out)).toBe(
+            "Moved 1 item on Bunpro to follow Anki (gp54 → stage 7).",
         );
     });
 
-    it("reports, and leaves, an item when Anki's day number is unknown", async () => {
+    it("parks an item without a date when Anki's day number is unknown", async () => {
         setup([{ gp: 32, due: DAY0 + 3, next: NOW - H }]);
         world().dayUnknown = true;
         const out = await t.full();
-        expect(world().bunpro).toEqual([]);
-        expect(texts(out)).toContain(
-            "Not synced: gp32 (couldn't read its due date in Anki)",
+        expect(world().bunpro).toEqual(["set 320 7"]);
+        expect(texts(out)).toBe(
+            "Moved 1 item on Bunpro to follow Anki (gp32 → stage 7).",
         );
+    });
+
+    it("parks nothing when Bunpro can't give the interval modifiers", async () => {
+        setup([{ gp: 55, streak: 3, due: DAY0 + 3, next: NOW + D }]);
+        world().failPaths.set("/user", 500);
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const out = await t.full();
+        expect(world().bunpro).toEqual([]);
+        expect(texts(out)).toContain("Couldn't sync");
     });
 
     describe("before Bunpro releases it", () => {
         it("does nothing in a full check, even a few minutes before", async () => {
-            setup([{ gp: 11, due: DAY0 + 1, next: NOW + 30 * 60e3 }]);
+            setup([
+                { gp: 11, streak: 7, due: DAY0 + 1, next: NOW + 30 * 60e3 },
+            ]);
             await t.full();
             expect(world().bunpro).toEqual([]);
         });
 
         it("does nothing a millisecond before release", async () => {
-            setup([{ gp: 33, due: DAY0 + 1, next: NOW + 1 }]);
+            setup([{ gp: 33, streak: 7, due: DAY0 + 1, next: NOW + 1 }]);
             await t.full();
             expect(world().bunpro).toEqual([]);
         });
@@ -2350,12 +2365,12 @@ describe("a change made on Bunpro's page", () => {
             afterFull();
             await t.syncAfterAction([review(380).id]);
             const withReset = world().hydrated.length;
-            setup([{ gp: 381, due: DAY0 + 3, next: NOW + 3 * D }]);
+            setup([{ gp: 381, streak: 7, due: DAY0 + 3, next: NOW + 3 * D }]);
             world().hydrated.length = 0;
             await t.syncAfterAction([review(381).id]);
-            // One look at Bunpro; with a reset: that, the look again and the re-park's.
+            // One look at Bunpro; with a reset: that, the look again and re-parking's.
             expect(world().hydrated).toEqual([381]);
-            expect(withReset).toBe(4);
+            expect(withReset).toBe(3);
         });
 
         it("is told each time the same item is reset again", async () => {
@@ -2666,7 +2681,14 @@ describe("runs", () => {
     });
 
     it("reports nothing to change when Bunpro matches Anki", async () => {
-        setup([{ gp: 51, due: DAY0 + 3, next: dayStart(DAY0 + 3) + H }]);
+        setup([
+            {
+                gp: 51,
+                streak: 7,
+                due: DAY0 + 3,
+                next: dayStart(DAY0 + 3) + H,
+            },
+        ]);
         const out = await t.full();
         expect(texts(out)).toContain("Nothing to change");
     });
@@ -2837,10 +2859,11 @@ describe("long notices", () => {
 
     it("shortens the problems and logs the full list", async () => {
         setup(gps(4).map((gp) => ({ gp, due: DAY0 + 3, next: NOW - H })));
-        world().dayUnknown = true;
+        gps(4).forEach((gp) => world().reviews.delete(gp));
         const logged = consoleNotes();
         const out = await t.full();
-        const problem = "(couldn't read its due date in Anki)";
+        const problem =
+            "(not in your Bunpro reviews any more; unbridge it from its page if you removed it)";
         expect(texts(out)).toBe(
             `Not synced: gp90 ${problem}; gp91 ${problem}; gp92 ${problem} and 1 more; all in the console`,
         );
@@ -2853,11 +2876,11 @@ describe("long notices", () => {
 
     it("logs nothing extra for three entries", async () => {
         setup(gps(3).map((gp) => ({ gp, due: DAY0 + 3, next: NOW - H })));
-        world().dayUnknown = true;
+        gps(3).forEach((gp) => world().reviews.delete(gp));
         const info = vi.spyOn(console, "info").mockImplementation(() => {});
         const out = await t.full();
         expect(texts(out)).toContain("gp92");
-        expect(texts(out)).not.toContain("more");
+        expect(texts(out)).not.toMatch(/ and \d+ more/);
         expect(info).not.toHaveBeenCalled();
     });
 });

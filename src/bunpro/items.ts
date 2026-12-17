@@ -76,7 +76,7 @@ export interface ReviewState {
     timesStudied: number;
     /** Percent, 0–100. */
     accuracy: number;
-    /** Master+: comes back every recurring interval, whatever Anki says. */
+    /** Master+: at Master, comes back every recurring interval, whatever Anki says. */
     recurringMastered: boolean;
     /** When Bunpro last changed the review (an answer or a stage change), ms; null if not given. */
     updatedAt: number | null;

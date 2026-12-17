@@ -19,9 +19,9 @@
  *    leaves. Found by polling, in two directions with different data and
  *    actions:
  *    - `ankiDue`: due in Anki, not on Bunpro;
- *    - `bunproDue`: due on Bunpro, not in Anki, and not being (re)learned
- *      there (including a stub that stopped being due in Anki, and a
- *      suspended or buried one).
+ *    - `park`: not in Anki, and not being (re)learned there (including a
+ *      stub that stopped being due in Anki, and a suspended or buried one),
+ *      but due on Bunpro or not at the stage Anki's interval gives.
  * 3. Bunpro gave the item a new review id: found by polling,
  *    `reviewReplaced`; the stub follows the new one. A safeguard for a case
  *    not seen in practice (reset and remove/re-add keep the id, checked
@@ -82,14 +82,14 @@ export interface AnkiDue {
     review: ReviewState;
 }
 
-/** A due status mismatch: due on Bunpro, not in Anki, and not being (re)learned there. Re-park it near Anki's interval, not before `wanted`. */
-export interface BunproDue {
-    kind: "bunproDue";
+/** Not due in Anki, and not being (re)learned there, but due on Bunpro or at another stage than Anki's interval gives. Park it at `stage`. */
+export interface Park {
+    kind: "park";
     review: ReviewState;
-    /** When Anki wants the item, ms. */
-    wanted: number;
-    /** Anki's interval in days. */
-    interval: number;
+    /** The stage to park at (see stageForInterval). */
+    stage: number;
+    /** When Anki wants the item, ms; null if Anki's day is unknown. */
+    wanted: number | null;
 }
 
 /** Event 5: the stub is new in Anki, but its review isn't at stage 0 with no answers. Reset it on Bunpro. */
@@ -114,7 +114,7 @@ type BridgeEvent =
     | UnheardMisses
     | BunproReset
     | AnkiDue
-    | BunproDue
+    | Park
     | AnkiNew;
 
 /** Something to tell the user about; `key` names it so it's reported once. */

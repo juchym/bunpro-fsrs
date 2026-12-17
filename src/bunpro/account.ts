@@ -64,14 +64,20 @@ function currentAccount(): Promise<BunproAccount> {
     return asked.account;
 }
 
+/** The SRS interval modifier for an item type; fails if Bunpro can't be asked. */
+export async function strictIntervalModifier(
+    type: ReviewableType,
+): Promise<number> {
+    return (await currentAccount()).modifiers[type];
+}
+
 /**
  * The SRS interval modifier for an item type; 1 (Bunpro's default) if Bunpro
- * can't be asked. Only a starting point: re-parking reads back the date Bunpro
- * actually gave.
+ * can't be asked. Only a starting point for a plan shown to the user.
  */
 export async function intervalModifier(type: ReviewableType): Promise<number> {
     try {
-        return (await currentAccount()).modifiers[type];
+        return await strictIntervalModifier(type);
     } catch {
         return 1;
     }

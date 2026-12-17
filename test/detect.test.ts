@@ -44,12 +44,14 @@ function input(
             newer: false,
             cardType: 2,
             due: 101,
-            interval: 30,
+            // Stage 5 is 4 d: invariant 6 holds for the default review.
+            interval: 4,
         },
         review: review(rev),
         dueInAnki: false,
         hasHistory: true,
         now: NOW,
+        modifier: 1,
         today: TODAY,
         ...over,
     };
@@ -99,7 +101,7 @@ describe("due status", () => {
     it.each([
         ["due in Anki and on Bunpro", true, past, ["inStep"]],
         ["due in Anki, not on Bunpro", true, future, ["ankiDue"]],
-        ["due on Bunpro, not in Anki", false, past, ["bunproDue"]],
+        ["due on Bunpro, not in Anki", false, past, ["park"]],
         ["due in neither", false, future, ["inStep"]],
         ["due on Bunpro exactly now", true, iso(NOW), ["inStep"]],
         ["due in Anki, no date on Bunpro", true, null, ["ankiDue"]],
@@ -121,7 +123,7 @@ describe("due status", () => {
             },
         ]);
         expect(stepsOf(input({}, { nextReview: r.nextReview }))).toEqual([
-            { kind: "bunproDue", review: r, wanted: WANTED, interval: 30 },
+            { kind: "park", review: r, stage: 5, wanted: WANTED },
         ]);
     });
 
@@ -138,22 +140,6 @@ describe("due status", () => {
     it("lowers a stage 1 item", () => {
         expect(kinds(input({ dueInAnki: true }, { streak: 1 }))).toEqual([
             "ankiDue",
-        ]);
-    });
-
-    it.each([
-        ["no day", null],
-        ["a day without a number", { nextDayAt: WANTED, number: null }],
-    ])("reports an unreadable due date (%s)", (_, today) => {
-        const steps = stepsOf(
-            input({ today }, { nextReview: iso(NOW - HOUR) }),
-        );
-        expect(steps).toEqual([
-            {
-                kind: "problem",
-                key: "10:nodate",
-                text: "Stub (couldn't read its due date in Anki)",
-            },
         ]);
     });
 });
@@ -240,18 +226,24 @@ describe("when Anki wants the stub", () => {
         const steps = stepsOf(input({ stub }, { nextReview: due }));
         expect(steps).toEqual([
             {
-                kind: "bunproDue",
+                kind: "park",
                 review: review({ nextReview: due }),
+                stage: 5,
                 wanted: new Date(2026, 11, 13, 4).getTime(),
-                interval: 30,
             },
         ]);
     });
-    it("is a problem without Anki's day", () => {
-        expect(
-            stepsOf(input({ today: null }, { nextReview: due })),
-        ).toMatchObject([{ kind: "problem", key: "10:nodate" }]);
-    });
+    it.each([
+        ["no day", null],
+        ["a day without a number", { nextDayAt: WANTED, number: null }],
+    ])(
+        "is unknown without Anki's day (%s), but it is still parked",
+        (_, today) => {
+            expect(
+                stepsOf(input({ today }, { nextReview: due })),
+            ).toMatchObject([{ kind: "park", stage: 5, wanted: null }]);
+        },
+    );
 });
 
 describe("a stub not due in Anki", () => {
@@ -266,7 +258,7 @@ describe("a stub not due in Anki", () => {
     });
 
     it("is moved when it is due on Bunpro", () => {
-        expect(kinds(input({}, due))).toEqual(["bunproDue"]);
+        expect(kinds(input({}, due))).toEqual(["park"]);
     });
     it("is left alone until Bunpro releases it, even a minute before", () => {
         expect(kinds(input({}, soon))).toEqual(["inStep"]);
@@ -279,17 +271,146 @@ describe("a stub not due in Anki", () => {
             ]);
         },
     );
-    it("is moved with its interval when a review card, suspended or buried or not", () => {
+    it("is moved to its interval's stage when a review card, suspended or buried or not", () => {
         expect(stepsOf(input({ stub: stubOf(2) }, due))).toMatchObject([
             {
-                kind: "bunproDue",
+                kind: "park",
+                stage: 5,
                 wanted: new Date(2026, 11, 13, 4).getTime(),
-                interval: 30,
             },
         ]);
     });
     it("is new in Anki when of card type 0, in whatever queue", () => {
         expect(kinds(input({ stub: stubOf(0) }, due))).toEqual(["ankiNew"]);
+    });
+});
+
+describe("the stage for the interval", () => {
+    const stubOf = (interval: number, cardType = 2) => ({
+        ...input().stub,
+        cardType,
+        interval,
+    });
+    const future = iso(NOW + 5 * HOUR);
+    const past = iso(NOW - HOUR);
+
+    it("is left alone when it holds", () => {
+        expect(kinds(input({}, { streak: 5 }))).toEqual(["inStep"]);
+    });
+    it.each([
+        ["too low", 4],
+        ["too high", 6],
+    ])("is parked when %s and not due on Bunpro", (_, streak) => {
+        expect(
+            stepsOf(input({}, { streak, nextReview: future })),
+        ).toMatchObject([{ kind: "park", stage: 5, wanted: WANTED }]);
+    });
+    it("is parked when due on Bunpro at the right stage", () => {
+        expect(stepsOf(input({}, { nextReview: past }))).toMatchObject([
+            { kind: "park", stage: 5 },
+        ]);
+    });
+    it.each([
+        [1, 1, 3],
+        [2, 1, 4],
+        [3, 1, 5],
+        [4, 1, 5],
+        [5, 1, 6],
+        [176, 1, 11],
+        [177, 1, 12],
+        [1000, 1, 12],
+        // Stage 3 at x1.5 is 1.5 d, stage 4 3 d; stage 4 at x0.5 is 1 d.
+        [1, 1.5, 3],
+        [2, 1.5, 4],
+        [3, 1.5, 4],
+        [1, 0.5, 4],
+        [2, 0.5, 5],
+    ])("wants %i d at modifier %f to be stage %i", (days, modifier, stage) => {
+        const steps = stepsOf(
+            input({ stub: stubOf(days), modifier }, { streak: 1 }),
+        );
+        expect(steps).toMatchObject([{ kind: "park", stage }]);
+    });
+    it("is left alone while (re)learning, whatever the stage", () => {
+        for (const cardType of [1, 3])
+            expect(
+                kinds(input({ stub: stubOf(4, cardType) }, { streak: 2 })),
+            ).toEqual(["inStep"]);
+    });
+    it("is parked when suspended or buried (a review card)", () => {
+        expect(kinds(input({}, { streak: 2 }))).toEqual(["park"]);
+    });
+    it("is left to invariant 4 when due in Anki, whatever the stage", () => {
+        expect(
+            kinds(
+                input({ dueInAnki: true }, { streak: 2, nextReview: future }),
+            ),
+        ).toEqual(["ankiDue"]);
+        expect(
+            kinds(input({ dueInAnki: true }, { streak: 2, nextReview: past })),
+        ).toEqual(["inStep"]);
+    });
+    it("is parked without a date in Anki when its day is unknown", () => {
+        expect(stepsOf(input({ today: null }, { streak: 2 }))).toEqual([
+            {
+                kind: "park",
+                review: review({ streak: 2 }),
+                stage: 5,
+                wanted: null,
+            },
+        ]);
+    });
+});
+
+describe("a Master item with Master+", () => {
+    const master = { stub: { ...input().stub, interval: 400 } };
+    const flagged = { recurringMastered: true };
+    const past = iso(NOW - HOUR);
+    const future = iso(NOW + 5 * HOUR);
+
+    it("is reported when Master+ brings it back before Anki wants it", () => {
+        expect(
+            stepsOf(
+                input(master, { ...flagged, streak: 12, nextReview: past }),
+            ),
+        ).toEqual([
+            {
+                kind: "problem",
+                key: "10:masterplus",
+                text: "Stub (Master+ brings it back on Bunpro before Anki wants it; the script can't move it)",
+            },
+        ]);
+    });
+    it("is left alone at Master while not due", () => {
+        expect(
+            kinds(
+                input(master, { ...flagged, streak: 12, nextReview: future }),
+            ),
+        ).toEqual(["inStep"]);
+    });
+    it("is raised to Master when below it", () => {
+        expect(
+            stepsOf(
+                input(master, { ...flagged, streak: 11, nextReview: future }),
+            ),
+        ).toMatchObject([{ kind: "park", stage: 12 }]);
+    });
+    it("is parked when not flagged, though due at Master", () => {
+        expect(
+            stepsOf(input(master, { streak: 12, nextReview: past })),
+        ).toMatchObject([{ kind: "park", stage: 12 }]);
+    });
+    it("is parked when due below Master", () => {
+        expect(
+            stepsOf(
+                input(master, { ...flagged, streak: 11, nextReview: past }),
+            ),
+        ).toMatchObject([{ kind: "park", stage: 12 }]);
+    });
+    it("is parked when flagged but the target is lower", () => {
+        expect(
+            stepsOf(input({}, { ...flagged, streak: 12, nextReview: past })),
+        ).toMatchObject([{ kind: "park", stage: 5 }]);
     });
 });
 

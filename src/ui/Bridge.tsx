@@ -226,7 +226,7 @@ function BunproRow({ review }: { review: ReviewState | null }) {
                         {review.recurringMastered && (
                             <>
                                 <br />
-                                Master+ is ignored while bridged
+                                Master+ may bring it back early once at Master
                             </>
                         )}
                     </>

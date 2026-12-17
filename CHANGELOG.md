@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The Bunpro stage now follows Anki's interval: the lowest stage at least as long, and
+  Master past 176 days. If the bridge stops, Bunpro schedules items about as Anki would.
+  Items already bridged are moved at the next full check. Items in a (re)learning step
+  are no longer moved after an answer.
 - Suspended and buried items are now kept from being due on Bunpro too, like any item
   that isn't due in Anki. An item in a (re)learning step in Anki isn't moved on Bunpro
   until Anki's step is due. The 70-minute look-ahead is gone: the review queue watch

@@ -151,7 +151,7 @@ describe("checking a deck", () => {
         world().masterPlus = { grammar: true, vocab: true };
         const check = await l.checkDeck(DECK);
         expect(check.warnings).toEqual([
-            "Master+ is on for grammar and vocab. It doesn't apply to bridged items, which never reach Master.",
+            "Master+ is on for grammar and vocab. A bridged item whose Anki interval is past 176 days is at Master on Bunpro, and Master+ may bring it back early; the script tells you if it does.",
         ]);
     });
 });

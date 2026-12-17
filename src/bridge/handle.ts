@@ -19,9 +19,9 @@ import { type FoundPart, loadExperiments, saveAnswer } from "@/storage";
 import type {
     AnkiDue,
     AnkiNew,
-    BunproDue,
     BunproReset,
     FoundAnswers,
+    Park,
     RecordCounts,
     ReviewReplaced,
 } from "./events";
@@ -303,19 +303,16 @@ export async function handleAnkiNew(
     await writeCounts(stub.noteId, { studied: 0, misses: 0 });
 }
 
-/** Re-parks the item near Anki's interval (not before its due date); the entry for the moved list. */
-export async function handleBunproDue(
+/** Re-parks the item at its interval's stage; the entry for the moved list. */
+export async function handlePark(
     stub: Stub,
     item: ItemRef,
-    event: BunproDue,
+    event: Park,
 ): Promise<string> {
-    const stage = await repark(
-        item,
-        event.review.id,
-        event.wanted,
-        event.interval,
-    );
+    const stage = await repark(item, event.review.id, event.stage);
+    const name = `${stub.name} → stage ${stage}`;
+    if (event.wanted === null) return name;
     // A suspended or buried card's due date means nothing: it isn't coming.
     const blocked = blockedBy(stub.queue);
-    return `${stub.name} → stage ${stage}, ${blocked ? `${blocked} in Anki` : `due in Anki ${formatDay(event.wanted)}`}`;
+    return `${name}, ${blocked ? `${blocked} in Anki` : `due in Anki ${formatDay(event.wanted)}`}`;
 }

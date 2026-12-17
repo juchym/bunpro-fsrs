@@ -1,5 +1,5 @@
 /** Bunpro's SRS stage intervals in seconds (from Bunpro's JS), before the user's interval modifier. */
-export const STAGE_SECONDS = [
+const STAGE_SECONDS = [
     0, // 0
     4 * 3600, // 1
     8 * 3600, // 2
@@ -18,18 +18,15 @@ export const STAGE_SECONDS = [
 export const MASTER_STAGE = 12;
 
 /**
- * The highest stage the bridge parks at. FSRS never retires a card, so the
- * bridge never masters one: an Anki interval past 176 d parks at 11, and
- * syncing parks it again from then shortly before Bunpro would bring it back. That also
- * keeps Master+'s recurring schedule out of the way.
+ * A stage's interval in whole days (rounded down, so the stage is the one
+ * stageForInterval gives for it), at least 1 (Anki review cards need one),
+ * times the SRS interval modifier. With a modifier below 1 the minimum can
+ * still exceed stage 3's interval: Anki intervals are whole days.
  */
-export const PARK_MAX_STAGE = 11;
-
-/** A stage's interval in whole days, at least 1 (Anki review cards need one), times the SRS interval modifier. */
 export const stageDays = (stage: number, modifier = 1): number =>
     Math.max(
         1,
-        Math.round(
+        Math.floor(
             ((STAGE_SECONDS[Math.min(Math.max(stage, 0), MASTER_STAGE)] ?? 0) *
                 modifier) /
                 86400,
@@ -37,15 +34,13 @@ export const stageDays = (stage: number, modifier = 1): number =>
     );
 
 /**
- * The highest stage (1 to PARK_MAX_STAGE) whose interval, times the SRS
- * interval modifier, is at most `days`: when the bridge stops, Bunpro then
- * errs on showing the item sooner than FSRS would, not later.
+ * The lowest stage (1 to Master) whose interval, times the SRS interval
+ * modifier, is at least `days`; Master if none is. So when the bridge stops,
+ * Bunpro doesn't bring the item back before Anki would.
  */
-export const stageForInterval = (days: number, modifier: number): number =>
-    // The intervals only grow, so the stages that fit are 0 up to the answer.
-    Math.max(
-        1,
-        STAGE_SECONDS.slice(0, PARK_MAX_STAGE + 1).filter(
-            (seconds) => seconds * modifier <= days * 86400,
-        ).length - 1,
+export const stageForInterval = (days: number, modifier: number): number => {
+    const stage = STAGE_SECONDS.findIndex(
+        (seconds, i) => i > 0 && seconds * modifier >= days * 86400,
     );
+    return stage === -1 ? MASTER_STAGE : stage;
+};

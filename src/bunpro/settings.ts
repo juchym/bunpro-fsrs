@@ -22,9 +22,8 @@ function findHolder(value: unknown, key: string): object | null {
 
 /**
  * A note if Master+ (recurring mastered reviews) is on for either type, or
- * null. It doesn't touch bridged items: they're parked at stage 11 at most,
- * so they never reach Master (and one Bunpro brings back early is moved back
- * to Anki's date by syncing). Seen 2026-12-11: reviews created while
+ * null. A bridged item whose Anki interval is past 176 days is parked at
+ * Master, where Master+ may bring it back early (reported by detect.ts). Seen 2026-12-11: reviews created while
  * Master+ is on get `is_recurring_mastered` at once (stage 0), older reviews
  * don't (answering or set_streak to stage 12 left the flag false), and "Mark
  * as mastered" sets it. A flagged item at stage 12 comes back on the recurring
@@ -42,5 +41,5 @@ export async function masterPlusWarning(): Promise<string | null> {
         s.allow_recurring_mastered_vocab === true && "vocab",
     ].filter(Boolean);
     if (on.length === 0) return null;
-    return `Master+ is on for ${on.join(" and ")}. It doesn't apply to bridged items, which never reach Master.`;
+    return `Master+ is on for ${on.join(" and ")}. A bridged item whose Anki interval is past 176 days is at Master on Bunpro, and Master+ may bring it back early; the script tells you if it does.`;
 }

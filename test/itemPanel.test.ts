@@ -159,7 +159,9 @@ describe("a bridged item", () => {
         ];
         await show(2, { reviewed: false });
         await click("In Anki ✓");
-        expect(text()).toContain("Master+ is ignored while bridged");
+        expect(text()).toContain(
+            "Master+ may bring it back early once at Master",
+        );
     });
 
     it("unbridges after asking", async () => {

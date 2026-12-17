@@ -1,81 +1,42 @@
 /**
- * Re-parking: move the Bunpro item to the stage that reflects Anki's interval,
- * but never below the lowest stage whose next review, counted from now, isn't
- * before Anki wants it: the start of Anki's day on the due date ("Next day
- * starts at", e.g. 4 AM). So Bunpro never shows it before Anki, its stage
- * says how well it's known, and, if the bridge stops, Bunpro's own schedule is
- * close to Anki's, a bit sooner. Bunpro's next review then usually falls after
- * Anki's date; syncing lowers it one stage on Anki's due day, which makes it
- * due at once. A card in an (re)learning step has no interval to follow: it
- * goes to the lowest stage reaching the step's time.
- * Bunpro may round the time down (to its 3 AM with daily Review Queueing
- * Timing, which on the due date is too early for a 4 AM rollover), so the date
- * Bunpro gives is read back and the stage raised while it's early.
- * Capped at PARK_MAX_STAGE (an interval past 176 d is parked again shortly
- * before Bunpro brings it back).
+ * Re-parking: move the Bunpro item to the stage that reflects Anki's interval:
+ * the lowest whose interval (with the user's modifier) is at least Anki's, or
+ * Master (stageForInterval). So Bunpro never brings the item back before Anki
+ * would, its stage says how well it's known, and, if the bridge stops,
+ * Bunpro's own schedule is close to Anki's. The stage is set exactly: only a
+ * raise sets the next review from now, so an item at the stage or above it
+ * (but due) is lowered one stage first. A card in an (re)learning step has no
+ * interval to follow and isn't moved.
+ * Bunpro may round the date down (to its 3 AM with daily Review Queueing
+ * Timing), so it can come a little before Anki's day starts; a sync lowers
+ * the item on Anki's due day anyway.
  */
 import { cardState } from "@/anki/stubs";
-import { intervalModifier } from "@/bunpro/account";
+import { strictIntervalModifier } from "@/bunpro/account";
 import {
     fetchReviewsFor,
     type ItemRef,
     type ReviewState,
 } from "@/bunpro/items";
-import {
-    PARK_MAX_STAGE,
-    STAGE_SECONDS,
-    stageForInterval,
-} from "@/bunpro/stages";
+import { stageForInterval } from "@/bunpro/stages";
 import { setStreak } from "@/bunpro/streak";
 import { notify } from "@/ui/notice";
 
-/**
- * Lowest stage whose interval (times the SRS interval modifier) is at least
- * `seconds`, up to PARK_MAX_STAGE.
- */
-function stageForSeconds(seconds: number, modifier: number): number {
-    const stage = STAGE_SECONDS.findIndex(
-        (s, i) => i > 0 && s * modifier >= seconds,
-    );
-    return stage === -1 ? PARK_MAX_STAGE : Math.min(stage, PARK_MAX_STAGE);
-}
-
-/** Returns the stage the item ended up at. */
+/** Sets the item's stage, writing only what's needed; returns the stage it ended up at. */
 export async function repark(
     item: ItemRef,
     reviewId: number,
-    /** When Anki wants it (cardState's wantedAt). */
-    wanted: number,
-    /** Anki's interval in days if the card is a review card; null for a (re)learning step. */
-    interval: number | null,
+    stage: number,
 ): Promise<number> {
-    const [current, modifier] = await Promise.all([
-        reviewOf(item, reviewId),
-        intervalModifier(item.type),
-    ]);
-    const reaching = stageForSeconds((wanted - Date.now()) / 1000, modifier);
-    let stage =
-        interval === null
-            ? reaching
-            : Math.max(reaching, stageForInterval(interval, modifier));
-    const early = (next: string) => Date.parse(next) < wanted;
-
+    const current = await reviewOf(item, reviewId);
+    const parked =
+        current.nextReview !== null &&
+        Date.parse(current.nextReview) > Date.now();
+    if (current.streak === stage && parked) return stage;
     // Only a raise sets next_review from now; drop below first if needed.
     if (current.streak >= stage) await setStreak(reviewId, stage - 1);
     await setStreak(reviewId, stage);
-    let after = await reviewOf(item, reviewId);
-
-    // Bunpro rounds down; if that lands before Anki wants it, go one higher.
-    while (
-        stage < PARK_MAX_STAGE &&
-        after.nextReview !== null &&
-        early(after.nextReview)
-    ) {
-        stage++;
-        await setStreak(reviewId, stage);
-        after = await reviewOf(item, reviewId);
-    }
-    return after.streak;
+    return stage;
 }
 
 async function reviewOf(item: ItemRef, reviewId: number): Promise<ReviewState> {
@@ -123,10 +84,11 @@ export async function describeAnswer(
 }
 
 /**
- * After an answer to a stub: read when Anki next wants it and, after a correct
- * answer, re-park the Bunpro item to match (near the interval of a review
- * card, or the time of a (re)learning step). After a miss the item is in Bunpro's wrap-up: leave it
- * alone, whatever Anki did. Decided from the Bunpro answer, not the card's
+ * After an answer to a stub: read the card and, after a correct answer to a
+ * review card, re-park the Bunpro item to its interval's stage. A card in a
+ * (re)learning step isn't moved (it's due in Anki when the step ends, and
+ * the next sync makes it due on Bunpro too). After a miss the item is in
+ * Bunpro's wrap-up: leave it alone, whatever Anki did. Decided from the Bunpro answer, not the card's
  * state, so any preset works (steps, retention, parameters are the user's).
  * Returns the notice text after the item name, e.g.
  * "Good → review, 3 d · Bunpro stage 5".
@@ -138,15 +100,17 @@ export async function followAnki(
     correct: boolean,
 ): Promise<string> {
     const state = await cardState(stub.cardId);
-    const { type, interval, wantedAt } = state;
+    const { type, interval } = state;
     let bunpro = "";
-    if (correct && wantedAt !== null && stub.item) {
+    if (correct && type === "review" && stub.item) {
         try {
             const stage = await repark(
                 stub.item,
                 reviewId,
-                wantedAt,
-                type === "review" ? interval : null,
+                stageForInterval(
+                    interval,
+                    await strictIntervalModifier(stub.item.type),
+                ),
             );
             bunpro = ` · Bunpro stage ${stage}`;
         } catch (error) {

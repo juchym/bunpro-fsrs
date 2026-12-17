@@ -1440,10 +1440,3 @@ export function anki(path: string, raw: unknown): unknown {
         return { result: null, error: (e as Error).message };
     }
 }
-
-/** The stage re-parking should pick: the lowest whose release isn't before `wanted`, at most 11. */
-export function expectedStage(wanted: number): number {
-    for (let stage = 1; stage < 11; stage++)
-        if (bunproNext(Date.now(), stage) >= wanted) return stage;
-    return 11;
-}

@@ -3,8 +3,9 @@
  *
  * 1. Due in Anki → reviewable on Bunpro now: lower the item one stage
  *    (lowering makes it due at once; tested 2026-12-04/11).
- * 2. Not due in Anki → not reviewable on Bunpro: re-park it near Anki's
- *    interval, never before its due date.
+ * 2. Not due in Anki → not reviewable on Bunpro, and at the lowest stage
+ *    whose interval reaches Anki's interval (Master past 176 days): re-park
+ *    it there (repark.ts). Not for a card in a (re)learning step.
  * 3. Every Bunpro answer reaches Anki: answers the stub never got (given on
  *    another device or browser) show as higher Bunpro counts; they're queued
  *    like answers given here and sent to Anki first, late (Anki dates them
@@ -20,9 +21,9 @@
  * "Due in Anki" is Anki's own `is:due` (reviews due on Anki's day, which starts
  * at its "Next day starts at" hour; steps within the learn-ahead). Nothing
  * else counts: never the calendar date, which after midnight is already Anki's
- * next day. Re-parking keeps Bunpro's release (3 AM with daily timing) from
- * coming before Anki's day starts (repark.ts), so rule 1 makes items due when
- * Anki's day begins.
+ * next day. Bunpro's release (3 AM with daily timing)
+ * may come before Anki's day starts; rule 1 then makes items due when Anki's
+ * day begins.
  *
  * A quick check (every minute) looks at stubs due or new in Anki:
  * rules 3, 4 and 1. A full check (on load and hourly, shared by all tabs) looks
@@ -49,7 +50,11 @@ import {
     reviewRows,
     type Stub,
 } from "@/anki/stubs";
-import { accountMismatch, pausedForAccount } from "@/bunpro/account";
+import {
+    accountMismatch,
+    pausedForAccount,
+    strictIntervalModifier,
+} from "@/bunpro/account";
 import { fetchHistory, type HistoryEntry } from "@/bunpro/history";
 import { fetchReviewsFor, type ItemRef, itemKey } from "@/bunpro/items";
 import {
@@ -71,8 +76,8 @@ import { afterAnswers, flushPending } from "./forward";
 import {
     handleAnkiDue,
     handleAnkiNew,
-    handleBunproDue,
     handleCounts,
+    handlePark,
     handleReplaced,
     handleReset,
     handleFoundAnswers,
@@ -230,6 +235,13 @@ async function sync(
         fetchReviewsFor(stubs.map((stub) => stub.item)),
         full ? ankiDay().catch(() => null) : null,
     ]);
+    // Only a full check re-parks (rules 2 and 6), which needs the modifiers.
+    // If Bunpro can't give them the check fails, as when it can't give the
+    // reviews: a stage worked out with a wrong modifier would be worse.
+    const modifiers = new Map<string, number>();
+    if (full)
+        for (const type of new Set(stubs.map((stub) => stub.item.type)))
+            modifiers.set(type, await strictIntervalModifier(type));
     // Only a card with history can have been reset by the user.
     const newCards = stubs.filter((s) => s.cardType === 0).map((s) => s.cardId);
     const scheduled =
@@ -280,6 +292,8 @@ async function sync(
                 dueInAnki: due.has(stub.cardId),
                 hasHistory: scheduled.has(stub.cardId),
                 now,
+                // A quick check only looks at stubs due or new in Anki: no parking.
+                modifier: modifiers.get(item.type) ?? 1,
                 today,
             });
             if (plan.kind === "problem") {
@@ -336,8 +350,8 @@ async function sync(
                         await handleAnkiNew(stub, item, step);
                         reset.push(stub.name);
                         break;
-                    case "bunproDue":
-                        moved.push(await handleBunproDue(stub, item, step));
+                    case "park":
+                        moved.push(await handlePark(stub, item, step));
                         break;
                     case "problem":
                         problems.push(step);

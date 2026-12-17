@@ -365,7 +365,7 @@ describe("Master+", () => {
         };
         const { masterPlusWarning } = await settings();
         expect(await masterPlusWarning()).toBe(
-            "Master+ is on for vocab. It doesn't apply to bridged items, which never reach Master.",
+            "Master+ is on for vocab. A bridged item whose Anki interval is past 176 days is at Master on Bunpro, and Master+ may bring it back early; the script tells you if it does.",
         );
     });
 
@@ -380,17 +380,21 @@ describe("Master+", () => {
 });
 
 describe("stages", () => {
-    it("gives the highest stage whose interval fits an Anki interval", async () => {
+    it("gives the lowest stage whose interval reaches an Anki interval", async () => {
         const { stageForInterval } = await import("@/bunpro/stages");
+        // An Anki review interval is at least 1 d, but 0 and fractions give
+        // a sensible stage too.
         expect(
-            [0, 1, 3, 30, 100, 400].map((d) => stageForInterval(d, 1)),
-        ).toEqual([1, 3, 4, 8, 10, 11]);
-        // Exactly a stage's interval counts; a day short doesn't.
+            [0, 0.1, 0.5, 1, 3, 30, 100, 176, 177, 400, 730, 1000].map((d) =>
+                stageForInterval(d, 1),
+            ),
+        ).toEqual([1, 1, 3, 3, 5, 9, 11, 11, 12, 12, 12, 12]);
+        // Exactly a stage's interval counts; a day over doesn't.
         expect(stageForInterval(48, 1)).toBe(9);
-        expect(stageForInterval(47, 1)).toBe(8);
+        expect(stageForInterval(49, 1)).toBe(10);
         // Times the SRS interval modifier: stage 9 is 38.4 d at x0.8.
-        expect(stageForInterval(40, 0.8)).toBe(9);
-        expect(stageForInterval(38, 0.8)).toBe(8);
+        expect(stageForInterval(38, 0.8)).toBe(9);
+        expect(stageForInterval(39, 0.8)).toBe(10);
     });
 
     it("gives a stage's interval in whole days, at least 1", async () => {
@@ -401,6 +405,9 @@ describe("stages", () => {
         // Times the SRS interval modifier.
         expect(stageDays(5, 2)).toBe(8);
         expect(stageDays(11, 0.5)).toBe(88);
+        // Rounded down, so stageForInterval gives the stage back: 4 d x0.9 is 3.6 d.
+        expect(stageDays(5, 0.9)).toBe(3);
+        expect(stageDays(4, 1.25)).toBe(2);
         expect(stageDays(1, 0.5)).toBe(1);
         expect(stageDays(-1)).toBe(1);
         expect(stageDays(99)).toBe(730);

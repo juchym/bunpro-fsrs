@@ -10,6 +10,7 @@ import {
     type Stub,
 } from "@/anki/stubs";
 import type { ReviewState } from "@/bunpro/items";
+import { MASTER_STAGE, stageForInterval } from "@/bunpro/stages";
 
 import type { Problem, Step } from "./events";
 
@@ -30,6 +31,8 @@ export interface DetectInput {
     /** Whether the stub's card has any review-log row (see cardsWithReviews). */
     hasHistory: boolean;
     now: number;
+    /** The SRS interval modifier of the stub's item type. */
+    modifier: number;
     /** Anki's day; null in a quick check, or if it couldn't be read. */
     today: AnkiDay | null;
 }
@@ -61,6 +64,8 @@ interface Context {
     wanted: number | null;
     /** Bunpro's release time has come (`next_review <= now`). */
     dueOnBunpro: boolean;
+    /** The stage invariant 6 wants: the lowest whose interval reaches Anki's. */
+    parkStage: number;
 }
 
 /** Not an invariant: never overwrite what a newer version of this script wrote. */
@@ -104,6 +109,7 @@ function contextOf(input: DetectInput, review: ReviewState): Context {
             known?.studied !== counts.studied || known.misses !== counts.misses,
         wanted: wantedAt(stub, today),
         dueOnBunpro: next !== null && next <= now,
+        parkStage: stageForInterval(stub.interval, input.modifier),
     };
 }
 
@@ -217,35 +223,56 @@ function dueInAnkiIsDueOnBunpro({
     ];
 }
 
+/** Whether Anki isn't due for the item and isn't (re)learning it: 5 and 6 apply. (Re)learning is Anki's `is:learn`, card type 1 or 3 in whatever queue. */
+const settled = ({ stub, dueInAnki }: Context): boolean =>
+    !dueInAnki && stub.cardType !== 1 && stub.cardType !== 3;
+
 /**
- * Invariant 5: an item not due in Anki that is not being (re)learned is not
- * due on Bunpro. Reconciled by `bunproDue`. Suspended and buried items are
- * never due in Anki, so they count; (re)learning is Anki's `is:learn`, card
- * type 1 or 3 in whatever queue.
+ * The step that moves the item to its parking stage (invariant 6). Master+
+ * brings a Master item back on its own schedule, which lowering to 11 and
+ * raising to 12 doesn't change (seen 2026-12-11): that's reported instead.
  */
-function notDueInAnkiIsNotDueOnBunpro({
+function parkStep({
     stub,
     review,
-    dueInAnki,
-    dueOnBunpro,
     wanted,
-}: Context): Step[] | null {
-    const learning = stub.cardType === 1 || stub.cardType === 3;
-    if (dueInAnki || learning || !dueOnBunpro) return null;
-    return [
-        wanted === null
-            ? {
-                  kind: "problem",
-                  key: `${review.id}:nodate`,
-                  text: `${stub.name} (couldn't read its due date in Anki)`,
-              }
-            : {
-                  kind: "bunproDue",
-                  review,
-                  wanted,
-                  interval: stub.interval,
-              },
-    ];
+    dueOnBunpro,
+    parkStage,
+}: Context): Step {
+    if (
+        parkStage === MASTER_STAGE &&
+        review.recurringMastered &&
+        review.streak === MASTER_STAGE &&
+        dueOnBunpro
+    )
+        return {
+            kind: "problem",
+            key: `${review.id}:masterplus`,
+            text: `${stub.name} (Master+ brings it back on Bunpro before Anki wants it; the script can't move it)`,
+        };
+    return { kind: "park", review, stage: parkStage, wanted };
+}
+
+/**
+ * Invariant 5: an item not due in Anki that is not being (re)learned is not
+ * due on Bunpro. Reconciled by `park` (to invariant 6's stage). Suspended and
+ * buried items are never due in Anki, so they count.
+ */
+function notDueInAnkiIsNotDueOnBunpro(ctx: Context): Step[] | null {
+    return settled(ctx) && ctx.dueOnBunpro ? [parkStep(ctx)] : null;
+}
+
+/**
+ * Invariant 6: an item not due in Anki that is not being (re)learned is at
+ * the lowest Bunpro stage with an interval greater than or equal to its Anki
+ * interval (or Master if none). Reconciled by `park`.
+ */
+function atStageForInterval(ctx: Context): Step[] | null {
+    return settled(ctx) &&
+        !ctx.dueOnBunpro &&
+        ctx.review.streak !== ctx.parkStage
+        ? [parkStep(ctx)]
+        : null;
 }
 
 export function detect(input: DetectInput): Plan {
@@ -270,7 +297,9 @@ export function detect(input: DetectInput): Plan {
     const wrapUp = midWrapUp(ctx);
     if (wrapUp) return { kind: "steps", steps: [...steps, ...wrapUp] };
     const due =
-        dueInAnkiIsDueOnBunpro(ctx) ?? notDueInAnkiIsNotDueOnBunpro(ctx);
+        dueInAnkiIsDueOnBunpro(ctx) ??
+        notDueInAnkiIsNotDueOnBunpro(ctx) ??
+        atStageForInterval(ctx);
     return {
         kind: "steps",
         steps: [...steps, ...(due ?? [{ kind: "inStep" }])],

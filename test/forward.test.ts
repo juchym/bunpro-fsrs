@@ -7,8 +7,6 @@ import {
     atHydrate,
     D,
     DAY0,
-    dayStart,
-    expectedStage,
     nextOf,
     resetWorld,
     review,
@@ -56,12 +54,10 @@ describe("forwarding", () => {
         expect(world().anki).toContain(`counts 6001 6/0`);
         expect(nextOf(60)).toBeGreaterThan(NOW);
         expect(await t.loadAnswers()).toEqual([]);
-        expect(notices()).toBe(
-            `gp60: Good → review, 10 d · Bunpro stage ${expectedStage(dayStart(DAY0 + 10))}`,
-        );
+        expect(notices()).toBe(`gp60: Good → review, 10 d · Bunpro stage 7`);
     });
 
-    it("parks a review card near its interval when Anki wants it sooner", async () => {
+    it("parks a review card at the stage of its interval, whenever Anki wants it", async () => {
         setup([due(93)]);
         // Anki's interval grows to 40 d while its due day stays 10 d out.
         world().before["cards.get"] = () => {
@@ -69,11 +65,55 @@ describe("forwarding", () => {
         };
         t.forwardAnswer({ reviewId: 930, correct: true, at: NOW, token: "t" });
         await t.settled();
-        expect(review(93).streak).toBe(8);
-        expect(notices()).toBe("gp93: Good → review, 40 d · Bunpro stage 8");
+        // Stage 9 (48 d) is the lowest of at least 40 d.
+        expect(review(93).streak).toBe(9);
+        expect(notices()).toBe("gp93: Good → review, 40 d · Bunpro stage 9");
     });
 
-    it("parks a (re)learning step at the lowest stage reaching it, whatever the interval", async () => {
+    describe("a Bunpro item already at the stage of its interval", () => {
+        // 10 d: stage 7 (12 d).
+        const answer = async (gp: number, next: number | null) => {
+            setup([{ ...due(gp), streak: 7, next }]);
+            t.forwardAnswer({
+                reviewId: gp * 10,
+                correct: true,
+                at: NOW,
+                token: "t",
+            });
+            await t.settled();
+        };
+
+        it("isn't written to while Bunpro has it in the future", async () => {
+            await answer(95, NOW + 1000);
+            expect(world().bunpro).toEqual([]);
+            expect(notices()).toBe(
+                "gp95: Good → review, 10 d · Bunpro stage 7",
+            );
+        });
+
+        it("is lowered and raised when Bunpro gives no date", async () => {
+            await answer(96, null);
+            expect(world().bunpro).toEqual(["set 960 6", "set 960 7"]);
+        });
+
+        it("is lowered and raised when Bunpro releases it this very moment", async () => {
+            await answer(97, NOW);
+            expect(world().bunpro).toEqual(["set 970 6", "set 970 7"]);
+        });
+    });
+
+    it("moves nothing when Bunpro can't give the interval modifier", async () => {
+        setup([due(98)]);
+        world().failPaths.set("/user", 500);
+        t.forwardAnswer({ reviewId: 980, correct: true, at: NOW, token: "t" });
+        await t.settled();
+        expect(world().bunpro).toEqual([]);
+        expect(notices()).toMatch(
+            /^gp98: couldn't move it on Bunpro: .* \| gp98: Good → review, 10 d$/,
+        );
+    });
+
+    it("leaves a (re)learning step alone on Bunpro, whatever the interval", async () => {
         setup([due(94)]);
         world().before["cards.get"] = () => {
             const s = stub(94);
@@ -83,7 +123,8 @@ describe("forwarding", () => {
         };
         t.forwardAnswer({ reviewId: 940, correct: true, at: NOW, token: "t" });
         await t.settled();
-        expect(review(94).streak).toBe(1);
+        expect(world().bunpro).toEqual([]);
+        expect(notices()).toMatch(/^gp94: Good → relearning, next step [^·]+$/);
     });
 
     it("parks at stage 1, not 0, when Anki wants it again today", async () => {
@@ -148,14 +189,14 @@ describe("forwarding", () => {
         expect(world().anki.filter((a) => a.startsWith("counts"))).toEqual([]);
     });
 
-    it("leaves Bunpro alone after Good when Anki's day number is unknown", async () => {
+    it("parks after Good though Anki's day number is unknown", async () => {
         setup([due(90)]);
         world().dayUnknown = true;
         t.forwardAnswer({ reviewId: 900, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(answers()).toEqual(["answer 9000 3"]);
-        expect(world().bunpro).toEqual([]);
-        expect(notices()).toBe("gp90: Good → review, 10 d");
+        expect(world().bunpro).toEqual(["set 900 7"]);
+        expect(notices()).toBe("gp90: Good → review, 10 d · Bunpro stage 7");
     });
 
     it("warns when the item leaves Bunpro while it's re-parked", async () => {

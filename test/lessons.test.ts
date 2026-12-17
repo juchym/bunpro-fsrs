@@ -1,15 +1,7 @@
 /** New lessons: bridged automatically after their lesson answer, if switched on. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-    DAY0,
-    dayStart,
-    expectedStage,
-    resetWorld,
-    review,
-    setup,
-    world,
-} from "./fakes/world";
+import { resetWorld, review, setup, world } from "./fakes/world";
 import { load } from "./load";
 
 let t: Awaited<ReturnType<typeof load>>;
@@ -147,7 +139,8 @@ describe("bridging a new lesson", () => {
             "ok",
         ]);
         expect(await t.loadAnswers()).toEqual([]);
-        const stage = expectedStage(dayStart(DAY0 + 10));
+        // 10 d: stage 7 (12 d) is the lowest of at least 10 d.
+        const stage = 7;
         const told = world().notices.map((n) => n.text);
         expect(told).toEqual([
             "gp95: new lesson bridged.",
