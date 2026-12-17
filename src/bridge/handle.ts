@@ -11,7 +11,7 @@ import {
     writeCounts,
 } from "@/anki/stubs";
 import type { HistoryEntry } from "@/bunpro/history";
-import type { ItemRef } from "@/bunpro/items";
+import { fetchReviewsFor, type ItemRef } from "@/bunpro/items";
 import { resetReview, setStreak } from "@/bunpro/streak";
 import { type FoundPart, loadExperiments, saveAnswer } from "@/storage";
 
@@ -26,7 +26,7 @@ import type {
 } from "./events";
 import { unpairedEntries } from "./pairing";
 import { formatDay, repark } from "./repark";
-import { plural } from "@/util";
+import { messageOf, plural } from "@/util";
 
 /** Something to tell the user now. */
 export interface Notice {
@@ -254,9 +254,31 @@ export async function handleReset(
     };
 }
 
-/** Lowers the item one stage, which makes it due on Bunpro at once. */
-export const handleAnkiDue = (event: AnkiDue): Promise<void> =>
-    setStreak(event.review.id, event.review.streak - 1);
+/**
+ * Lowers the item one stage, which makes it due on Bunpro at once. Logs what
+ * Bunpro reported before and right after, to find out why a lowered item
+ * sometimes still showed as not due on the next sync.
+ */
+export async function handleAnkiDue(
+    stub: Stub,
+    item: ItemRef,
+    event: AnkiDue,
+): Promise<void> {
+    const { review } = event;
+    await setStreak(review.id, review.streak - 1);
+    const unread = (why: string) =>
+        `stage ${review.streak} → ?, next_review ${review.nextReview} → ? (after: couldn't read (${why}))`;
+    const change = await fetchReviewsFor([item]).then(
+        ([now]) =>
+            now
+                ? `stage ${review.streak} → ${now.streak}, next_review ${review.nextReview} → ${now.nextReview}`
+                : unread("not in the reviews"),
+        (error: unknown) => unread(messageOf(error)),
+    );
+    console.info(
+        `[bunpro-fsrs] made due: ${stub.name} (review ${review.id}) ${change}, now ${new Date().toISOString()}`,
+    );
+}
 
 /** Resets the item on Bunpro (stage 0, due now) and the stub's counts to match. */
 export async function handleAnkiNew(

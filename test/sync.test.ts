@@ -48,6 +48,48 @@ describe("rule 1: due in Anki → due on Bunpro", () => {
         expect(world().refreshes).toBe(1);
     });
 
+    it("logs what Bunpro reported before and right after lowering", async () => {
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+        setup([{ gp: 1, isDue: true, next: NOW + D }]);
+        await t.quick();
+        const next = new Date(NOW + D).toISOString();
+        const lowered = new Date(nextOf(1)).toISOString();
+        expect(info).toHaveBeenCalledWith(
+            `[bunpro-fsrs] made due: gp1 (review ${review(1).id}) stage 5 → 4, next_review ${next} → ${lowered}, now ${new Date(NOW).toISOString()}`,
+        );
+    });
+
+    it("still makes the item due when the re-read after lowering fails", async () => {
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+        setup([{ gp: 1, isDue: true, next: NOW + D }]);
+        atHydrate(2, () => {
+            world().hydrateReply = "nonsense";
+        });
+        const out = await t.quick();
+        expect(review(1).streak).toBe(4);
+        expect(texts(out)).toContain("Made 1 item due");
+        expect(info).toHaveBeenCalledWith(
+            expect.stringContaining(
+                `stage 5 → ?, next_review ${new Date(NOW + D).toISOString()} → ? (after: couldn't read (`,
+            ),
+        );
+    });
+
+    it("logs that the review is missing when the re-read doesn't find it", async () => {
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+        setup([{ gp: 1, isDue: true, next: NOW + D }]);
+        atHydrate(2, () => {
+            world().reviews.clear();
+        });
+        const out = await t.quick();
+        expect(texts(out)).toContain("Made 1 item due");
+        expect(info).toHaveBeenCalledWith(
+            expect.stringContaining(
+                "(after: couldn't read (not in the reviews))",
+            ),
+        );
+    });
+
     it("syncs the other stubs when one is deleted in Anki meanwhile", async () => {
         setup([
             { gp: 1, isDue: true, next: NOW + D },
@@ -2330,11 +2372,16 @@ describe("long notices", () => {
     const gps = (n: number) => Array.from({ length: n }, (_, i) => 90 + i);
     const consoleNotes = () => {
         const info = vi.spyOn(console, "info").mockImplementation(() => {});
-        // The notice itself is logged by the UI, so keep only the full lists.
+        // The notice itself is logged by the UI, and made-due diagnostics are
+        // separate: keep only the full lists.
         return () =>
             info.mock.calls
                 .map((c) => String(c[0]))
-                .filter((line) => !line.includes("all in the console"));
+                .filter(
+                    (line) =>
+                        !line.includes("all in the console") &&
+                        !line.includes("made due:"),
+                );
     };
 
     it("shortens the made-due list to three and logs the full one", async () => {

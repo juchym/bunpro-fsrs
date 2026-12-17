@@ -274,7 +274,7 @@ async function sync(
                         );
                         break;
                     case "ankiDue":
-                        await handleAnkiDue(step);
+                        await handleAnkiDue(stub, item, step);
                         made.push(stub.name);
                         break;
                     case "ankiNew":
