@@ -127,13 +127,18 @@ describe("an item changed elsewhere", () => {
         expect(world().bunpro).toEqual([]);
     });
 
-    it("isn't checked when its stub is suspended", async () => {
-        setup([{ ...parked(445), queue: -1 }]);
+    it("is checked when its stub is suspended or buried too", async () => {
+        setup([
+            { ...parked(445), queue: -1 },
+            { ...parked(446), queue: -2 },
+        ]);
         lowered(445);
+        lowered(446);
         afterFull();
         await minute();
-        expect(asked()).toEqual([]);
-        expect(world().bunpro).toEqual([]);
+        expect(asked()).toEqual([445, 446]);
+        expect(nextOf(445)).toBeGreaterThan(NOW);
+        expect(nextOf(446)).toBeGreaterThan(NOW);
     });
 });
 

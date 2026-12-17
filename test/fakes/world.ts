@@ -54,6 +54,8 @@ interface Stub {
     gp: number;
     /** Anki queue: 0 new, 1 intraday (re)learning, 2 review, -1 suspended, … */
     queue: number;
+    /** Anki card type: 0 new, 1 learning, 2 review, 3 relearning, whatever the queue. */
+    cardType: number;
     /** Day number, or epoch seconds for queue 1. */
     due: number;
     isDue: boolean;
@@ -479,6 +481,8 @@ export interface ItemSpec {
     /** review_misses; default: not sent. */
     misses?: number;
     queue?: number;
+    /** Default: new for queue 0, relearning for queue 1, else review. */
+    cardType?: number;
     due?: number;
     isDue?: boolean;
     /** Short counts ("10/1"); default: Bunpro's own. null: empty field. */
@@ -518,6 +522,7 @@ export function setup(items: ItemSpec[]): void {
             reviewId: x.gp * 10,
             gp: x.gp,
             queue: x.queue ?? 2,
+            cardType: x.cardType ?? { 0: 0, 1: 3 }[x.queue ?? 2] ?? 2,
             due: x.due ?? DAY0,
             isDue: x.isDue ?? false,
             counts:
@@ -533,7 +538,7 @@ export function setup(items: ItemSpec[]): void {
             model: x.model ?? "Bunpro stub",
         });
         // A card reset in Anki has history; setDueDate logged a row at creation.
-        if ((x.queue ?? 2) === 0 && !x.unscheduled)
+        if (stub(x.gp).cardType === 0 && !x.unscheduled)
             w.reviewLog.push({ cardId: x.gp * 100, id: 1, ease: 0 });
     }
 }
@@ -990,8 +995,9 @@ function v6(action: string, p: AnkiParams): unknown {
     const w = world();
     const replaced = runBefore(action);
     if (replaced !== undefined) return replaced;
-    // Syncing asks for active cards only (-is:suspended -is:buried).
-    const all = [...w.stubs].filter(([, s]) => s.queue >= 0);
+    const all = [...w.stubs];
+    // Anki's is:due matches queues 1 to 4 only, never suspended or buried cards.
+    const dueNow = ([, s]: [number, Stub]) => s.isDue && s.queue >= 0;
     switch (action) {
         case "findCards": {
             const q = p.query;
@@ -1024,8 +1030,7 @@ function v6(action: string, p: AnkiParams): unknown {
                     .filter(([, s]) => nids.includes(String(s.note)))
                     .map(([c]) => c);
             // Stubs of items not due in Anki, by type and ID (idleReviewIds).
-            const idle =
-                /^mid:\d+ -is:suspended -is:buried -is:due \((.+)\)$/.exec(q);
+            const idle = /^mid:\d+ -is:due \((.+)\)$/.exec(q);
             if (idle) {
                 const wanted = [
                     ...(idle[1] ?? "").matchAll(
@@ -1035,7 +1040,8 @@ function v6(action: string, p: AnkiParams): unknown {
                 return all
                     .filter(
                         ([, s]) =>
-                            !s.isDue && wanted.includes(`${s.type}:${s.gp}`),
+                            !dueNow([0, s]) &&
+                            wanted.includes(`${s.type}:${s.gp}`),
                     )
                     .map(([c]) => c);
             }
@@ -1054,15 +1060,13 @@ function v6(action: string, p: AnkiParams): unknown {
                     .map(([c]) => c);
             if (q.includes("(is:due OR is:new)"))
                 return all
-                    .filter(([, s]) => s.isDue || s.queue === 0)
+                    .filter((c) => dueNow(c) || c[1].cardType === 0)
                     .map(([c]) => c);
-            if (q.includes("is:due"))
-                return all.filter(([, s]) => s.isDue).map(([c]) => c);
+            if (q.includes("is:due")) return all.filter(dueNow).map(([c]) => c);
             if (q.includes("is:new"))
-                return all.filter(([, s]) => s.queue === 0).map(([c]) => c);
-            // Every active card of the note type (the full check).
-            if (/^mid:\d+ -is:suspended -is:buried$/.test(q))
-                return all.map(([c]) => c);
+                return all.filter(([, s]) => s.cardType === 0).map(([c]) => c);
+            // Every card of the note type (the full check).
+            if (/^mid:\d+$/.test(q)) return all.map(([c]) => c);
             throw new Error(`unexpected findCards ${q}`);
         }
         case "cardsInfo":
@@ -1079,8 +1083,7 @@ function v6(action: string, p: AnkiParams): unknown {
                     factor: s.factor,
                     reps: s.reps,
                     lapses: s.lapses,
-                    // New until given a due date; 3 is relearning.
-                    type: { 0: 0, 1: 3 }[s.queue] ?? 2,
+                    type: s.cardType,
                     fields: fields(s),
                 };
             });
@@ -1104,10 +1107,12 @@ function v6(action: string, p: AnkiParams): unknown {
             w.anki.push(`answer ${cardId} ${ease}`);
             if (ease === 3) {
                 s.queue = 2;
+                s.cardType = 2;
                 s.due = DAY0 + s.goodIvl;
                 s.isDue = false;
             } else {
                 s.queue = 1;
+                s.cardType = 3;
                 s.lapses++;
                 s.due = Math.floor(Date.now() / 1000) + 600;
                 s.isDue = true;
@@ -1211,6 +1216,7 @@ function v6(action: string, p: AnkiParams): unknown {
                 reviewId: Number(f.ReviewId),
                 gp,
                 queue: 0,
+                cardType: 0,
                 due: 0,
                 isDue: false,
                 counts: f.BridgeState,
@@ -1307,6 +1313,7 @@ function v6(action: string, p: AnkiParams): unknown {
                 const s = w.stubs.get(card);
                 if (!s) continue;
                 s.queue = 2;
+                s.cardType = 2;
                 s.due = DAY0 + Number(p.days);
                 // Anki logs a manual reschedule with ease 0.
                 w.reviewLog.push({
@@ -1324,6 +1331,7 @@ function v6(action: string, p: AnkiParams): unknown {
                 const s = w.stubs.get(card);
                 if (!s) continue;
                 s.queue = 0;
+                s.cardType = 0;
                 s.due = 1;
                 s.isDue = false;
             }

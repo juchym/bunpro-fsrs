@@ -13,14 +13,15 @@
  *    queued with the grades the lesson stands for (autoBridge.ts); the first
  *    one finds no stub and bridges the item (lessons done elsewhere aren't
  *    detected yet).
- * 2. Projected due status mismatch: Anki and Bunpro disagree on whether the
- *    item is due, now or (in a full check) within 70 min. No status is
+ * 2. Due status mismatch: Anki and Bunpro disagree on whether the
+ *    item is due, now. No status is
  *    remembered between checks, so a change shows only as the mismatch it
  *    leaves. Found by polling, in two directions with different data and
  *    actions:
  *    - `ankiDue`: due in Anki, not on Bunpro;
- *    - `bunproDue`: due on Bunpro, or released within 70 min, before Anki
- *      wants it (including a stub that stopped being due in Anki).
+ *    - `bunproDue`: due on Bunpro, not in Anki, and not being (re)learned
+ *      there (including a stub that stopped being due in Anki, and a
+ *      suspended or buried one).
  * 3. Bunpro gave the item a new review id: found by polling,
  *    `reviewReplaced`; the stub follows the new one. A safeguard for a case
  *    not seen in practice (reset and remove/re-add keep the id, checked
@@ -75,20 +76,20 @@ export interface BunproReset {
     startedAt: number;
 }
 
-/** A projected due status mismatch: due in Anki, not on Bunpro. Bunpro should lower the item a stage. */
+/** A due status mismatch: due in Anki, not on Bunpro. Bunpro should lower the item a stage. */
 export interface AnkiDue {
     kind: "ankiDue";
     review: ReviewState;
 }
 
-/** A projected due status mismatch: due on Bunpro (or soon) before Anki wants it. Re-park it near Anki's interval, not before `wanted`. */
+/** A due status mismatch: due on Bunpro, not in Anki, and not being (re)learned there. Re-park it near Anki's interval, not before `wanted`. */
 export interface BunproDue {
     kind: "bunproDue";
     review: ReviewState;
     /** When Anki wants the item, ms. */
     wanted: number;
-    /** Anki's interval in days if the stub is a review card; null for a (re)learning step. */
-    interval: number | null;
+    /** Anki's interval in days. */
+    interval: number;
 }
 
 /** Event 5: the stub is new in Anki, but its review isn't at stage 0 with no answers. Reset it on Bunpro. */

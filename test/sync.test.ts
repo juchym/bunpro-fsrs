@@ -236,13 +236,11 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
         expect(review(9).streak).toBe(11);
     });
 
-    it("moves an item due after a learning step to the step's time or later", async () => {
+    it("leaves an item in a learning step alone, though it is due on Bunpro", async () => {
         const step = Math.floor(NOW / 1000) + 3600;
         setup([{ gp: 8, queue: 1, due: step, goodIvl: 30, next: NOW - H }]);
         await t.full();
-        expect(nextOf(8)).toBeGreaterThanOrEqual(step * 1000);
-        // Its interval says nothing about the wait: no floor from it.
-        expect(review(8).streak).toBe(expectedStage(step * 1000));
+        expect(world().bunpro).toEqual([]);
     });
 
     describe("mid-wrap-up on Bunpro", () => {
@@ -258,9 +256,10 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
             await t.full();
             expect(world().bunpro).toEqual([]);
             expect(world().refreshes).toBe(0);
+            // Once the wrap-up is passed, the step is still Anki's to time.
             review(9).misses = 0;
             await t.full();
-            expect(nextOf(9)).toBeGreaterThanOrEqual(step * 1000);
+            expect(world().bunpro).toEqual([]);
         });
 
         it("leaves an item due in Anki but not on Bunpro", async () => {
@@ -277,13 +276,33 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
         expect(world().bunpro).toEqual([]);
     });
 
-    it("lands exactly on a learning step when a stage's release matches it", async () => {
-        // Stage 1 (4 h) from 10:00 is released at 14:00, the step's time.
-        const step = Math.floor(NOW / 1000) + 4 * 3600;
-        setup([{ gp: 18, queue: 1, due: step, next: NOW - H }]);
-        await t.full();
-        expect(world().bunpro).toEqual(["set 180 0", "set 180 1"]);
-        expect(review(18).next).toBe(step * 1000);
+    it.each([
+        ["suspended", -1],
+        ["buried", -2],
+        ["buried", -3],
+    ])(
+        "re-parks a %s stub whose item is due on Bunpro, and says so instead of giving a date",
+        async (blocked, queue) => {
+            // Overdue in Anki, which means nothing while it is blocked.
+            setup([
+                { gp: 70, queue, due: DAY0 - 5, goodIvl: 30, next: NOW - H },
+            ]);
+            const out = await t.full();
+            // Its interval puts it at least a day ahead, so no loop.
+            expect(review(70).streak).toBe(8);
+            expect(texts(out)).toBe(
+                `Moved 1 item on Bunpro to follow Anki (gp70 → stage 8, ${blocked} in Anki).`,
+            );
+        },
+    );
+
+    it("leaves a suspended stub alone in a quick check, which looks at stubs due or new in Anki", async () => {
+        setup([{ gp: 71, queue: -1, due: DAY0 - 5, next: NOW - H }]);
+        await t.quick();
+        expect(world().bunpro).toEqual([]);
+        expect(world().searches).toContainEqual(
+            expect.stringContaining("(is:due OR is:new)"),
+        );
     });
 
     it("is applied by automatic runs over an hour after the last full check", async () => {
@@ -348,19 +367,18 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
     });
 
     it("parks a review card at its interval's stage at once when Bunpro releases it before Anki wants it", async () => {
-        // The pre-empt path takes the same route.
         setup([
             {
                 gp: 65,
                 streak: 1,
                 due: DAY0 + 1,
                 goodIvl: 30,
-                next: NOW + 30 * 60e3,
+                next: NOW - H,
             },
         ]);
         await t.full();
         expect(review(65).streak).toBe(8);
-        // Parked far out, it isn't pre-empted again.
+        // Parked far out, it isn't moved again.
         world().bunpro.length = 0;
         await t.full();
         expect(world().bunpro).toEqual([]);
@@ -395,44 +413,23 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
         );
     });
 
-    describe("ahead of time, in the full check", () => {
-        it("moves an item Bunpro releases within 70 min, before Anki wants it", async () => {
+    describe("before Bunpro releases it", () => {
+        it("does nothing in a full check, even a few minutes before", async () => {
             setup([{ gp: 11, due: DAY0 + 1, next: NOW + 30 * 60e3 }]);
             await t.full();
-            expect(nextOf(11)).toBeGreaterThanOrEqual(dayStart(DAY0 + 1));
+            expect(world().bunpro).toEqual([]);
         });
 
-        it("leaves one released later (a later full check gets it)", async () => {
-            setup([{ gp: 12, due: DAY0 + 1, next: NOW + 2 * H }]);
+        it("does nothing a millisecond before release", async () => {
+            setup([{ gp: 33, due: DAY0 + 1, next: NOW + 1 }]);
             await t.full();
             expect(world().bunpro).toEqual([]);
         });
 
-        it("leaves one released exactly 70 min from now", async () => {
-            setup([{ gp: 33, due: DAY0 + 1, next: NOW + 70 * 60e3 }]);
+        it("moves it once it is released", async () => {
+            setup([{ gp: 12, due: DAY0 + 1, next: NOW }]);
             await t.full();
-            expect(world().bunpro).toEqual([]);
-        });
-
-        it("leaves one released at the very time Anki wants it", async () => {
-            const step = Math.floor(NOW / 1000) + 30 * 60;
-            setup([{ gp: 34, queue: 1, due: step, next: step * 1000 }]);
-            await t.full();
-            expect(world().bunpro).toEqual([]);
-        });
-
-        it("leaves one Anki wants before Bunpro releases it", async () => {
-            // Past Anki's 20-minute learn-ahead, so not due in Anki yet.
-            const step = Math.floor(NOW / 1000) + 25 * 60;
-            setup([{ gp: 13, queue: 1, due: step, next: NOW + 40 * 60e3 }]);
-            await t.full();
-            expect(world().bunpro).toEqual([]);
-        });
-
-        it("doesn't happen in quick checks", async () => {
-            setup([{ gp: 14, due: DAY0 + 1, next: NOW + 30 * 60e3 }]);
-            await t.quick();
-            expect(world().bunpro).toEqual([]);
+            expect(nextOf(12)).toBeGreaterThanOrEqual(dayStart(DAY0 + 1));
         });
     });
 });

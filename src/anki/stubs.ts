@@ -269,6 +269,8 @@ export interface Stub extends ReturnType<typeof stubFields> {
     cardId: number;
     /** Anki's queue: 0 new, 1 an intraday step, 2 review, 3 interday step, < 0 suspended or buried. */
     queue: number;
+    /** Anki's card type: 0 new, 1 learning, 2 review, 3 relearning, whatever the queue. */
+    cardType: number;
     /** A day number, or epoch seconds for an intraday step (queue 1). */
     due: number;
     /** Anki's interval in days. */
@@ -288,6 +290,7 @@ export async function readStubs(cardIds: number[]): Promise<Stub[]> {
                       note: number;
                       fields: NoteFields;
                       queue: number;
+                      type: number;
                       due: number;
                       interval: number;
                   }
@@ -301,6 +304,7 @@ export async function readStubs(cardIds: number[]): Promise<Stub[]> {
                 noteId: card.note,
                 cardId: card.cardId,
                 queue: card.queue,
+                cardType: card.type,
                 due: card.due,
                 interval: card.interval,
                 stateField: STATE_FIELD in card.fields,
@@ -333,8 +337,8 @@ export const findStub = (link: AnkiLink, item: Item) =>
 const ITEMS_PER_SEARCH = 50;
 
 /**
- * The review IDs of these items' stubs that aren't due in Anki (leaving out
- * suspended and buried ones, which no check looks at).
+ * The review IDs of these items' stubs that aren't due in Anki (suspended
+ * and buried ones aren't, so they're included).
  */
 export async function idleReviewIds(
     link: AnkiLink,
@@ -346,7 +350,7 @@ export async function idleReviewIds(
             .map((i) => `("ReviewableType:${i.type}" "ReviewableId:${i.id}")`)
             .join(" OR ");
         const cards = await anki<number[]>("findCards", {
-            query: `mid:${link.noteTypeId} -is:suspended -is:buried -is:due (${pairs})`,
+            query: `mid:${link.noteTypeId} -is:due (${pairs})`,
         });
         for (const stub of await readStubs(cards)) ids.push(stub.reviewId);
     }

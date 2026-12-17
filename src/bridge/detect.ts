@@ -13,17 +13,16 @@ import type { ReviewState } from "@/bunpro/items";
 
 import type { Problem, Step } from "./events";
 
-/**
- * A full check also moves items Bunpro releases within this long, if that's
- * before Anki wants them: the next full check (an hour on, or later in a
- * throttled tab) would come too late. Only these few, not every stub.
- */
-export const PREEMPT_MS = 70 * 60 * 1000;
-
 export interface DetectInput {
     stub: Pick<
         Stub,
-        "name" | "reviewId" | "counts" | "newer" | "queue" | "due" | "interval"
+        | "name"
+        | "reviewId"
+        | "counts"
+        | "newer"
+        | "cardType"
+        | "due"
+        | "interval"
     >;
     /** Null if Bunpro has no review of the item. */
     review: ReviewState | null;
@@ -31,8 +30,6 @@ export interface DetectInput {
     /** Whether the stub's card has any review-log row (see cardsWithReviews). */
     hasHistory: boolean;
     now: number;
-    /** A full check: also looks ahead (PREEMPT_MS). */
-    full: boolean;
     /** Anki's day; null in a quick check, or if it couldn't be read. */
     today: AnkiDay | null;
 }
@@ -40,14 +37,14 @@ export interface DetectInput {
 /** What to do with the stub, in order. */
 export type Plan = Problem | { kind: "steps"; steps: Step[] };
 
-/** When Anki next wants the stub; null if Anki's day is unknown. */
+/**
+ * When Anki next wants a review card: the start of its due day (suspended or
+ * buried too, which keep it). Null if Anki's day is unknown.
+ */
 const wantedAt = (
-    stub: Pick<Stub, "queue" | "due">,
+    stub: Pick<Stub, "due">,
     today: AnkiDay | null,
-): number | null =>
-    // Queue 1: intraday step, `due` in epoch seconds. Reviews (2) and
-    // interday steps (3) are due on a day number.
-    stub.queue === 1 ? stub.due * 1000 : today && dayStarts(today, stub.due);
+): number | null => today && dayStarts(today, stub.due);
 
 /** What the checks share: the input, and what's worked out from it once. */
 interface Context {
@@ -55,7 +52,6 @@ interface Context {
     review: ReviewState;
     dueInAnki: boolean;
     hasHistory: boolean;
-    full: boolean;
     /** Bunpro's counts now. */
     counts: BridgeCounts;
     /** The counts the stub recorded; null if none, or for a replaced review. */
@@ -63,10 +59,8 @@ interface Context {
     countsDiffer: boolean;
     /** When Anki wants the stub; null if unknown. */
     wanted: number | null;
-    /** When Bunpro releases the item; null if it has no date. */
-    next: number | null;
+    /** Bunpro's release time has come (`next_review <= now`). */
     dueOnBunpro: boolean;
-    now: number;
 }
 
 /** Not an invariant: never overwrite what a newer version of this script wrote. */
@@ -104,15 +98,12 @@ function contextOf(input: DetectInput, review: ReviewState): Context {
         review,
         dueInAnki: input.dueInAnki,
         hasHistory: input.hasHistory,
-        full: input.full,
         counts,
         known,
         countsDiffer:
             known?.studied !== counts.studied || known.misses !== counts.misses,
         wanted: wantedAt(stub, today),
-        next,
         dueOnBunpro: next !== null && next <= now,
-        now,
     };
 }
 
@@ -162,11 +153,12 @@ function newInAnki({
     counts,
     countsDiffer,
 }: Context): Step[] | null {
-    // New in Anki (queue 0; Anki's `is:new` searches card type 0): the card
-    // was reset, so the item isn't learned. A card given a due date by hand
-    // is a review card, not new. Anki has no date for it (`due` is its place
-    // in the new queue), so none of the due rules below apply.
-    if (stub.queue !== 0) return null;
+    // New in Anki (card type 0, which Anki's `is:new` searches, whatever the
+    // queue: a suspended new card is new too): the card was reset, so the
+    // item isn't learned. A card given a due date by hand is a review card,
+    // not new. Anki has no date for it (`due` is its place in the new queue),
+    // so none of the due rules below apply.
+    if (stub.cardType !== 0) return null;
     // Reset on Bunpro already (it's due there since): nothing to do.
     if (review.streak === 0 && review.timesStudied === 0)
         return [
@@ -188,8 +180,8 @@ function newInAnki({
 
 /**
  * Invariant 3 again: an item mid-wrap-up on Bunpro has its misses reach
- * Anki. It isn't moved: it's being relearned (outside invariant 5), and it's
- * due on Bunpro already, so invariant 4 holds.
+ * Anki. It isn't moved: the user is answering it, and it's due on Bunpro
+ * already, so invariant 4 holds.
  * Ends the plan if the review has misses pending.
  */
 function midWrapUp({ review }: Context): Step[] | null {
@@ -227,29 +219,19 @@ function dueInAnkiIsDueOnBunpro({
 
 /**
  * Invariant 5: an item not due in Anki that is not being (re)learned is not
- * due on Bunpro. Reconciled by `bunproDue`. Goes further than the invariant:
- * a full check also moves an item Bunpro releases within PREEMPT_MS, if that's
- * before Anki wants it.
+ * due on Bunpro. Reconciled by `bunproDue`. Suspended and buried items are
+ * never due in Anki, so they count; (re)learning is Anki's `is:learn`, card
+ * type 1 or 3 in whatever queue.
  */
 function notDueInAnkiIsNotDueOnBunpro({
     stub,
     review,
     dueInAnki,
     dueOnBunpro,
-    full,
-    now,
-    next,
     wanted,
 }: Context): Step[] | null {
-    // Released soon, but before Anki wants it.
-    const releasedEarlySoon =
-        full &&
-        !dueInAnki &&
-        next !== null &&
-        next - now < PREEMPT_MS &&
-        wanted !== null &&
-        next < wanted;
-    if (dueInAnki || !(dueOnBunpro || releasedEarlySoon)) return null;
+    const learning = stub.cardType === 1 || stub.cardType === 3;
+    if (dueInAnki || learning || !dueOnBunpro) return null;
     return [
         wanted === null
             ? {
@@ -261,7 +243,7 @@ function notDueInAnkiIsNotDueOnBunpro({
                   kind: "bunproDue",
                   review,
                   wanted,
-                  interval: stub.queue === 2 ? stub.interval : null,
+                  interval: stub.interval,
               },
     ];
 }

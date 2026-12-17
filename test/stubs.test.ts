@@ -465,6 +465,7 @@ describe("reading stubs", () => {
                 noteId: 101,
                 cardId: 100,
                 queue: 2,
+                cardType: 2,
                 due: DAY0,
                 interval: 10,
             },

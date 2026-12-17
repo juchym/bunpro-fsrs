@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import type { AnkiDay } from "@/anki/stubs";
 import type { ReviewState } from "@/bunpro/items";
-import { type DetectInput, detect, PREEMPT_MS } from "@/bridge/detect";
+import { type DetectInput, detect } from "@/bridge/detect";
 import type { Step } from "@/bridge/events";
 
 const NOW = new Date(2026, 11, 13, 10, 0).getTime();
@@ -42,7 +42,7 @@ function input(
             reviewId: 10,
             counts: { studied: 4, misses: 1 },
             newer: false,
-            queue: 2,
+            cardType: 2,
             due: 101,
             interval: 30,
         },
@@ -50,7 +50,6 @@ function input(
         dueInAnki: false,
         hasHistory: true,
         now: NOW,
-        full: true,
         today: TODAY,
         ...over,
     };
@@ -229,42 +228,14 @@ describe("an item mid-wrap-up on Bunpro", () => {
         ]);
     });
     it("is not a reason to skip the new-in-Anki branch", () => {
-        const stub = { ...input().stub, queue: 0 };
+        const stub = { ...input().stub, cardType: 0 };
         expect(kinds(input({ stub }, open))).toEqual(["ankiNew"]);
     });
 });
 
 describe("when Anki wants the stub", () => {
     const due = iso(NOW - HOUR);
-    it("is the due time for an intraday step, without Anki's day", () => {
-        const stub = {
-            ...input().stub,
-            queue: 1,
-            due: (NOW + 2 * HOUR) / 1000,
-        };
-        expect(
-            stepsOf(input({ stub, today: null }, { nextReview: due })),
-        ).toEqual([
-            {
-                kind: "bunproDue",
-                review: review({ nextReview: due }),
-                wanted: NOW + 2 * HOUR,
-                interval: null,
-            },
-        ]);
-    });
-    it("has no interval to follow for an interday step", () => {
-        const stub = { ...input().stub, queue: 3, due: 100 };
-        expect(stepsOf(input({ stub }, { nextReview: due }))).toEqual([
-            {
-                kind: "bunproDue",
-                review: review({ nextReview: due }),
-                wanted: new Date(2026, 11, 13, 4).getTime(),
-                interval: null,
-            },
-        ]);
-    });
-    it("is the start of its day otherwise", () => {
+    it("is the start of its due day", () => {
         const stub = { ...input().stub, due: 100 };
         const steps = stepsOf(input({ stub }, { nextReview: due }));
         expect(steps).toEqual([
@@ -276,38 +247,63 @@ describe("when Anki wants the stub", () => {
             },
         ]);
     });
+    it("is a problem without Anki's day", () => {
+        expect(
+            stepsOf(input({ today: null }, { nextReview: due })),
+        ).toMatchObject([{ kind: "problem", key: "10:nodate" }]);
+    });
 });
 
-describe("a release soon, before Anki wants it", () => {
-    const soon = (ms: number) => ({ nextReview: iso(NOW + ms) });
-    it("moves it in a full check", () => {
-        expect(kinds(input({}, soon(PREEMPT_MS - 1)))).toEqual(["bunproDue"]);
+describe("a stub not due in Anki", () => {
+    const due = { nextReview: iso(NOW - HOUR) };
+    const soon = { nextReview: iso(NOW + 60 * 1000) };
+    // Only the card type counts, not the queue: a suspended or buried card
+    // keeps its type and its due day.
+    const stubOf = (cardType: number) => ({
+        ...input().stub,
+        cardType,
+        due: 100,
     });
-    it("leaves one 70 minutes away", () => {
-        expect(kinds(input({}, soon(PREEMPT_MS)))).toEqual(["inStep"]);
+
+    it("is moved when it is due on Bunpro", () => {
+        expect(kinds(input({}, due))).toEqual(["bunproDue"]);
     });
-    it("leaves one released when Anki wants it", () => {
-        const stub = { ...input().stub, queue: 1, due: (NOW + HOUR) / 1000 };
-        expect(kinds(input({ stub }, soon(HOUR)))).toEqual(["inStep"]);
+    it("is left alone until Bunpro releases it, even a minute before", () => {
+        expect(kinds(input({}, soon))).toEqual(["inStep"]);
     });
-    it("moves one released a moment before Anki wants it", () => {
-        const stub = {
-            ...input().stub,
-            queue: 1,
-            due: (NOW + HOUR + 1000) / 1000,
-        };
-        expect(kinds(input({ stub }, soon(HOUR)))).toEqual(["bunproDue"]);
-    });
-    it("waits for a full check", () => {
-        expect(kinds(input({ full: false }, soon(HOUR)))).toEqual(["inStep"]);
-    });
-    it("leaves it without Anki's day", () => {
-        expect(kinds(input({ today: null }, soon(HOUR)))).toEqual(["inStep"]);
-    });
-    it("is not needed for a stub due in Anki", () => {
-        expect(kinds(input({ dueInAnki: true }, soon(HOUR)))).toEqual([
-            "ankiDue",
+    it.each([1, 3])(
+        "is left alone though due on Bunpro while being (re)learned (type %i)",
+        (cardType) => {
+            expect(kinds(input({ stub: stubOf(cardType) }, due))).toEqual([
+                "inStep",
+            ]);
+        },
+    );
+    it("is moved with its interval when a review card, suspended or buried or not", () => {
+        expect(stepsOf(input({ stub: stubOf(2) }, due))).toMatchObject([
+            {
+                kind: "bunproDue",
+                wanted: new Date(2026, 11, 13, 4).getTime(),
+                interval: 30,
+            },
         ]);
+    });
+    it("is new in Anki when of card type 0, in whatever queue", () => {
+        expect(kinds(input({ stub: stubOf(0) }, due))).toEqual(["ankiNew"]);
+    });
+});
+
+describe("a (re)learning stub due in Anki", () => {
+    it("is still lowered when not due on Bunpro", () => {
+        for (const cardType of [1, 3])
+            expect(
+                kinds(
+                    input({
+                        stub: { ...input().stub, cardType },
+                        dueInAnki: true,
+                    }),
+                ),
+            ).toEqual(["ankiDue"]);
     });
 });
 
@@ -402,7 +398,7 @@ describe("a drop in answers", () => {
 });
 
 describe("a stub that is new in Anki", () => {
-    const fresh = { ...input().stub, queue: 0, due: 3 };
+    const fresh = { ...input().stub, cardType: 0, due: 3 };
     const reset = { streak: 0, timesStudied: 0, accuracy: 100 };
     it("has its review reset, whatever the due dates say", () => {
         const r = review();

@@ -5,6 +5,7 @@
 import { anki } from "@/anki/connect";
 import {
     answersSince,
+    blockedBy,
     countsOf,
     type ReviewRow,
     type Stub,
@@ -314,5 +315,7 @@ export async function handleBunproDue(
         event.wanted,
         event.interval,
     );
-    return `${stub.name} → stage ${stage}, due in Anki ${formatDay(event.wanted)}`;
+    // A suspended or buried card's due date means nothing: it isn't coming.
+    const blocked = blockedBy(stub.queue);
+    return `${stub.name} → stage ${stage}, ${blocked ? `${blocked} in Anki` : `due in Anki ${formatDay(event.wanted)}`}`;
 }

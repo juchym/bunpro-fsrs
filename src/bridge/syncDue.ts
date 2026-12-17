@@ -26,10 +26,9 @@
  *
  * A quick check (every minute) looks at stubs due or new in Anki:
  * rules 3, 4 and 1. A full check (on load and hourly, shared by all tabs) looks
- * at every stub: all four rules, and moves items Bunpro would release
- * within the next 70 minutes before Anki wants them. Both run under the forwarding lock after
+ * at every stub: all four rules. Both run under the forwarding lock after
  * waiting answers are sent, and skip stubs whose answers are still waiting.
- * Suspended and buried stubs are left alone.
+ * Suspended and buried stubs are checked like any other: never due in Anki.
  *
  * Bunpro's review queue is read in a quick check (once a minute across tabs):
  * if it changed, the items due on Bunpro whose stubs aren't due in Anki are
@@ -189,17 +188,17 @@ async function sync(
             sync(link, { ...options, only }, report),
         );
     const counted = full && only === undefined;
-    const active = `mid:${link.noteTypeId} -is:suspended -is:buried`;
+    const noteType = `mid:${link.noteTypeId}`;
     const due = new Set(
-        await anki<number[]>("findCards", { query: `${active} is:due` }),
+        await anki<number[]>("findCards", { query: `${noteType} is:due` }),
     );
     // New stubs too: one reset in Anki resets its item on Bunpro (event 4).
     const cards = await anki<number[]>("findCards", {
         query: only
-            ? `${active} (${only.map((id) => `"ReviewId:${id}"`).join(" OR ")})`
+            ? `${noteType} (${only.map((id) => `"ReviewId:${id}"`).join(" OR ")})`
             : full
-              ? active
-              : `${active} (is:due OR is:new)`,
+              ? noteType
+              : `${noteType} (is:due OR is:new)`,
     });
     // Recorded once Anki answered: a run cut short by a page load doesn't count.
     lastSyncRunAt.save(now);
@@ -232,7 +231,7 @@ async function sync(
         full ? ankiDay().catch(() => null) : null,
     ]);
     // Only a card with history can have been reset by the user.
-    const newCards = stubs.filter((s) => s.queue === 0).map((s) => s.cardId);
+    const newCards = stubs.filter((s) => s.cardType === 0).map((s) => s.cardId);
     const scheduled =
         newCards.length > 0
             ? await cardsWithReviews(newCards)
@@ -281,7 +280,6 @@ async function sync(
                 dueInAnki: due.has(stub.cardId),
                 hasHistory: scheduled.has(stub.cardId),
                 now,
-                full,
                 today,
             });
             if (plan.kind === "problem") {

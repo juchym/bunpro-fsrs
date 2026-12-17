@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Suspended and buried items are now kept from being due on Bunpro too, like any item
+  that isn't due in Anki. An item in a (re)learning step in Anki isn't moved on Bunpro
+  until Anki's step is due. The 70-minute look-ahead is gone: the review queue watch
+  moves an item within a minute of Bunpro releasing it.
 - Actions on Bunpro's page (reset, set stage) are followed at once: the bridged items
   they change are checked against Anki right away, instead of at the hourly full check.
 - Changes made elsewhere (another device or browser: reset, master, set stage, add
