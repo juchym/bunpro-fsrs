@@ -98,6 +98,7 @@ async function page(
         clearTimeout,
         CustomEvent,
         Event,
+        Date,
         Request,
         URL,
         console,
@@ -639,6 +640,61 @@ describe("the page's own reads of items", () => {
         expect(reads).toEqual([]);
         expect(other.reads).toEqual([]);
         expect(error).toHaveBeenCalledTimes(2);
+    });
+
+    describe("after the script's own focus nudge", () => {
+        const nudge = (answers: { refreshDueCounts: () => void }) => {
+            answers.refreshDueCounts();
+        };
+
+        it("are not checked within the window, but still reach the panel", async () => {
+            const { win, reads, answers } = await page(() =>
+                reply({ id: "1", complete: true }),
+            );
+            const changes: boolean[] = [];
+            const stop = answers.watchPageChanges(() => changes.push(true));
+            nudge(answers);
+            vi.setSystemTime(NOW + 1999);
+            await win.fetch(READ, post());
+            await settle();
+            expect(reads).toEqual([]);
+            expect(changes).toEqual([true]);
+            stop();
+        });
+
+        it("are checked once the window has passed", async () => {
+            const { win, reads, answers } = await page(() =>
+                reply({ id: "1", complete: true }),
+            );
+            nudge(answers);
+            vi.setSystemTime(NOW + 2001);
+            await win.fetch(READ, post());
+            await settle();
+            expect(reads).toEqual([[1]]);
+        });
+
+        it("are skipped after the second nudge too", async () => {
+            vi.useFakeTimers({ toFake: ["Date", "setTimeout"], now: NOW });
+            const { win, reads, answers } = await page(() =>
+                reply({ id: "1", complete: true }),
+            );
+            nudge(answers);
+            vi.advanceTimersByTime(5500);
+            vi.setSystemTime(NOW + 5500 + 1000);
+            await win.fetch(READ, post());
+            await vi.advanceTimersByTimeAsync(0);
+            expect(reads).toEqual([]);
+        });
+
+        it("don't hide a real focus", async () => {
+            const { win, reads } = await page(() =>
+                reply({ id: "1", complete: true }),
+            );
+            win.dispatchEvent(new Event("focus"));
+            await win.fetch(READ, post());
+            await settle();
+            expect(reads).toEqual([[1]]);
+        });
     });
 
     it("logs a page read event it can't read", async () => {

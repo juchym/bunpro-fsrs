@@ -298,7 +298,11 @@ describe("an item changed on Bunpro's page", () => {
     const action = (body: object) =>
         tell("bunpro-fsrs:review-action", { body: JSON.stringify(body) });
     const read = (reviewIds: number[], reviewables: unknown[][] = []) =>
-        tell("bunpro-fsrs:reviews-read", { reviewIds, reviewables });
+        tell("bunpro-fsrs:reviews-read", {
+            reviewIds,
+            reviewables,
+            nudged: false,
+        });
 
     it("reloads when an action names its review", async () => {
         await show(1, { stubbed: false });
@@ -368,7 +372,7 @@ describe("an item changed on Bunpro's page", () => {
         );
         await new Promise((resolve) => setTimeout(resolve, 20));
         expect(text()).toContain("Bridge gp1 to Anki");
-        expect(text()).not.toContain("changed on Bunpro");
+        expect(text()).not.toContain("Changed on Bunpro");
     });
 
     it("keeps confirming, with the new plan, when the page changed the stage", async () => {
@@ -376,7 +380,9 @@ describe("an item changed on Bunpro's page", () => {
         await click("Bridge to Anki");
         review(1).streak = 3;
         action({ action_type: "set_streak", review_ids: [review(1).id] });
-        await screen.findByText(/changed on Bunpro since this panel opened/);
+        await screen.findByText(
+            "Changed on Bunpro since you opened this: stage 5 → 3. Check the new plan below.",
+        );
         expect(text()).toContain("Bridge gp1 to Anki");
         expect(text()).toContain("stage 3");
     });
@@ -451,10 +457,13 @@ describe("bridging reads the item again", () => {
     it("asks again when the stage changed, then creates from the new plan", async () => {
         await show(1, { stubbed: false });
         await click("Bridge to Anki");
-        expect(text()).not.toContain("changed on Bunpro");
+        expect(text()).not.toContain("Changed on Bunpro");
         review(1).streak = 3;
         await click("Create stub");
-        await screen.findByText(/changed on Bunpro since this panel opened/);
+        const note = await screen.findByText(
+            /Changed on Bunpro since you opened this: stage 5 → 3/,
+        );
+        expect(note.className).toBe("note");
         expect(text()).toContain("stage 3");
         expect(world().stubs.has(100)).toBe(false);
         await click("Create stub");
@@ -467,7 +476,9 @@ describe("bridging reads the item again", () => {
         await click("Bridge to Anki");
         review(1).next = NOW + 5 * D;
         await click("Create stub");
-        await screen.findByText(/changed on Bunpro since this panel opened/);
+        await screen.findByText(
+            "Changed on Bunpro since you opened this: its next review moved. Check the new plan below.",
+        );
         expect(world().stubs.has(100)).toBe(false);
         expect(text()).toContain("due in 5 d");
     });

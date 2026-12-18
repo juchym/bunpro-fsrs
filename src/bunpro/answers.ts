@@ -43,13 +43,21 @@ const HYDRATED_EVENT = "bunpro-fsrs:reviews-read";
 const REFRESH_EVENT = "bunpro-fsrs:refresh-due";
 /** Bunpro re-fetches its due counts on focus at most once per 5 s (SWR's focusThrottleInterval). */
 const FOCUS_THROTTLE_MS = 5000;
+/** A page read this soon after our own focus nudge is taken to be its effect. */
+const NUDGE_WINDOW_MS = 2000;
 
 /** Runs in the page. Plain JavaScript source with no imports. */
 const PAGE_HOOK = `(() => {
     if (window.__bunproFsrsHook) return;
     window.__bunproFsrsHook = true;
+    // When the script last fired a focus itself. A real focus (the user coming
+    // back to the tab) never sets it, so the script can tell the two apart.
+    let nudgedAt = -Infinity;
     // Bunpro re-fetches its due counts (review button, badge) on window focus.
-    document.addEventListener(${JSON.stringify(REFRESH_EVENT)}, () => window.dispatchEvent(new Event("focus")));
+    document.addEventListener(${JSON.stringify(REFRESH_EVENT)}, () => {
+        nudgedAt = Date.now();
+        window.dispatchEvent(new Event("focus"));
+    });
     const pageFetch = window.fetch;
     const ANSWER = /^https:\\/\\/api\\.bunpro\\.jp\\/api\\/frontend\\/reviews\\/(\\d+)\\/update(?:\\?|$)/;
     const LESSON = /^https:\\/\\/api\\.bunpro\\.jp\\/api\\/frontend\\/learn\\/quiz(?:\\?|$)/;
@@ -90,10 +98,11 @@ const PAGE_HOOK = `(() => {
         document.dispatchEvent(new CustomEvent(${JSON.stringify(PENDING_EVENT)}, { detail: JSON.stringify(reviews) }));
     };
     // The reviews in the page's own read of items, and the items it asked for.
-    const reportHydrated = async (response, body) => {
+    // nudged: the read followed our own focus nudge, not the user's doing.
+    const reportHydrated = async (response, body, nudged) => {
         const data = await response.clone().json();
         const reviewIds = data.data.map((entry) => Number(entry.id));
-        send(${JSON.stringify(HYDRATED_EVENT)}, { reviewIds, reviewables: JSON.parse(body).reviewables });
+        send(${JSON.stringify(HYDRATED_EVENT)}, { reviewIds, reviewables: JSON.parse(body).reviewables, nudged });
     };
     const send = (event, detail) => {
         try {
@@ -117,6 +126,7 @@ const PAGE_HOOK = `(() => {
         send(${JSON.stringify(START_EVENT)}, { token, reviewId });
     });
     window.fetch = async function (input, init) {
+        const nudged = Date.now() - nudgedAt <= ${NUDGE_WINDOW_MS};
         let url = "";
         let verb = "GET";
         let token = null;
@@ -143,7 +153,7 @@ const PAGE_HOOK = `(() => {
                 reportLessons(response).catch((error) => console.error("[bunpro-fsrs] lesson hook", error));
             }
             if (HYDRATE.test(url) && response.ok && verb === "POST" && init && typeof init.body === "string") {
-                reportHydrated(response, init.body).catch((error) => console.error("[bunpro-fsrs] hydrate hook", error));
+                reportHydrated(response, init.body, nudged).catch((error) => console.error("[bunpro-fsrs] hydrate hook", error));
             }
             if (PENDING.test(url) && response.ok && verb === "GET") {
                 reportPending(response).catch((error) => console.error("[bunpro-fsrs] pending reviews hook", error));
@@ -173,6 +183,7 @@ const Reviewables = z.array(z.array(z.union([z.string(), z.number()])));
 const HydratedDetail = z.object({
     reviewIds: z.array(z.number()),
     reviewables: Reviewables,
+    nudged: z.boolean(),
 });
 const ActionDetail = z.object({ body: z.string() });
 const ActionBody = z.object({
@@ -249,12 +260,18 @@ export function watchReviewActions(
  * item page opens or the tab regains focus), reported by the page hook: the
  * IDs of the reviews in the reply, removed ones too. Like the changes above,
  * the script's own reads never come back here: they go out through
- * GM_xmlhttpRequest, not the page's fetch.
+ * GM_xmlhttpRequest, not the page's fetch. Reads that follow the script's own
+ * focus nudge (refreshDueCounts) are left out: they only echo its last write.
  */
 export function watchPageReads(onRead: (reviewIds: number[]) => void): void {
-    listen(HYDRATED_EVENT, HydratedDetail, "a page read", ({ reviewIds }) => {
-        if (reviewIds.length) onRead(reviewIds);
-    });
+    listen(
+        HYDRATED_EVENT,
+        HydratedDetail,
+        "a page read",
+        ({ reviewIds, nudged }) => {
+            if (reviewIds.length && !nudged) onRead(reviewIds);
+        },
+    );
 }
 
 export interface PageChange {
@@ -264,7 +281,8 @@ export interface PageChange {
 
 /**
  * Everything the page changed or re-read about reviews (an action or a read),
- * for the item panel: the review IDs and the items it names. Returns a function
+ * for the item panel: the review IDs and the items it names. Reads after the
+ * script's own nudge count too, so the panel follows its move. Returns a function
  * that stops listening.
  */
 export function watchPageChanges(

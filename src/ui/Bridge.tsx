@@ -55,8 +55,8 @@ type State =
           plan: StubPlan;
           deckName: string;
           confirming: boolean;
-          /** The item changed on Bunpro after the panel first read it. */
-          changed: boolean;
+          /** Set if the item changed on Bunpro after the panel first read it: the stage it had. */
+          changed: { streak: number } | null;
       }
     | { kind: "creating"; item: Item }
     | { kind: "unbridging" };
@@ -98,7 +98,11 @@ function keepView(current: State, fresh: State): State {
         return current;
     if (current.kind === "ready" && fresh.kind === "ready")
         return differs(current.review, fresh.review)
-            ? { ...fresh, confirming: current.confirming, changed: true }
+            ? {
+                  ...fresh,
+                  confirming: current.confirming,
+                  changed: { streak: current.review.streak },
+              }
             : current;
     if (
         current.kind === "bridged" &&
@@ -113,7 +117,7 @@ export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
     const [state, setState] = useState<State>({ kind: "loading" });
 
     const read = useCallback(
-        (changed: boolean, keep = false) => {
+        (was: ReviewState | null, keep = false) => {
             const link = loadLink();
             if (!link) {
                 setState({ kind: "unlinked" });
@@ -171,8 +175,8 @@ export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
                     review,
                     plan,
                     deckName,
-                    confirming: changed,
-                    changed,
+                    confirming: was !== null,
+                    changed: was && { streak: was.streak },
                 });
             })().catch((error: unknown) =>
                 setState({ kind: "error", message: String(error) }),
@@ -180,7 +184,7 @@ export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
         },
         [type, slug],
     );
-    const load = useCallback(() => read(false), [read]);
+    const load = useCallback(() => read(null), [read]);
     useEffect(load, [load]);
     // The page's own changes and reads of the item: a stage set on the page
     // isn't followed by anything else that would refresh this.
@@ -192,7 +196,7 @@ export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
     useEffect(
         () =>
             watchPageChanges((change) => {
-                if (follows(shownRef.current, change)) read(false, true);
+                if (follows(shownRef.current, change)) read(null, true);
             }),
         [read],
     );
@@ -210,7 +214,7 @@ export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
         fetchReview(s.item)
             .then((fresh) => {
                 if (!fresh || differs(fresh, s.review)) {
-                    read(fresh !== null);
+                    read(fresh && s.review);
                     return undefined;
                 }
                 return createStub(link, s).then(() => load());
@@ -449,6 +453,15 @@ function Confirm({
                 </>
             }
         >
+            {state.changed && (
+                <p class="note">
+                    Changed on Bunpro since you opened this:{" "}
+                    {state.changed.streak === review.streak
+                        ? "its next review moved"
+                        : `stage ${state.changed.streak} → ${review.streak}`}
+                    . Check the new plan below.
+                </p>
+            )}
             <table>
                 <tbody>
                     <BunproRow review={review} />
@@ -473,12 +486,6 @@ function Confirm({
             {plan.mastered && (
                 <p class="hint">
                     Mastered on Bunpro: it comes back in {plan.ivl} days.
-                </p>
-            )}
-            {state.changed && (
-                <p class="hint">
-                    The item changed on Bunpro since this panel opened: this is
-                    the new plan.
                 </p>
             )}
             <p class="hint">

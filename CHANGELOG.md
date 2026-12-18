@@ -4,7 +4,7 @@
 
 - Bridging an item reads it from Bunpro again first: a stage changed on the page or
   elsewhere since the panel opened is no longer bridged from the old one (you are asked
-  to confirm the new plan). The panel follows changes made on Bunpro's page, and opening
+  to confirm the new plan, with a note of what changed). The panel follows changes made on Bunpro's page, and opening
   or returning to an item's page checks its bridged item against Anki at once.
 - The Bunpro stage now follows Anki's interval: the lowest stage at least as long, and
   Master past 176 days. If the bridge stops, Bunpro schedules items about as Anki would.

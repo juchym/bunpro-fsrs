@@ -382,7 +382,7 @@ describe("start-up", () => {
     });
 
     /** The page's own read of items 71 and 72 (one without a stub) reaches the script. */
-    const pageReads = async (reviewIds: number[]) => {
+    const pageReads = async (reviewIds: number[], nudged = false) => {
         Object.defineProperty(document, "readyState", {
             value: "loading",
             configurable: true,
@@ -398,7 +398,11 @@ describe("start-up", () => {
         world().gm.set("queueLastRead", NOW);
         document.dispatchEvent(
             new CustomEvent("bunpro-fsrs:reviews-read", {
-                detail: JSON.stringify({ reviewIds, reviewables: [] }),
+                detail: JSON.stringify({
+                    reviewIds,
+                    reviewables: [],
+                    nudged,
+                }),
             }),
         );
         // Long enough for the check to have run.
@@ -412,6 +416,11 @@ describe("start-up", () => {
         await pageReads([710, 720]);
         expect(world().bunpro).toHaveLength(1);
         expect(world().bunpro[0]).toMatch(/^set 710 /);
+    });
+
+    it("doesn't check items the page read because of the script's own nudge", async () => {
+        await pageReads([710, 720], true);
+        expect(world().bunpro).toEqual([]);
     });
 
     it("asks Bunpro nothing for items the page read that aren't bridged, and doesn't mark the queue changed", async () => {
