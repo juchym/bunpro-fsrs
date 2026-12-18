@@ -8,7 +8,7 @@ import vm from "node:vm";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { resetWorld } from "./fakes/world";
+import { resetWorld, world } from "./fakes/world";
 
 const NOW = new Date(2026, 11, 13, 10, 0).getTime();
 // Every page() adds its listeners to the one document.
@@ -134,6 +134,16 @@ describe("the answer hook", () => {
             { reviewId: 5, correct: true, at: NOW },
             { reviewId: 6, correct: false, at: NOW },
         ]);
+    });
+
+    it("makes the next quick check read the review queue again", async () => {
+        const { win } = await page();
+        world().gm.set("queueLastRead", NOW);
+        await win.fetch(`${API}/reviews/5/update`, {
+            method: "POST",
+            body: JSON.stringify({ correct: true }),
+        });
+        expect(world().gm.get("queueLastRead")).toBe(0);
     });
 
     it("reads the URL from a Request or URL", async () => {
@@ -491,6 +501,13 @@ describe("changes made to reviews on the page", () => {
             }),
         });
         expect(actions).toEqual([[63066856, 7], [5]]);
+    });
+
+    it("makes the next quick check read the review queue again", async () => {
+        const { win } = await page();
+        world().gm.set("queueLastRead", NOW);
+        await win.fetch(ACTION, patch(reset));
+        expect(world().gm.get("queueLastRead")).toBe(0);
     });
 
     it("reports none for a body without review IDs, or that isn't readable", async () => {

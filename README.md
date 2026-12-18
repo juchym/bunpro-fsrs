@@ -124,14 +124,14 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
   doesn't move it; it follows Anki again once the wrap-up is passed.
 - **Timing.** An item due in Anki is due on Bunpro within a minute while a bunpro.jp tab
   is open (background tabs may check less often); until then, other devices show
-  Bunpro's own schedule. An item Bunpro releases before Anki wants it is moved once it is
-  due on Bunpro: within a minute by the queue watch, or at the next full check.
+  Bunpro's own schedule. An item Bunpro releases before Anki wants it is moved within
+  a minute of coming due on Bunpro, also when it comes due just by time passing.
   Actions on Bunpro's page (reset, set stage) are followed at once: a bridged item you
   change there is checked within a second or two. Changes made elsewhere (another device
   or browser) are followed within a minute: the script watches Bunpro's review queue
   (one cheap request a minute across all tabs) and checks the bridged items it finds
   due that Anki doesn't want yet (it lists 500 at most). The hourly full check stays as
-  the backstop, also for items that only become due with time or lie beyond those 500.
+  the backstop, also for items that lie beyond those 500.
 - **Bunpro sets stages, not dates.** The script puts an item at the lowest stage whose
   interval (with your interval modifier) is at least Anki's interval, and at Master past
   176 days. Bunpro's date may then come a little before Anki's due day (with daily

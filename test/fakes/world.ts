@@ -1029,8 +1029,9 @@ function v6(action: string, p: AnkiParams): unknown {
                 return [...w.stubs]
                     .filter(([, s]) => nids.includes(String(s.note)))
                     .map(([c]) => c);
-            // Stubs of items not due in Anki, by type and ID (idleReviewIds).
-            const idle = /^mid:\d+ -is:due \((.+)\)$/.exec(q);
+            // Stubs of items not due in Anki nor in a (re)learning step, by
+            // type and ID (idleReviewIds).
+            const idle = /^mid:\d+ -is:due -is:learn \((.+)\)$/.exec(q);
             if (idle) {
                 const wanted = [
                     ...(idle[1] ?? "").matchAll(
@@ -1041,6 +1042,7 @@ function v6(action: string, p: AnkiParams): unknown {
                     .filter(
                         ([, s]) =>
                             !dueNow([0, s]) &&
+                            ![1, 3].includes(s.cardType) &&
                             wanted.includes(`${s.type}:${s.gp}`),
                     )
                     .map(([c]) => c);

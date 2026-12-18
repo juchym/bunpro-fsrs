@@ -31,10 +31,13 @@
  * waiting answers are sent, and skip stubs whose answers are still waiting.
  * Suspended and buried stubs are checked like any other: never due in Anki.
  *
- * Bunpro's review queue is read in a quick check (once a minute across tabs):
- * if it changed, the items due on Bunpro whose stubs aren't due in Anki are
- * checked like a change made on its page (queueWatch.ts). So a change made on
- * another device is followed within a minute, not at the next full check.
+ * Bunpro's review queue is read in a quick check (once a minute across tabs,
+ * and at once after a change we know of: see queueChanged) and kept. In every
+ * quick check, the items due on Bunpro by the kept queue's times, whose stubs
+ * aren't due in Anki, are checked like a change made on its page
+ * (queueWatch.ts). So a change made on another device, or an item Bunpro
+ * releases before Anki wants it, is followed within a minute, not at the next
+ * full check.
  *
  * A change made on Bunpro's page (reset, set stage) is checked at once, for
  * the reviews it names only, by all four rules as in a full check. That

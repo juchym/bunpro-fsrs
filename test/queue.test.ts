@@ -79,21 +79,25 @@ describe("an item changed elsewhere", () => {
         expect(world().bunpro).toEqual([expect.stringMatching(/^set 4100 /)]);
     });
 
-    it("is left alone when the queue is the same as last time (304), but the quick check still runs", async () => {
+    it("is found when it comes due just by time passing, though Bunpro answers 304", async () => {
         setup([parked(420), parked(421)]);
         review(420).next = NOW + 30e3;
         afterFull();
         await minute();
         expect(world().queueReads).toBe(1);
+        expect(world().searches.filter(isItemSearch)).toEqual([]);
         later(MINUTE);
-        // 420 is due now, but nothing in the queue changed: the full check finds it.
-        // 421 is due in Anki now, which the quick check follows.
+        // 420 is due now, with the queue the same as before (304): the kept
+        // copy says so. 421 is due in Anki now, which the quick check follows.
         stub(421).isDue = true;
         await minute();
         expect(world().queueReads).toBe(2);
-        expect(asked()).toEqual([421]);
-        expect(world().bunpro).toEqual([expect.stringMatching(/^set 4210 /)]);
-        expect(world().searches.filter(isItemSearch)).toEqual([]);
+        expect(asked()).toEqual([420, 421]);
+        expect(world().bunpro).toEqual([
+            expect.stringMatching(/^set 4200 /),
+            expect.stringMatching(/^set 4210 /),
+        ]);
+        expect(nextOf(420)).toBeGreaterThan(Date.now());
     });
 
     it("asks Anki about no item when none is due on Bunpro", async () => {
@@ -111,11 +115,37 @@ describe("an item changed elsewhere", () => {
         await minute();
         expect(world().bunpro).toHaveLength(1);
         const hydrates = world().hydrated.length;
-        later(MINUTE);
+        // Not even a minute later: the kept queue is out of date, so it's read first.
         await minute();
         expect(world().queueReads).toBe(2);
         expect(world().hydrated).toHaveLength(hydrates);
         expect(world().bunpro).toHaveLength(1);
+        later(MINUTE);
+        await minute();
+        expect(world().queueReads).toBe(3);
+        expect(world().hydrated).toHaveLength(hydrates);
+        expect(world().bunpro).toHaveLength(1);
+    });
+
+    it("doesn't make the next quick check read the queue again when the check wrote nothing", async () => {
+        setup([parked(432)]);
+        lowered(432);
+        review(432).misses = 1; // mid-wrap-up: left alone though due on Bunpro
+        afterFull();
+        await minute();
+        expect(world().bunpro).toEqual([]);
+        expect(world().queueReads).toBe(1);
+        await minute();
+        expect(world().queueReads).toBe(1);
+        expect(world().bunpro).toEqual([]);
+    });
+
+    it("makes the next quick check read the queue again after the script resets an item", async () => {
+        setup([{ gp: 434, queue: 0, due: 1, streak: 6, next: NOW + 9 * D }]);
+        afterFull();
+        await minute();
+        expect(review(434).streak).toBe(0);
+        expect(world().gm.get("queueLastRead")).toBe(0);
     });
 
     it("isn't checked when it's due in Anki too: the quick check does that", async () => {
@@ -125,6 +155,21 @@ describe("an item changed elsewhere", () => {
         // Once, by the quick check, not again by the targeted check.
         expect(asked()).toEqual([440]);
         expect(world().bunpro).toEqual([]);
+    });
+
+    it("isn't checked while its stub is in a (re)learning step, which Bunpro keeps due by design", async () => {
+        setup([
+            { ...parked(442), cardType: 3 },
+            { ...parked(443), cardType: 1 },
+            parked(444),
+        ]);
+        lowered(442);
+        lowered(443);
+        lowered(444);
+        afterFull();
+        await minute();
+        expect(asked()).toEqual([444]);
+        expect(world().bunpro).toEqual([expect.stringMatching(/^set 4440 /)]);
     });
 
     it("is checked when its stub is suspended or buried too", async () => {
@@ -214,10 +259,20 @@ describe("a reply in an unknown format", () => {
         await minute();
         expect(world().queueReads).toBe(2);
         expect(warn).toHaveBeenCalledTimes(1);
-        // Unchanged since: not even read again.
-        later(MINUTE);
+        // Never kept: no ETag to send, so it's read in full each time.
+        expect(world().gm.has("queueCache")).toBe(false);
+    });
+
+    it("leaves the kept queue in use", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        setup([parked(472)]);
+        review(472).next = NOW + 30e3;
+        afterFull();
         await minute();
-        expect(warn).toHaveBeenCalledTimes(1);
+        later(MINUTE);
+        world().queueReply = { not: "a queue" };
+        await minute();
+        expect(world().bunpro).toEqual([expect.stringMatching(/^set 4720 /)]);
     });
 
     it("is reported again if it comes back after a good reply", async () => {
@@ -264,7 +319,7 @@ describe("a queue that can't be read", () => {
         world().failPaths.set("/user_stats/review_queue", 500);
         await minute();
         expect(warn).toHaveBeenCalledTimes(2);
-        // Not saved as handled: read again once it works.
+        // Read again once it works.
         later(MINUTE);
         world().failPaths.clear();
         lowered(476);
@@ -274,13 +329,19 @@ describe("a queue that can't be read", () => {
 });
 
 describe("reading the queue", () => {
-    it("is done once a minute by all tabs together", async () => {
+    it("is done once a minute by all tabs together, which all use the queue kept", async () => {
         const other = await load();
         setup([parked(480)]);
+        review(480).next = NOW + 30e3;
         afterFull();
         await minute();
+        expect(world().bunpro).toEqual([]);
+        // 480 comes due: the other tab doesn't read, but sees it in the kept copy.
+        vi.setSystemTime(NOW + 40e3);
         await minute(other);
         expect(world().queueReads).toBe(1);
+        expect(world().bunpro).toEqual([expect.stringMatching(/^set 4800 /)]);
+        vi.setSystemTime(NOW);
         later(MINUTE);
         await minute(other);
         expect(world().queueReads).toBe(2);
@@ -297,19 +358,26 @@ describe("reading the queue", () => {
         expect(world().queueReads).toBe(1);
     });
 
-    it("keeps Bunpro's ETag for other tabs and later page loads", async () => {
+    it("keeps the queue with Bunpro's ETag for other tabs and later page loads", async () => {
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
         setup([parked(482)]);
+        review(482).next = NOW + 30e3;
         afterFull();
         await minute();
-        expect(world().gm.get("queueEtag")).toMatch(/^W\/"/);
+        const kept = world().gm.get("queueCache");
+        expect(kept).toMatchObject({
+            entries: [
+                { type: "GrammarPoint", id: 482, nextReview: NOW + 30e3 },
+            ],
+        });
+        expect(JSON.stringify(kept)).toMatch(/"etag":"W\/\\"/);
         expect(warn).not.toHaveBeenCalled();
+        // A page load later: Bunpro says 304, the kept copy has the item due.
         later(MINUTE);
         const reloaded = await load();
         await minute(reloaded);
         expect(world().queueReads).toBe(2);
-        // Unchanged: nothing asked about, though it would be 200 without the ETag.
-        expect(asked()).toEqual([]);
+        expect(asked()).toEqual([482]);
     });
 
     it("is left out of full, manual and page-action checks", async () => {
@@ -329,7 +397,8 @@ describe("reading the queue", () => {
         await minute();
         expect(warn).toHaveBeenCalled();
         expect(world().bunpro).toEqual([]);
-        expect(world().gm.has("queueEtag")).toBe(false);
+        // The queue is kept though the check failed.
+        expect(world().gm.has("queueCache")).toBe(true);
         world().ankiDown = false;
         later(MINUTE);
         await minute();

@@ -6,6 +6,8 @@
  * Timing; hourly timing untested); lowering makes the item
  * due at once.
  */
+import { queueChanged } from "@/storage";
+
 import { bunproRequest } from "./api";
 import type { ItemRef } from "./items";
 
@@ -18,6 +20,7 @@ export async function setStreak(
         new_streak: stage,
         review_ids: [reviewId],
     });
+    queueChanged();
 }
 
 /**
@@ -36,4 +39,5 @@ export async function resetReview(
         review_ids: [reviewId],
         reviewables: [[item.type, item.id]],
     });
+    queueChanged();
 }

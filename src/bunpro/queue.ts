@@ -1,11 +1,13 @@
 /**
  * Bunpro's review queue (`GET /user_stats/review_queue`): the next 500 items
  * to come due, soonest first, with no review IDs. Bunpro gives it an ETag and
- * answers 304 while nothing in it changed, so asking often is cheap. Never
+ * answers 304 while nothing in it changed, so asking often is cheap. It doesn't
+ * change as items come due with time, so the times in a kept copy tell what is
+ * due now. Never
  * `GET /reviews/quiz_index`: each of those opens a review session.
  */
 import * as z from "@/schema";
-import { queueEtag } from "@/storage";
+import { queueCache } from "@/storage";
 
 import { bunproRequestIfChanged } from "./api";
 
@@ -31,33 +33,26 @@ export interface QueueEntry {
     nextReview: number;
 }
 
-export type QueueRead =
-    | { changed: false }
-    | {
-          changed: true;
-          /** Null if Bunpro's reply doesn't have the format we know. */
-          entries: QueueEntry[] | null;
-          /** To keep with `queueEtag` once the change has been dealt with. */
-          etag: string | null;
-      };
-
-/** The queue if it changed since the last one handled (see `queueEtag`). */
-export async function readReviewQueue(): Promise<QueueRead> {
+/**
+ * The queue, from Bunpro if it changed since the copy kept with its ETag (see
+ * `queueCache`), else that copy. A new one is kept at once. An empty copy has
+ * no ETag, so Bunpro always answers 200 to it.
+ */
+export async function readReviewQueue(): Promise<QueueEntry[]> {
+    const cached = queueCache.load();
     const reply = await bunproRequestIfChanged(
         "/user_stats/review_queue",
-        queueEtag.load(),
+        cached.etag,
     );
-    if (!reply) return { changed: false };
+    if (!reply) return cached.entries;
     const parsed = Queue.safeParse(reply.body);
-    return {
-        changed: true,
-        etag: reply.etag,
-        entries: parsed.success
-            ? parsed.data.map((entry) => ({
-                  type: entry.reviewable.data.attributes.type_pascal,
-                  id: entry.reviewable.data.attributes.id,
-                  nextReview: Date.parse(entry.next_review),
-              }))
-            : null,
-    };
+    if (!parsed.success)
+        throw new Error("its reply doesn't have the format we know");
+    const entries = parsed.data.map((entry) => ({
+        type: entry.reviewable.data.attributes.type_pascal,
+        id: entry.reviewable.data.attributes.id,
+        nextReview: Date.parse(entry.next_review),
+    }));
+    queueCache.save({ etag: reply.etag, entries });
+    return entries;
 }

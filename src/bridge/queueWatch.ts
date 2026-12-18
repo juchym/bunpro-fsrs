@@ -1,23 +1,29 @@
 /**
- * Watching Bunpro's review queue, so a change made on another device is
- * followed within a minute instead of at the hourly full check. A quick check
- * only asks Bunpro about stubs due in Anki, so it can't see an item that is due
- * on Bunpro but not in Anki (reset, mastered, a stage set, or added again
- * elsewhere). The queue says which items are due there; those with a stub that
- * Anki doesn't want yet are checked like a change made on Bunpro's page.
+ * Watching Bunpro's review queue, so what Bunpro has due and what Anki has due
+ * are compared every minute. A quick check only asks Bunpro about stubs due in
+ * Anki, so it can't see an item that is due on Bunpro but not in Anki: one
+ * changed elsewhere (reset, mastered, a stage set, or added again), or one that
+ * Bunpro releases before Anki wants it (3 AM with daily timing, before Anki's
+ * 4 AM). The items in the queue whose time has come and whose stubs Anki
+ * doesn't have due are checked like a change made on Bunpro's page.
+ *
+ * Bunpro answers 304 while the queue is unchanged, and it doesn't change as an
+ * item comes due with time. So the queue is kept with its ETag (readReviewQueue)
+ * and the due items are taken from the kept copy by the clock, in every quick
+ * check, without asking Bunpro again. The copy is read again once a minute, and
+ * at once when we know the queue changed (queueChanged in storage.ts: the
+ * script moved an item, the page did, or an answer was given here), so the same
+ * items aren't checked again from a stale copy. Items that stay due on Bunpro
+ * by design (mid wrap-up) change nothing, and cost no extra read.
  *
  * The queue lists 500 items at most; any due beyond that are left to the hourly
  * full check, which looks at everything.
- *
- * Counting due items isn't enough: changes can cancel out (reset one item and
- * master another). Bunpro's ETag for the queue says whether anything in it
- * changed, which a count can't.
  */
 import { idleReviewIds } from "@/anki/stubs";
 import { readReviewQueue, type QueueEntry } from "@/bunpro/queue";
 import { isReviewableType } from "@/bunpro/reviews";
 import type { ItemRef } from "@/bunpro/items";
-import { type AnkiLink, lastQueueReadAt, queueEtag } from "@/storage";
+import { type AnkiLink, lastQueueReadAt, queueCache } from "@/storage";
 import { messageOf } from "@/util";
 
 /**
@@ -37,36 +43,31 @@ function report(problem: string | null): void {
 }
 
 /**
- * Reads the queue if no tab did in the last minute, and has `check` run the
- * stubs of what changed in it. Bunpro's ETag is kept only after `check` got
- * through, so a failed one (Anki not running) is tried again by the next read.
+ * Reads the queue if no tab did in the last minute, then has `check` run the
+ * stubs of the items due on Bunpro by the kept copy that Anki doesn't have due.
  * A queue that can't be read (Bunpro down, the route gone, a format we don't
- * know) is reported once and skipped: the quick check goes on, and the hourly
- * full check is the backstop.
+ * know) is reported once, and the kept copy is used: the hourly full check is
+ * the backstop. Nothing else is remembered, so a `check` that fails (Anki not
+ * running) is tried again by the next quick check.
  */
 export async function watchQueue(
     link: AnkiLink,
     now: number,
     check: (reviewIds: number[]) => Promise<void>,
 ): Promise<void> {
-    if (now - lastQueueReadAt.load() < READ_EVERY_MS) return;
-    lastQueueReadAt.save(now);
-    let read;
-    try {
-        read = await readReviewQueue();
-    } catch (error) {
-        report(`couldn't read Bunpro's review queue: ${messageOf(error)}`);
-        return;
+    let entries = queueCache.load().entries;
+    if (now - lastQueueReadAt.load() >= READ_EVERY_MS) {
+        lastQueueReadAt.save(now);
+        try {
+            entries = await readReviewQueue();
+            report(null);
+        } catch (error) {
+            report(`couldn't read Bunpro's review queue: ${messageOf(error)}`);
+        }
     }
-    if (!read.changed) return;
-    if (read.entries === null) {
-        report("Bunpro's review queue has an unexpected format");
-    } else {
-        report(null);
-        const only = await idleReviewIds(link, dueItems(read.entries, now));
-        if (only.length > 0) await check(only);
-    }
-    queueEtag.save(read.etag);
+    const only = await idleReviewIds(link, dueItems(entries, now));
+    if (only.length === 0) return;
+    await check(only);
 }
 
 const dueItems = (entries: QueueEntry[], now: number): ItemRef[] =>

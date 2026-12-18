@@ -450,8 +450,32 @@ export const lastSyncRunAt = stored("syncLastRun", z.number(), 0);
 export const lastFullSyncAt = stored("syncLastFull", z.number(), 0);
 /** When Bunpro's review queue was last read (any tab): one read a minute. */
 export const lastQueueReadAt = stored("queueLastRead", z.number(), 0);
-/** The ETag of the review queue as last handled; Bunpro answers 304 while it's unchanged. */
-export const queueEtag = stored("queueEtag", z.nullable(z.string()), null);
+/**
+ * Makes the next quick check read Bunpro's review queue: call it once Bunpro
+ * took a change that moves items in it (the script's own, one made on the page,
+ * an answer given here), as the kept copy is out of date.
+ */
+export const queueChanged = (): void => lastQueueReadAt.save(0);
+/**
+ * Bunpro's review queue as last read, with its ETag: Bunpro answers 304 while
+ * the queue is unchanged, which means "use this copy". Saved together so they
+ * can't get out of step.
+ */
+export const queueCache = stored(
+    "queueCache",
+    z.object({
+        etag: z.nullable(z.string()),
+        entries: z.array(
+            z.object({
+                type: z.string(),
+                id: z.number(),
+                /** ms since epoch. */
+                nextReview: z.number(),
+            }),
+        ),
+    }),
+    { etag: null, entries: [] },
+);
 /** Problems automatic syncs already reported ("reviewId:kind"), so each shows once. */
 export const reportedProblems = stored<string[]>(
     "syncWarned",

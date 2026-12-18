@@ -19,6 +19,7 @@
  * which crosses the boundary in every userscript manager.
  */
 import * as z from "@/schema";
+import { queueChanged } from "@/storage";
 import { readReview, ReviewRecord, type ReviewState } from "./items";
 import { pageHead } from "@/util";
 
@@ -210,9 +211,10 @@ export function watchPendingReviews(
 export function watchReviewActions(
     onAction: (reviewIds: number[] | null) => void,
 ): void {
-    listen(ACTION_EVENT, ActionDetail, "a review action", ({ body }) =>
-        onAction(reviewIdsOf(body)),
-    );
+    listen(ACTION_EVENT, ActionDetail, "a review action", ({ body }) => {
+        queueChanged();
+        onAction(reviewIdsOf(body));
+    });
 }
 
 function reviewIdsOf(body: string): number[] | null {
@@ -293,6 +295,8 @@ export function watchAnswers(handlers: AnswerHandlers): void {
     );
     listen(EVENT, Detail, "an answer", (detail) => {
         const body = AnswerBody.parse(JSON.parse(detail.body));
+        // It moves the item's next review.
+        queueChanged();
         handlers.answer({
             reviewId: detail.reviewId,
             token: detail.token,

@@ -338,7 +338,9 @@ const ITEMS_PER_SEARCH = 50;
 
 /**
  * The review IDs of these items' stubs that aren't due in Anki (suspended
- * and buried ones aren't, so they're included).
+ * and buried ones aren't, so they're included). Not those in a (re)learning
+ * step: Bunpro keeps them due until Anki's step is, so they'd be looked at
+ * every minute for nothing.
  */
 export async function idleReviewIds(
     link: AnkiLink,
@@ -350,7 +352,7 @@ export async function idleReviewIds(
             .map((i) => `("ReviewableType:${i.type}" "ReviewableId:${i.id}")`)
             .join(" OR ");
         const cards = await anki<number[]>("findCards", {
-            query: `mid:${link.noteTypeId} -is:due (${pairs})`,
+            query: `mid:${link.noteTypeId} -is:due -is:learn (${pairs})`,
         });
         for (const stub of await readStubs(cards)) ids.push(stub.reviewId);
     }
