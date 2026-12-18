@@ -1,5 +1,11 @@
 /** The "Bridge to Anki" button on Bunpro item pages. */
-import { useCallback, useEffect, useState } from "preact/hooks";
+import {
+    useCallback,
+    useEffect,
+    useLayoutEffect,
+    useRef,
+    useState,
+} from "preact/hooks";
 
 import {
     ankiDay,
@@ -13,9 +19,11 @@ import {
     type StubStatus,
     stubStatus,
 } from "@/anki/stubs";
+import { type PageChange, watchPageChanges } from "@/bunpro/answers";
 import {
     fetchReview,
     fetchItem,
+    itemKey,
     type Item,
     type ReviewState,
 } from "@/bunpro/items";
@@ -47,73 +55,147 @@ type State =
           plan: StubPlan;
           deckName: string;
           confirming: boolean;
+          /** The item changed on Bunpro after the panel first read it. */
+          changed: boolean;
       }
     | { kind: "creating"; item: Item }
     | { kind: "unbridging" };
 
+const differs = (a: ReviewState, b: ReviewState) =>
+    a.streak !== b.streak || a.nextReview !== b.nextReview;
+
+/** Whether a change on the page concerns the item shown (not while creating, or on an error). */
+function follows(state: State, change: PageChange): boolean {
+    if (
+        state.kind !== "ready" &&
+        state.kind !== "bridged" &&
+        state.kind !== "not-in-reviews"
+    )
+        return false;
+    const reviewIds =
+        state.kind === "ready"
+            ? [state.review.id]
+            : state.kind === "bridged"
+              ? [
+                    state.stub.reviewId,
+                    ...(state.review ? [state.review.id] : []),
+                ]
+              : [];
+    return (
+        change.items.some((i) => itemKey(i) === itemKey(state.item)) ||
+        reviewIds.some((id) => change.reviewIds.includes(id))
+    );
+}
+
+/**
+ * What a reload caused by a change on the page shows: the view the user is in
+ * stays, with the fresh data, unless the kind of state changed. Nothing
+ * replaces a stub being created or deleted.
+ */
+function keepView(current: State, fresh: State): State {
+    // Those paths reload by themselves when they finish.
+    if (current.kind === "creating" || current.kind === "unbridging")
+        return current;
+    if (current.kind === "ready" && fresh.kind === "ready")
+        return differs(current.review, fresh.review)
+            ? { ...fresh, confirming: current.confirming, changed: true }
+            : current;
+    if (
+        current.kind === "bridged" &&
+        fresh.kind === "bridged" &&
+        current.stub.reviewId === fresh.stub.reviewId
+    )
+        return { ...fresh, view: current.view };
+    return fresh;
+}
+
 export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
     const [state, setState] = useState<State>({ kind: "loading" });
 
-    const load = useCallback(() => {
-        const link = loadLink();
-        if (!link) {
-            setState({ kind: "unlinked" });
-            return;
-        }
-        setState({ kind: "loading" });
-        (async () => {
-            // Independent requests in parallel: each AnkiConnect request costs
-            // 150–250 ms through Tampermonkey.
-            const mismatch = await accountMismatch(link);
-            if (mismatch) {
-                setState({ kind: "error", message: mismatch });
+    const read = useCallback(
+        (changed: boolean, keep = false) => {
+            const link = loadLink();
+            if (!link) {
+                setState({ kind: "unlinked" });
                 return;
             }
-            const presetP = readLinkedPreset(link);
-            // Looked up while Bunpro is asked; awaited (and its error shown) below.
-            const todayP = ankiDay();
-            todayP.catch(() => undefined);
-            const item = await fetchItem(type, slug);
-            const [stub, review, { deckName, config }] = await Promise.all([
-                findStub(link, item),
-                fetchReview(item),
-                presetP,
-            ]);
-            if (stub) {
-                const status = await stubStatus(stub, config);
-                setState({
-                    kind: "bridged",
-                    item,
-                    stub,
+            // A reload for a change on the page leaves the view in place.
+            const show = (fresh: State) =>
+                setState((current) =>
+                    keep ? keepView(current, fresh) : fresh,
+                );
+            if (!keep) setState({ kind: "loading" });
+            (async () => {
+                // Independent requests in parallel: each AnkiConnect request costs
+                // 150–250 ms through Tampermonkey.
+                const mismatch = await accountMismatch(link);
+                if (mismatch) {
+                    setState({ kind: "error", message: mismatch });
+                    return;
+                }
+                const presetP = readLinkedPreset(link);
+                // Looked up while Bunpro is asked; awaited (and its error shown) below.
+                const todayP = ankiDay();
+                todayP.catch(() => undefined);
+                const item = await fetchItem(type, slug);
+                const [stub, review, { deckName, config }] = await Promise.all([
+                    findStub(link, item),
+                    fetchReview(item),
+                    presetP,
+                ]);
+                if (stub) {
+                    const status = await stubStatus(stub, config);
+                    show({
+                        kind: "bridged",
+                        item,
+                        stub,
+                        review,
+                        status,
+                        view: "button",
+                    });
+                    return;
+                }
+                if (!review) {
+                    show({ kind: "not-in-reviews", item });
+                    return;
+                }
+                const plan = planStub(
                     review,
-                    status,
-                    view: "button",
+                    config,
+                    await todayP,
+                    await intervalModifier(item.type),
+                );
+                show({
+                    kind: "ready",
+                    item,
+                    review,
+                    plan,
+                    deckName,
+                    confirming: changed,
+                    changed,
                 });
-                return;
-            }
-            if (!review) {
-                setState({ kind: "not-in-reviews", item });
-                return;
-            }
-            const plan = planStub(
-                review,
-                config,
-                await todayP,
-                await intervalModifier(item.type),
+            })().catch((error: unknown) =>
+                setState({ kind: "error", message: String(error) }),
             );
-            setState({
-                kind: "ready",
-                item,
-                review,
-                plan,
-                deckName,
-                confirming: false,
-            });
-        })().catch((error: unknown) =>
-            setState({ kind: "error", message: String(error) }),
-        );
-    }, [type, slug]);
+        },
+        [type, slug],
+    );
+    const load = useCallback(() => read(false), [read]);
     useEffect(load, [load]);
+    // The page's own changes and reads of the item: a stage set on the page
+    // isn't followed by anything else that would refresh this.
+    // Reads the latest state, so an event right after a render isn't judged by the one before.
+    const shownRef = useRef(state);
+    useLayoutEffect(() => {
+        shownRef.current = state;
+    }, [state]);
+    useEffect(
+        () =>
+            watchPageChanges((change) => {
+                if (follows(shownRef.current, change)) read(false, true);
+            }),
+        [read],
+    );
     // Setting up (or linking another deck) in Settings changes what this shows.
     useEffect(() => onLinkChanged(load), [load]);
 
@@ -124,11 +206,18 @@ export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
             return;
         }
         setState({ kind: "creating", item: s.item });
-        createStub(link, s).then(
-            () => load(),
-            (error: unknown) =>
+        // The plan may be from before a stage was set on the page or elsewhere.
+        fetchReview(s.item)
+            .then((fresh) => {
+                if (!fresh || differs(fresh, s.review)) {
+                    read(fresh !== null);
+                    return undefined;
+                }
+                return createStub(link, s).then(() => load());
+            })
+            .catch((error: unknown) =>
                 setState({ kind: "error", message: String(error) }),
-        );
+            );
     };
 
     const unbridge = (stub: Stub) => {
@@ -384,6 +473,12 @@ function Confirm({
             {plan.mastered && (
                 <p class="hint">
                     Mastered on Bunpro: it comes back in {plan.ivl} days.
+                </p>
+            )}
+            {state.changed && (
+                <p class="hint">
+                    The item changed on Bunpro since this panel opened: this is
+                    the new plan.
                 </p>
             )}
             <p class="hint">

@@ -8,6 +8,7 @@ import { rememberLessons } from "./bridge/autoBridge";
 import {
     watchAnswers,
     watchLessons,
+    watchPageReads,
     watchPendingReviews,
     watchReviewActions,
 } from "./bunpro/answers";
@@ -25,6 +26,8 @@ function start() {
         failed: endInflight,
     });
     watchReviewActions((reviewIds) => void syncAfterAction(reviewIds));
+    // A read changes nothing, so the queue isn't marked as changed.
+    watchPageReads((reviewIds) => void syncAfterAction(reviewIds));
     watchPendingReviews((reviews) => {
         const seen = Date.now();
         // Read now, not at start: another tab may have changed it.

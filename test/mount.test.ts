@@ -381,6 +381,45 @@ describe("start-up", () => {
         await afterAnswers(async () => {});
     });
 
+    /** The page's own read of items 71 and 72 (one without a stub) reaches the script. */
+    const pageReads = async (reviewIds: number[]) => {
+        Object.defineProperty(document, "readyState", {
+            value: "loading",
+            configurable: true,
+        });
+        setup([
+            { gp: 71, due: DAY0 + 3, next: NOW - 3600e3 },
+            { gp: 72, due: DAY0 + 3, next: NOW - 3600e3 },
+        ]);
+        world().stubs.delete(7200);
+        const storage = await import("@/storage");
+        storage.saveLink(LINK, { quiet: true });
+        await import("@/main");
+        world().gm.set("queueLastRead", NOW);
+        document.dispatchEvent(
+            new CustomEvent("bunpro-fsrs:reviews-read", {
+                detail: JSON.stringify({ reviewIds, reviewables: [] }),
+            }),
+        );
+        // Long enough for the check to have run.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        Reflect.deleteProperty(document, "readyState");
+        const { afterAnswers } = await import("@/bridge/forward");
+        await afterAnswers(async () => {});
+    };
+
+    it("checks the bridged items the page read", async () => {
+        await pageReads([710, 720]);
+        expect(world().bunpro).toHaveLength(1);
+        expect(world().bunpro[0]).toMatch(/^set 710 /);
+    });
+
+    it("asks Bunpro nothing for items the page read that aren't bridged, and doesn't mark the queue changed", async () => {
+        await pageReads([720]);
+        expect(world().bunpro).toEqual([]);
+        expect(world().gm.get("queueLastRead")).toBe(NOW);
+    });
+
     it("waits for the page when it starts early", async () => {
         vi.useFakeTimers({
             toFake: ["Date", "setTimeout", "setInterval"],

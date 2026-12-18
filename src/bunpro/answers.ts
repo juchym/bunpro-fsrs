@@ -5,7 +5,8 @@
  * moves on to the next item (an undone attempt is never sent). A miss sends a
  * second request from the wrap-up re-ask. Ghost and self-study reviews use
  * their own routes and are ignored here. Changes to reviews made on the page
- * (reset, set stage: `PATCH /reviews/update_via_action_type`) are reported too.
+ * (reset, set stage: `PATCH /reviews/update_via_action_type`) are reported too,
+ * and so are the page's own reads of items (`POST /reviews/hydrate_reviewables`).
  *
  * Bunpro counts an answer as soon as it has the request, but it is reported
  * only once Bunpro has replied. So before an answer request goes out, the page
@@ -20,7 +21,13 @@
  */
 import * as z from "@/schema";
 import { queueChanged } from "@/storage";
-import { readReview, ReviewRecord, type ReviewState } from "./items";
+import {
+    readReview,
+    ReviewRecord,
+    type ItemRef,
+    type ReviewState,
+} from "./items";
+import { isReviewableType } from "./reviews";
 import { pageHead } from "@/util";
 
 const EVENT = "bunpro-fsrs:answer";
@@ -32,6 +39,7 @@ const ACK_WAIT_MS = 1000;
 const ACTION_EVENT = "bunpro-fsrs:review-action";
 const LESSON_EVENT = "bunpro-fsrs:lessons";
 const PENDING_EVENT = "bunpro-fsrs:pending-reviews";
+const HYDRATED_EVENT = "bunpro-fsrs:reviews-read";
 const REFRESH_EVENT = "bunpro-fsrs:refresh-due";
 /** Bunpro re-fetches its due counts on focus at most once per 5 s (SWR's focusThrottleInterval). */
 const FOCUS_THROTTLE_MS = 5000;
@@ -47,6 +55,9 @@ const PAGE_HOOK = `(() => {
     const LESSON = /^https:\\/\\/api\\.bunpro\\.jp\\/api\\/frontend\\/learn\\/quiz(?:\\?|$)/;
     // Reset, set stage and the like, from the item's page or a review list.
     const ACTION = /^https:\\/\\/api\\.bunpro\\.jp\\/api\\/frontend\\/reviews(?:\\/\\d+)?\\/update_via_action_type(?:\\?|$)/;
+    // The page re-reads the items it shows when an item page opens and when the
+    // tab regains focus. Not bookmarks/hydrate_reviewables (another reply).
+    const HYDRATE = /^https:\\/\\/api\\.bunpro\\.jp\\/api\\/frontend\\/reviews\\/hydrate_reviewables(?:\\?|$)/;
     const PENDING = /^https:\\/\\/api\\.bunpro\\.jp\\/api\\/frontend\\/reviews\\/quiz_index(?:\\?|$)/;
     // Lesson quiz items: review ID, item and its title and slug.
     const reportLessons = async (response) => {
@@ -77,6 +88,12 @@ const PAGE_HOOK = `(() => {
             }
         }
         document.dispatchEvent(new CustomEvent(${JSON.stringify(PENDING_EVENT)}, { detail: JSON.stringify(reviews) }));
+    };
+    // The reviews in the page's own read of items, and the items it asked for.
+    const reportHydrated = async (response, body) => {
+        const data = await response.clone().json();
+        const reviewIds = data.data.map((entry) => Number(entry.id));
+        send(${JSON.stringify(HYDRATED_EVENT)}, { reviewIds, reviewables: JSON.parse(body).reviewables });
     };
     const send = (event, detail) => {
         try {
@@ -125,6 +142,9 @@ const PAGE_HOOK = `(() => {
             if (LESSON.test(url) && response.ok && verb === "POST") {
                 reportLessons(response).catch((error) => console.error("[bunpro-fsrs] lesson hook", error));
             }
+            if (HYDRATE.test(url) && response.ok && verb === "POST" && init && typeof init.body === "string") {
+                reportHydrated(response, init.body).catch((error) => console.error("[bunpro-fsrs] hydrate hook", error));
+            }
             if (PENDING.test(url) && response.ok && verb === "GET") {
                 reportPending(response).catch((error) => console.error("[bunpro-fsrs] pending reviews hook", error));
             }
@@ -148,11 +168,18 @@ const Detail = z.object({
     body: z.string(),
     token: z.string(),
 });
+/** `[type, id]` pairs, as in the `reviewables` of Bunpro's requests. */
+const Reviewables = z.array(z.array(z.union([z.string(), z.number()])));
+const HydratedDetail = z.object({
+    reviewIds: z.array(z.number()),
+    reviewables: Reviewables,
+});
 const ActionDetail = z.object({ body: z.string() });
 const ActionBody = z.object({
     action_type: z.string(),
     review_ids: z.optional(z.array(z.number())),
 });
+const ActionItems = z.object({ reviewables: Reviewables });
 const StartDetail = z.object({ token: z.string(), reviewId: z.number() });
 const FailedDetail = z.object({ token: z.string() });
 
@@ -217,6 +244,69 @@ export function watchReviewActions(
     });
 }
 
+/**
+ * The page's own reads of items (`POST /reviews/hydrate_reviewables`, when an
+ * item page opens or the tab regains focus), reported by the page hook: the
+ * IDs of the reviews in the reply, removed ones too. Like the changes above,
+ * the script's own reads never come back here: they go out through
+ * GM_xmlhttpRequest, not the page's fetch.
+ */
+export function watchPageReads(onRead: (reviewIds: number[]) => void): void {
+    listen(HYDRATED_EVENT, HydratedDetail, "a page read", ({ reviewIds }) => {
+        if (reviewIds.length) onRead(reviewIds);
+    });
+}
+
+export interface PageChange {
+    reviewIds: number[];
+    items: ItemRef[];
+}
+
+/**
+ * Everything the page changed or re-read about reviews (an action or a read),
+ * for the item panel: the review IDs and the items it names. Returns a function
+ * that stops listening.
+ */
+export function watchPageChanges(
+    onChange: (change: PageChange) => void,
+): () => void {
+    const stops = [
+        listen(ACTION_EVENT, ActionDetail, "a review action", ({ body }) =>
+            onChange({
+                reviewIds: reviewIdsOf(body) ?? [],
+                items: itemsOf(body),
+            }),
+        ),
+        listen(
+            HYDRATED_EVENT,
+            HydratedDetail,
+            "a page read",
+            ({ reviewIds, reviewables }) =>
+                onChange({ reviewIds, items: itemRefs(reviewables) }),
+        ),
+    ];
+    return () => stops.forEach((stop) => stop());
+}
+
+function itemsOf(body: string): ItemRef[] {
+    try {
+        const parsed = ActionItems.safeParse(JSON.parse(body));
+        return parsed.success ? itemRefs(parsed.data.reviewables) : [];
+    } catch {
+        return [];
+    }
+}
+
+function itemRefs(pairs: (string | number)[][]): ItemRef[] {
+    return pairs.flatMap(([type, id]) =>
+        typeof type === "string" &&
+        typeof id === "number" &&
+        isReviewableType(type)
+            ? [{ type, id }]
+            : [],
+    );
+}
+
 function reviewIdsOf(body: string): number[] | null {
     try {
         const parsed = ActionBody.safeParse(JSON.parse(body));
@@ -233,14 +323,16 @@ function listen<S extends z.ZodMiniType>(
     schema: S,
     what: string,
     handle: (value: z.infer<S>) => void,
-): void {
-    document.addEventListener(event, (e) => {
+): () => void {
+    const onEvent = (e: Event) => {
         try {
             handle(schema.parse(JSON.parse(String((e as CustomEvent).detail))));
         } catch (error) {
             console.error(`[bunpro-fsrs] could not read ${what}`, error);
         }
-    });
+    };
+    document.addEventListener(event, onEvent);
+    return () => document.removeEventListener(event, onEvent);
 }
 
 /**

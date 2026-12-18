@@ -66,6 +66,7 @@ async function page(
     const started: { token: string; reviewId: number }[] = [];
     const failed: string[] = [];
     const actions: (number[] | null)[] = [];
+    const reads: number[][] = [];
     answers.watchAnswers({
         start: (token, reviewId) => {
             started.push({ token, reviewId });
@@ -78,6 +79,7 @@ async function page(
         },
     });
     answers.watchReviewActions((ids) => actions.push(ids));
+    answers.watchPageReads((ids) => reads.push(ids));
     answers.watchPendingReviews((reviews) => pending.push(reviews));
     answers.watchLessons((items) => lessons.push(items));
     Reflect.deleteProperty(document, "createElement");
@@ -107,6 +109,7 @@ async function page(
         started,
         failed,
         actions,
+        reads,
         lessons,
         pending,
         answers,
@@ -562,6 +565,91 @@ describe("changes made to reviews on the page", () => {
         expect(actions).toEqual([]);
         expect(error).toHaveBeenCalledWith(
             "[bunpro-fsrs] could not read a review action",
+            expect.anything(),
+        );
+    });
+});
+
+describe("the page's own reads of items", () => {
+    const READ = `${API}/reviews/hydrate_reviewables`;
+    const post = (
+        body = JSON.stringify({ reviewables: [["Vocab", 53993]] }),
+    ) => ({
+        method: "POST",
+        body,
+    });
+    const reply = (...entries: { id: string; complete: boolean }[]) =>
+        new Response(
+            JSON.stringify({
+                data: entries.map(({ id, complete }) => ({
+                    id,
+                    type: "review",
+                    attributes: { complete },
+                })),
+            }),
+        );
+
+    it("reports the reviews in the reply, removed ones too", async () => {
+        const { win, reads } = await page(() =>
+            reply(
+                { id: "57125861", complete: true },
+                { id: "57125862", complete: false },
+            ),
+        );
+        await win.fetch(READ, post());
+        await win.fetch(`${READ}?x=1`, post());
+        await settle();
+        expect(reads).toEqual([
+            [57125861, 57125862],
+            [57125861, 57125862],
+        ]);
+    });
+
+    it("reports nothing for a reply with no reviews", async () => {
+        const { win, reads } = await page(() => reply());
+        await win.fetch(READ, post());
+        await settle();
+        expect(reads).toEqual([]);
+    });
+
+    it("ignores bookmarks, other methods, failed replies and bodies that aren't text", async () => {
+        const { win, reads } = await page(() =>
+            reply({ id: "1", complete: true }),
+        );
+        await win.fetch(`${API}/bookmarks/hydrate_reviewables`, post());
+        await win.fetch(`${API}/reviews/hydrate_reviewables_x`, post());
+        await win.fetch(READ); // GET
+        await win.fetch(READ, { method: "POST" });
+        await settle();
+        expect(reads).toEqual([]);
+        const failing = await page(() => new Response("{}", { status: 500 }));
+        await failing.win.fetch(READ, post());
+        await settle();
+        expect(failing.reads).toEqual([]);
+    });
+
+    it("logs a reply or request it can't read, and the page gets its reply", async () => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const { win, reads } = await page(() => new Response("not json"));
+        const res = await win.fetch(READ, post());
+        expect(await res.text()).toBe("not json");
+        const other = await page(() => reply({ id: "1", complete: true }));
+        await other.win.fetch(READ, post("not json"));
+        await settle();
+        expect(reads).toEqual([]);
+        expect(other.reads).toEqual([]);
+        expect(error).toHaveBeenCalledTimes(2);
+    });
+
+    it("logs a page read event it can't read", async () => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const { reads } = await page();
+        document.dispatchEvent(
+            new CustomEvent("bunpro-fsrs:reviews-read", { detail: "{}" }),
+        );
+        expect(reads).toEqual([]);
+        expect(error).toHaveBeenCalledWith(
+            "[bunpro-fsrs] could not read a page read",
             expect.anything(),
         );
     });

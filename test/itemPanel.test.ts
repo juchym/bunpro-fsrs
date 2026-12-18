@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
     DAY0,
+    atHydrate,
     FSRS6_DEFAULTS,
     resetWorld,
     review,
@@ -286,5 +287,205 @@ describe("failures", () => {
         world().failPaths.clear();
         await click("Try again");
         await button("In Anki ✓");
+    });
+});
+
+describe("an item changed on Bunpro's page", () => {
+    const tell = (event: string, detail: unknown) =>
+        document.dispatchEvent(
+            new CustomEvent(event, { detail: JSON.stringify(detail) }),
+        );
+    const action = (body: object) =>
+        tell("bunpro-fsrs:review-action", { body: JSON.stringify(body) });
+    const read = (reviewIds: number[], reviewables: unknown[][] = []) =>
+        tell("bunpro-fsrs:reviews-read", { reviewIds, reviewables });
+
+    it("reloads when an action names its review", async () => {
+        await show(1, { stubbed: false });
+        await button("Bridge to Anki");
+        review(1).streak = 3;
+        action({ action_type: "set_streak", review_ids: [review(1).id] });
+        await click("Bridge to Anki");
+        await screen.findByText(/stage 3/);
+    });
+
+    it("reloads when an action names its item", async () => {
+        await show(1, { stubbed: false });
+        await button("Bridge to Anki");
+        review(1).streak = 3;
+        action({ action_type: "reset", reviewables: [["GrammarPoint", 1]] });
+        await click("Bridge to Anki");
+        await screen.findByText(/stage 3/);
+    });
+
+    it("follows a review that was removed and added again", async () => {
+        await show(1, { stubbed: false });
+        await button("Bridge to Anki");
+        const kept = review(1);
+        world().reviews.clear();
+        action({ action_type: "remove", review_ids: [kept.id] });
+        await button("Not in your reviews");
+        world().reviews.set(1, kept);
+        // Pairs it can't read name no item.
+        const before = world().hydrated.length;
+        action({ action_type: "add", reviewables: [["Nope", 1], ["Vocab"]] });
+        expect(world().hydrated).toHaveLength(before);
+        action({ action_type: "add", reviewables: [["GrammarPoint", 1]] });
+        await button("Bridge to Anki");
+    });
+
+    it("reloads a bridged item whose review is gone, by the stub's review ID", async () => {
+        await show(1, { reviewed: false });
+        await button("In Anki ✓");
+        const before = world().hydrated.length;
+        tell("bunpro-fsrs:review-action", { body: "not json" });
+        expect(world().hydrated).toHaveLength(before);
+        action({ action_type: "reset", review_ids: [10] });
+        await vi.waitFor(() =>
+            expect(world().hydrated.length).toBeGreaterThan(before),
+        );
+    });
+
+    it("reloads a bridged item when the page read its review or item", async () => {
+        await show(1);
+        await button("In Anki ✓");
+        review(1).streak = 3;
+        read([review(1).id]);
+        await click("In Anki ✓");
+        await screen.findByText(/stage 3/);
+        review(1).streak = 4;
+        read([], [["GrammarPoint", 1]]);
+        await screen.findByText(/stage 4/);
+    });
+
+    it("keeps the confirmation open when the page read the item unchanged", async () => {
+        await show(1, { stubbed: false });
+        await click("Bridge to Anki");
+        const before = world().hydrated.length;
+        read([review(1).id]);
+        await vi.waitFor(() =>
+            expect(world().hydrated.length).toBeGreaterThan(before),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(text()).toContain("Bridge gp1 to Anki");
+        expect(text()).not.toContain("changed on Bunpro");
+    });
+
+    it("keeps confirming, with the new plan, when the page changed the stage", async () => {
+        await show(1, { stubbed: false });
+        await click("Bridge to Anki");
+        review(1).streak = 3;
+        action({ action_type: "set_streak", review_ids: [review(1).id] });
+        await screen.findByText(/changed on Bunpro since this panel opened/);
+        expect(text()).toContain("Bridge gp1 to Anki");
+        expect(text()).toContain("stage 3");
+    });
+
+    it("keeps a bridged item's stats view when the page read the item", async () => {
+        await show(1);
+        await click("In Anki ✓");
+        review(1).streak = 3;
+        read([review(1).id]);
+        await screen.findByText(/stage 3/);
+        expect(text()).toContain("gp1 in Anki");
+        await click("Unbridge…");
+        read([review(1).id]);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(text()).toContain("Delete stub");
+    });
+
+    it("leaves a stub being created or deleted alone when a reload finishes", async () => {
+        await show(1, { stubbed: false });
+        await click("Bridge to Anki");
+        // The page's read starts a reload; the user confirms before it ends.
+        atHydrate(1, () => fireEvent.click(screen.getByText("Create stub")));
+        let shown = "";
+        world().before.addNote = () => {
+            shown = text();
+        };
+        read([review(1).id]);
+        await button("In Anki ✓");
+        expect(shown).toBe("Creating stub…");
+        expect(world().stubs.size).toBe(1);
+
+        await click("In Anki ✓");
+        await click("Unbridge…");
+        atHydrate(1, () => fireEvent.click(screen.getByText("Delete stub")));
+        world().before.deleteNotes = () => {
+            shown = text();
+        };
+        read([review(1).id]);
+        await button("Bridge to Anki");
+        expect(shown).toBe("Deleting stub…");
+    });
+
+    it("ignores changes to other items, and while it isn't showing the item", async () => {
+        await show(1, { stubbed: false });
+        await button("Bridge to Anki");
+        const before = world().hydrated.length;
+        action({ action_type: "reset", review_ids: [999] });
+        action({ action_type: "reset" });
+        read([999], [["GrammarPoint", 2]]);
+        expect(world().hydrated).toHaveLength(before);
+
+        world().failPaths.set("/reviews/hydrate_reviewables", 503);
+        read([review(1).id]);
+        await screen.findByText(/503/);
+        const failed = world().hydrated.length;
+        read([review(1).id]);
+        expect(world().hydrated).toHaveLength(failed);
+    });
+});
+
+describe("bridging reads the item again", () => {
+    it("creates the stub when nothing changed", async () => {
+        await show(1, { stubbed: false });
+        await click("Bridge to Anki");
+        const before = world().hydrated.length;
+        await click("Create stub");
+        await button("In Anki ✓");
+        expect(world().hydrated.length).toBeGreaterThan(before);
+        expect(stub(1).queue).toBe(2);
+    });
+
+    it("asks again when the stage changed, then creates from the new plan", async () => {
+        await show(1, { stubbed: false });
+        await click("Bridge to Anki");
+        expect(text()).not.toContain("changed on Bunpro");
+        review(1).streak = 3;
+        await click("Create stub");
+        await screen.findByText(/changed on Bunpro since this panel opened/);
+        expect(text()).toContain("stage 3");
+        expect(world().stubs.has(100)).toBe(false);
+        await click("Create stub");
+        await button("In Anki ✓");
+        expect(stub(1).queue).toBe(2);
+    });
+
+    it("asks again when only the next review changed", async () => {
+        await show(1, { stubbed: false });
+        await click("Bridge to Anki");
+        review(1).next = NOW + 5 * D;
+        await click("Create stub");
+        await screen.findByText(/changed on Bunpro since this panel opened/);
+        expect(world().stubs.has(100)).toBe(false);
+        expect(text()).toContain("due in 5 d");
+    });
+
+    it("says so when the item was removed from reviews meanwhile", async () => {
+        await show(1, { stubbed: false });
+        await click("Bridge to Anki");
+        world().reviews.clear();
+        await click("Create stub");
+        await button("Not in your reviews");
+        expect(world().stubs.has(100)).toBe(false);
+    });
+
+    it("shows a failed read", async () => {
+        await show(1, { stubbed: false });
+        await click("Bridge to Anki");
+        world().failPaths.set("/reviews/hydrate_reviewables", 503);
+        await click("Create stub");
+        expect(await screen.findByText(/503/)).toBeTruthy();
     });
 });
