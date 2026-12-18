@@ -51,6 +51,8 @@ async function page(
     start: (token: string, reviewId: number) => Promise<void> = () =>
         Promise.resolve(),
     end: () => Promise<void> = () => Promise.resolve(),
+    // How the script settles a session start; null: nothing listens.
+    session: (() => Promise<void>) | null = () => Promise.resolve(),
 ) {
     const scripts: { textContent: string; remove: () => void }[] = [];
     Object.assign(document, {
@@ -78,6 +80,7 @@ async function page(
             return end();
         },
     });
+    if (session) answers.watchSessionStart(session);
     answers.watchReviewActions((ids) => actions.push(ids));
     answers.watchPageReads((ids) => reads.push(ids));
     answers.watchPendingReviews((reviews) => pending.push(reviews));
@@ -832,6 +835,126 @@ describe("the reviews of a review page", () => {
             "[bunpro-fsrs] could not read pending reviews",
             expect.anything(),
         );
+    });
+});
+
+describe("holding the start of a review session", () => {
+    const timers = () =>
+        vi.useFakeTimers({
+            toFake: ["Date", "setTimeout", "clearTimeout"],
+            now: NOW,
+        });
+    const quizIndex = `${API}/reviews/quiz_index`;
+    const slow = () => new Promise<void>(() => undefined);
+
+    it("sends the request only once the script has settled, and at once then", async () => {
+        timers();
+        const order: string[] = [];
+        let release = () => {};
+        const { win } = await page(
+            () => {
+                order.push("request");
+                return new Response("{}");
+            },
+            undefined,
+            undefined,
+            () => {
+                order.push("check");
+                return new Promise<void>((resolve) => (release = resolve));
+            },
+        );
+        const answered = win.fetch(quizIndex);
+        await vi.advanceTimersByTimeAsync(4000);
+        expect(order).toEqual(["check"]);
+        release();
+        await answered;
+        // Not the 5 s timeout: the acknowledgement let it go.
+        expect(order).toEqual(["check", "request"]);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("holds a request with a query too", async () => {
+        timers();
+        let sent = false as boolean;
+        const { win } = await page(
+            () => {
+                sent = true;
+                return new Response("{}");
+            },
+            undefined,
+            undefined,
+            slow,
+        );
+        void win.fetch(`${quizIndex}?only_review=Vocab`);
+        await vi.advanceTimersByTimeAsync(100);
+        expect(sent).toBe(false);
+    });
+
+    it("sends the request after 5 s when the script takes longer", async () => {
+        timers();
+        let sent = false as boolean;
+        const { win } = await page(
+            () => {
+                sent = true;
+                return new Response("{}");
+            },
+            undefined,
+            undefined,
+            slow,
+        );
+        void win.fetch(quizIndex);
+        await vi.advanceTimersByTimeAsync(4999);
+        expect(sent).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(sent).toBe(true);
+    });
+
+    it("sends the request after 5 s when nothing listens", async () => {
+        timers();
+        let sent = false as boolean;
+        const { win } = await page(
+            () => {
+                sent = true;
+                return new Response("{}");
+            },
+            undefined,
+            undefined,
+            null,
+        );
+        void win.fetch(quizIndex);
+        await vi.advanceTimersByTimeAsync(4999);
+        expect(sent).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(sent).toBe(true);
+    });
+
+    it("lets the request go at once when the check fails, and says so in the console", async () => {
+        timers();
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const { win } = await page(undefined, undefined, undefined, () =>
+            Promise.reject(new Error("Anki isn't running")),
+        );
+        await win.fetch(quizIndex);
+        expect(warn).toHaveBeenCalledWith(
+            "[bunpro-fsrs] couldn't check the due items before a session",
+            expect.any(Error),
+        );
+    });
+
+    it("hands the page's reply on unchanged and still reports it", async () => {
+        const { win, pending } = await page(() => new Response("null"));
+        const response = await win.fetch(quizIndex);
+        await settle();
+        expect(await response.text()).toBe("null");
+        expect(pending).toEqual([[]]);
+    });
+
+    it("doesn't hold other requests", async () => {
+        timers();
+        const { win } = await page(undefined, undefined, undefined, slow);
+        await win.fetch(`${API}/learn/quiz`, { method: "POST" });
+        await win.fetch(`${API}/reviews/quiz_index`, { method: "POST" });
+        await win.fetch(`${API}/ghost_reviews/quiz_index`);
     });
 });
 

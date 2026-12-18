@@ -11,9 +11,10 @@ import {
     watchPageReads,
     watchPendingReviews,
     watchReviewActions,
+    watchSessionStart,
 } from "./bunpro/answers";
 import { watchLessonMisses } from "./bunpro/lessonMisses";
-import { loadExperiments } from "./storage";
+import { loadExperiments, queueChanged } from "./storage";
 import { watchItemPages } from "./ui/bridgeMount";
 import { openSettings } from "./ui/dialog";
 
@@ -33,6 +34,11 @@ function start() {
         // Read now, not at start: another tab may have changed it.
         if (!loadExperiments().wrapups) return;
         enqueue(() => queueWrapupMisses(reviews, seen));
+    });
+    watchSessionStart(async () => {
+        // Read the queue afresh, not the kept copy.
+        queueChanged();
+        await syncDue({ beforeSession: true });
     });
     GM_registerMenuCommand("Settings", openSettings);
     GM_registerMenuCommand(

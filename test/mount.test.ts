@@ -381,6 +381,56 @@ describe("start-up", () => {
         await afterAnswers(async () => {});
     });
 
+    /** The page announces a review session's start; resolves with what had happened when the script let it go. */
+    const sessionStarts = async () => {
+        Object.defineProperty(document, "readyState", {
+            value: "loading",
+            configurable: true,
+        });
+        // Not due in Anki, but due on Bunpro: the kept queue (read just now) doesn't show it.
+        setup([{ gp: 73, due: DAY0 + 3, next: NOW - 3600e3 }]);
+        world().gm.set("queueLastRead", NOW);
+        // A quick check, not the hourly full one that would see it anyway.
+        world().gm.set("syncLastFull", NOW);
+        const storage = await import("@/storage");
+        storage.saveLink(LINK, { quiet: true });
+        await import("@/main");
+        const acked = new Promise<{ detail: string; writes: string[] }>(
+            (resolve) =>
+                document.addEventListener("bunpro-fsrs:session-ack", (e) =>
+                    resolve({
+                        detail: String((e as CustomEvent).detail),
+                        writes: [...world().bunpro],
+                    }),
+                ),
+        );
+        document.dispatchEvent(
+            new CustomEvent("bunpro-fsrs:session-start", {
+                detail: JSON.stringify({ token: "t1" }),
+            }),
+        );
+        return acked;
+    };
+
+    it("moves what Bunpro has due and Anki doesn't before it lets a review session start", async () => {
+        const acked = await sessionStarts();
+        expect(acked.detail).toBe("t1");
+        expect(acked.writes).toEqual([expect.stringMatching(/^set 730 /)]);
+        Reflect.deleteProperty(document, "readyState");
+        const { afterAnswers } = await import("@/bridge/forward");
+        await afterAnswers(async () => {});
+    });
+
+    it("lets a review session start at once when Anki can't be reached", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        world().before.findCards = () => {
+            throw new Error("busy");
+        };
+        const acked = await sessionStarts();
+        expect(acked.writes).toEqual([]);
+        Reflect.deleteProperty(document, "readyState");
+    });
+
     /** The page's own read of items 71 and 72 (one without a stub) reaches the script. */
     const pageReads = async (reviewIds: number[], nudged = false) => {
         Object.defineProperty(document, "readyState", {

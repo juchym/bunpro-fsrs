@@ -10,14 +10,10 @@
  *
  * Bunpro counts an answer as soon as it has the request, but it is reported
  * only once Bunpro has replied. So before an answer request goes out, the page
- * announces it and waits (at most ACK_WAIT_MS) for the script to mark it as in
- * flight and acknowledge; after the reply it reports the answer, or that the
- * request failed, under the same token.
- *
- * The fetch wrapper runs in the page itself (an injected <script>), not in the
- * userscript sandbox: in Firefox the page can't call functions defined in the
- * sandbox. It reports answers with a DOM event whose detail is a JSON string,
- * which crosses the boundary in every userscript manager.
+ * announces it and waits for the script to mark it as in flight and
+ * acknowledge; after the reply it reports the answer, or that the request
+ * failed, under the same token. The hook that sees the page's requests is in
+ * shim.ts; this module is the script's side of it.
  */
 import * as z from "@/schema";
 import { queueChanged } from "@/storage";
@@ -28,150 +24,23 @@ import {
     type ReviewState,
 } from "./items";
 import { isReviewableType } from "./reviews";
-import { pageHead } from "@/util";
+import {
+    ACK_EVENT,
+    ACTION_EVENT,
+    EVENT,
+    FAILED_EVENT,
+    HYDRATED_EVENT,
+    installShim,
+    LESSON_EVENT,
+    PENDING_EVENT,
+    REFRESH_EVENT,
+    SESSION_ACK_EVENT,
+    SESSION_START_EVENT,
+    START_EVENT,
+} from "./shim";
 
-const EVENT = "bunpro-fsrs:answer";
-const START_EVENT = "bunpro-fsrs:answer-start";
-const ACK_EVENT = "bunpro-fsrs:answer-ack";
-const FAILED_EVENT = "bunpro-fsrs:answer-failed";
-/** How long the page waits for the script's acknowledgement before sending the request anyway. */
-const ACK_WAIT_MS = 1000;
-const ACTION_EVENT = "bunpro-fsrs:review-action";
-const LESSON_EVENT = "bunpro-fsrs:lessons";
-const PENDING_EVENT = "bunpro-fsrs:pending-reviews";
-const HYDRATED_EVENT = "bunpro-fsrs:reviews-read";
-const REFRESH_EVENT = "bunpro-fsrs:refresh-due";
 /** Bunpro re-fetches its due counts on focus at most once per 5 s (SWR's focusThrottleInterval). */
 const FOCUS_THROTTLE_MS = 5000;
-/** A page read this soon after our own focus nudge is taken to be its effect. */
-const NUDGE_WINDOW_MS = 2000;
-
-/** Runs in the page. Plain JavaScript source with no imports. */
-const PAGE_HOOK = `(() => {
-    if (window.__bunproFsrsHook) return;
-    window.__bunproFsrsHook = true;
-    // When the script last fired a focus itself. A real focus (the user coming
-    // back to the tab) never sets it, so the script can tell the two apart.
-    let nudgedAt = -Infinity;
-    // Bunpro re-fetches its due counts (review button, badge) on window focus.
-    document.addEventListener(${JSON.stringify(REFRESH_EVENT)}, () => {
-        nudgedAt = Date.now();
-        window.dispatchEvent(new Event("focus"));
-    });
-    const pageFetch = window.fetch;
-    const ANSWER = /^https:\\/\\/api\\.bunpro\\.jp\\/api\\/frontend\\/reviews\\/(\\d+)\\/update(?:\\?|$)/;
-    const LESSON = /^https:\\/\\/api\\.bunpro\\.jp\\/api\\/frontend\\/learn\\/quiz(?:\\?|$)/;
-    // Reset, set stage and the like, from the item's page or a review list.
-    const ACTION = /^https:\\/\\/api\\.bunpro\\.jp\\/api\\/frontend\\/reviews(?:\\/\\d+)?\\/update_via_action_type(?:\\?|$)/;
-    // The page re-reads the items it shows when an item page opens and when the
-    // tab regains focus. Not bookmarks/hydrate_reviewables (another reply).
-    const HYDRATE = /^https:\\/\\/api\\.bunpro\\.jp\\/api\\/frontend\\/reviews\\/hydrate_reviewables(?:\\?|$)/;
-    const PENDING = /^https:\\/\\/api\\.bunpro\\.jp\\/api\\/frontend\\/reviews\\/quiz_index(?:\\?|$)/;
-    // Lesson quiz items: review ID, item and its title and slug.
-    const reportLessons = async (response) => {
-        const data = await response.clone().json();
-        const items = [];
-        for (const entry of (data && data.pending_attempt) || []) {
-            const a = entry.data && entry.data.attributes;
-            const item = (entry.included || []).find((i) => i.type !== "study_question");
-            if (!a || !item) continue;
-            items.push({
-                reviewId: Number(entry.data.id),
-                type: a.reviewable_type,
-                id: a.reviewable_id,
-                title: item.attributes.title,
-                slug: item.attributes.slug,
-            });
-        }
-        document.dispatchEvent(new CustomEvent(${JSON.stringify(LESSON_EVENT)}, { detail: JSON.stringify(items) }));
-    };
-    // The reviews Bunpro's app loads when a review page opens (its own request,
-    // read as it passes): the records only, nothing else of the reply.
-    const reportPending = async (response) => {
-        const data = await response.clone().json();
-        const reviews = [];
-        for (const list of [data && data.pending_wrapup, data && data.pending_attempt]) {
-            for (const entry of list || []) {
-                if (entry.data) reviews.push({ id: entry.data.id, attributes: entry.data.attributes });
-            }
-        }
-        document.dispatchEvent(new CustomEvent(${JSON.stringify(PENDING_EVENT)}, { detail: JSON.stringify(reviews) }));
-    };
-    // The reviews in the page's own read of items, and the items it asked for.
-    // nudged: the read followed our own focus nudge, not the user's doing.
-    const reportHydrated = async (response, body, nudged) => {
-        const data = await response.clone().json();
-        const reviewIds = data.data.map((entry) => Number(entry.id));
-        send(${JSON.stringify(HYDRATED_EVENT)}, { reviewIds, reviewables: JSON.parse(body).reviewables, nudged });
-    };
-    const send = (event, detail) => {
-        try {
-            document.dispatchEvent(new CustomEvent(event, { detail: JSON.stringify(detail) }));
-        } catch (error) {
-            console.error("[bunpro-fsrs] answer hook", error);
-        }
-    };
-    // Tells the script an answer request is about to go out, and waits for its
-    // acknowledgement (or gives up, so a broken script never holds Bunpro up).
-    const announce = (reviewId) => new Promise((resolve) => {
-        const token = Math.random().toString(36).slice(2) + Date.now().toString(36);
-        const done = () => {
-            clearTimeout(timer);
-            document.removeEventListener(${JSON.stringify(ACK_EVENT)}, onAck);
-            resolve(token);
-        };
-        const onAck = (e) => { if (e.detail === token) done(); };
-        const timer = setTimeout(done, ${ACK_WAIT_MS});
-        document.addEventListener(${JSON.stringify(ACK_EVENT)}, onAck);
-        send(${JSON.stringify(START_EVENT)}, { token, reviewId });
-    });
-    window.fetch = async function (input, init) {
-        const nudged = Date.now() - nudgedAt <= ${NUDGE_WINDOW_MS};
-        let url = "";
-        let verb = "GET";
-        let token = null;
-        try {
-            url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-            const method = (init && init.method) || (input instanceof Request ? input.method : "GET");
-            verb = method.toUpperCase();
-            const match = ANSWER.exec(url);
-            if (match && verb === "POST" && init && typeof init.body === "string") {
-                token = await announce(Number(match[1]));
-            }
-        } catch (error) {
-            console.error("[bunpro-fsrs] answer hook", error);
-        }
-        let response;
-        try {
-            response = await pageFetch.apply(this, arguments);
-        } catch (error) {
-            if (token) send(${JSON.stringify(FAILED_EVENT)}, { token });
-            throw error;
-        }
-        try {
-            if (LESSON.test(url) && response.ok && verb === "POST") {
-                reportLessons(response).catch((error) => console.error("[bunpro-fsrs] lesson hook", error));
-            }
-            if (HYDRATE.test(url) && response.ok && verb === "POST" && init && typeof init.body === "string") {
-                reportHydrated(response, init.body, nudged).catch((error) => console.error("[bunpro-fsrs] hydrate hook", error));
-            }
-            if (PENDING.test(url) && response.ok && verb === "GET") {
-                reportPending(response).catch((error) => console.error("[bunpro-fsrs] pending reviews hook", error));
-            }
-            if (ACTION.test(url) && response.ok && verb === "PATCH" && init && typeof init.body === "string") {
-                send(${JSON.stringify(ACTION_EVENT)}, { body: init.body });
-            }
-            if (token && response.ok) {
-                send(${JSON.stringify(EVENT)}, { reviewId: Number(ANSWER.exec(url)[1]), body: init.body, token });
-            } else if (token) {
-                send(${JSON.stringify(FAILED_EVENT)}, { token });
-            }
-        } catch (error) {
-            console.error("[bunpro-fsrs] answer hook", error);
-        }
-        return response;
-    };
-})();`;
 
 const Detail = z.object({
     reviewId: z.number(),
@@ -237,6 +106,32 @@ export function watchPendingReviews(
 ): void {
     listen(PENDING_EVENT, z.array(ReviewRecord), "pending reviews", (records) =>
         onReviews(records.flatMap((record) => readReview(record) ?? [])),
+    );
+}
+
+/**
+ * The page holds the start of a review session (`GET /reviews/quiz_index`) and
+ * announces it; `reconcile` runs, and the page is let go once it settles. A
+ * failure is only logged: the session then starts as it would without us.
+ */
+export function watchSessionStart(reconcile: () => Promise<void>): void {
+    listen(
+        SESSION_START_EVENT,
+        FailedDetail,
+        "a review session start",
+        ({ token }) =>
+            void reconcile()
+                .catch((error: unknown) =>
+                    console.warn(
+                        "[bunpro-fsrs] couldn't check the due items before a session",
+                        error,
+                    ),
+                )
+                .then(() =>
+                    document.dispatchEvent(
+                        new CustomEvent(SESSION_ACK_EVENT, { detail: token }),
+                    ),
+                ),
     );
 }
 
@@ -415,9 +310,5 @@ export function watchAnswers(handlers: AnswerHandlers): void {
         });
     });
 
-    // Before Bunpro's app loads (@run-at document-start).
-    const script = document.createElement("script");
-    script.textContent = PAGE_HOOK;
-    (pageHead() ?? document.documentElement).append(script);
-    script.remove();
+    installShim();
 }

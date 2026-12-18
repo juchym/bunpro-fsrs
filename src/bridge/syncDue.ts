@@ -39,6 +39,10 @@
  * releases before Anki wants it, is followed within a minute, not at the next
  * full check.
  *
+ * When a review session starts on this computer, Bunpro's page holds its
+ * request for the items (shim.ts) until a quick check has run, so the session
+ * loads what Anki has due.
+ *
  * A change made on Bunpro's page (reset, set stage) is checked at once, for
  * the reviews it names only, by all four rules as in a full check. That
  * doesn't count as a full check. A request found while another sync runs
@@ -116,7 +120,8 @@ export const lastSyncRun = (): number => lastSyncRunAt.load();
  * manual run (menu, Settings) is always a full check and always reports.
  * `quiet` returns the reports without toasts (Settings shows them inline).
  * `full` makes an automatic run a full check; `only` limits it to the stubs
- * of these review IDs. Both wait for a running sync instead of skipping.
+ * of these review IDs. `beforeSession` is a quick check for the start of a
+ * review session. All three wait for a running sync instead of skipping.
  */
 export async function syncDue(
     options: {
@@ -124,6 +129,7 @@ export async function syncDue(
         quiet?: boolean;
         full?: boolean;
         only?: number[];
+        beforeSession?: boolean;
     } = {},
 ): Promise<SyncReport[]> {
     const reports: SyncReport[] = [];
@@ -139,7 +145,13 @@ export async function syncDue(
     }
     if (current) {
         // A plain automatic run skips; the others wait, then do their check.
-        if (!options.manual && !options.full && !options.only) return reports;
+        if (
+            !options.manual &&
+            !options.full &&
+            !options.only &&
+            !options.beforeSession
+        )
+            return reports;
         await current;
     }
     if (options.manual) {

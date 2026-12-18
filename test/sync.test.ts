@@ -2694,6 +2694,67 @@ describe("runs", () => {
     });
 });
 
+describe("before a review session", () => {
+    const session = () => t.syncDue({ quiet: true, beforeSession: true });
+
+    it("moves an item due on Bunpro that Anki doesn't want", async () => {
+        setup([{ gp: 80, due: DAY0 + 3, next: NOW - H }]);
+        world().gm.set("syncLastFull", Date.now());
+        await session();
+        expect(world().bunpro).toEqual([expect.stringMatching(/^set 800 /)]);
+        expect(nextOf(80)).toBeGreaterThan(NOW);
+    });
+
+    it("lowers an item due in Anki that isn't due on Bunpro", async () => {
+        setup([{ gp: 81, isDue: true, next: NOW + D }]);
+        world().gm.set("syncLastFull", Date.now());
+        await session();
+        expect(review(81).streak).toBe(4);
+    });
+
+    it("changes nothing when the two agree, and is no full check", async () => {
+        setup([
+            { gp: 82, isDue: true, next: NOW - H },
+            { gp: 83, due: DAY0 + 3, next: NOW + 3 * D },
+        ]);
+        world().gm.set("syncLastFull", NOW - H / 2);
+        await session();
+        expect(world().bunpro).toEqual([]);
+        expect(world().gm.get("syncLastFull")).toBe(NOW - H / 2);
+    });
+
+    it("waits for a running sync, then does its own quick check", async () => {
+        setup([
+            { gp: 84, isDue: true, next: NOW - H },
+            { gp: 85, isDue: true, next: NOW + D },
+        ]);
+        stub(85).isDue = false;
+        world().gm.set("syncLastFull", Date.now());
+        queueJustRead();
+        // Anki has 85 due only from now on: the running check doesn't know.
+        let waiting: Promise<unknown> | undefined;
+        world().onHydrate = () => {
+            stub(85).isDue = true;
+            waiting = session();
+        };
+        await t.syncDue({ quiet: true });
+        expect(review(85).streak).toBe(5);
+        await waiting;
+        expect(review(85).streak).toBe(4);
+    });
+
+    it("ends quietly when Anki can't be reached", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        setup([{ gp: 86, isDue: true, next: NOW + D }]);
+        world().gm.set("syncLastFull", Date.now());
+        world().before.findCards = () => {
+            throw new Error("busy");
+        };
+        expect(await session()).toEqual([]);
+        expect(world().bunpro).toEqual([]);
+    });
+});
+
 describe("rule 4: new in Anki → reset on Bunpro", () => {
     const forgotten = { queue: 0, due: 1, streak: 6, next: NOW + 9 * D };
 
