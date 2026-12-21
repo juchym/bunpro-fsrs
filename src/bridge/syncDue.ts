@@ -3,9 +3,10 @@
  *
  * 1. Due in Anki → reviewable on Bunpro now: lower the item one stage
  *    (lowering makes it due at once; tested 2026-12-04/11).
- * 2. Not due in Anki → not reviewable on Bunpro, and at the lowest stage
- *    whose interval reaches Anki's interval (Master past 176 days): re-park
- *    it there (repark.ts). Not for a card in a (re)learning step.
+ * 2. Not due in Anki → not reviewable on Bunpro, and at the stage Anki's
+ *    interval gives, the lowest at least as long (Later) or the highest no
+ *    longer (Earlier; the Settings choice): re-park it there (repark.ts). Not for a card in a (re)learning
+ *    step.
  * 3. Every Bunpro answer reaches Anki: answers the stub never got (given on
  *    another device or browser) show as higher Bunpro counts; they're queued
  *    like answers given here and sent to Anki first, late (Anki dates them
@@ -75,6 +76,7 @@ import {
     loadAnswers,
     loadExperiments,
     reportedProblems,
+    stageRule,
 } from "@/storage";
 import { notify } from "@/ui/notice";
 import { onPathChange } from "@/ui/page";
@@ -341,6 +343,7 @@ async function sync(
                 now,
                 // A quick check only looks at stubs due or new in Anki: no parking.
                 modifier: modifiers.get(item.type) ?? 1,
+                stageRule: stageRule.load(),
                 today,
             });
             if (plan.kind === "problem") {

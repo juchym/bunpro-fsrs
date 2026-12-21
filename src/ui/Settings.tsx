@@ -17,6 +17,7 @@ import {
 } from "@/bridge/syncDue";
 import { signedIn } from "@/bunpro/api";
 import { masterPlusWarning } from "@/bunpro/settings";
+import type { StageRule } from "@/bunpro/stages";
 import {
     type AnkiLink,
     type AutoBridge,
@@ -28,6 +29,7 @@ import {
     saveAutoBridge,
     saveExperiments,
     saveLink,
+    stageRule,
 } from "@/storage";
 
 import { Buttons, CLOSE_ANKI, Failed, Problems } from "./kit";
@@ -78,6 +80,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
                         <SyncCheck />
                         <Caveats />
                         <AutoBridgeSettings />
+                        <StageRuleSettings />
                         <ExperimentSettings />
                         <Buttons>
                             <button onClick={() => setUnlinking(true)}>
@@ -254,6 +257,46 @@ function AutoBridgeSettings() {
     );
 }
 
+const STAGE_RULES: readonly (readonly [StageRule, string])[] = [
+    [
+        "later",
+        "Later (default): the lowest stage at least as long as Anki's interval",
+    ],
+    ["earlier", "Earlier: the highest stage no longer than Anki's interval"],
+];
+
+/** Radio buttons for which side of Anki's interval the parking stage errs on. */
+function StageRuleSettings() {
+    const [value, setValue] = useState<StageRule>(stageRule.load);
+    const choose = (rule: StageRule) => {
+        stageRule.save(rule);
+        setValue(rule);
+    };
+    return (
+        <div class="auto-bridge">
+            <p>Bunpro stage for an item not due in Anki:</p>
+            {STAGE_RULES.map(([rule, label]) => (
+                <label class="check" key={rule}>
+                    <input
+                        type="radio"
+                        name="stage-rule"
+                        checked={value === rule}
+                        onChange={() => choose(rule)}
+                    />{" "}
+                    {label}
+                </label>
+            ))}
+            <p class="hint">
+                If the bridge stops, Bunpro brings items back around Anki's date
+                or later with Later, around it or earlier with Earlier. While
+                the bridge runs, both follow Anki, but Earlier moves more items
+                on Bunpro. A change applies at the next full check (within the
+                hour).
+            </p>
+        </div>
+    );
+}
+
 const EXPERIMENTS: readonly (readonly [keyof Experiments, string])[] = [
     [
         "wrapups",
@@ -399,7 +442,9 @@ function CreateNew({ onDone, onCancel }: SetupProps) {
 
     const check = () => {
         setPhase({ kind: "checking" });
-        masterPlusWarning().then(setMasterPlus, () => setMasterPlus(null));
+        masterPlusWarning(stageRule.load()).then(setMasterPlus, () =>
+            setMasterPlus(null),
+        );
         if (!signedIn()) {
             setPhase({ kind: "failed", message: "Sign in to Bunpro first." });
             return;

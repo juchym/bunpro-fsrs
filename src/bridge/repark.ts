@@ -1,12 +1,13 @@
 /**
- * Re-parking: move the Bunpro item to the stage that reflects Anki's interval:
- * the lowest whose interval (with the user's modifier) is at least Anki's, or
- * Master (stageForInterval). So Bunpro never brings the item back before Anki
- * would, its stage says how well it's known, and, if the bridge stops,
- * Bunpro's own schedule is close to Anki's. The stage is set exactly: only a
- * raise sets the next review from now, so an item at the stage or above it
- * (but due) is lowered one stage first. A card in an (re)learning step has no
- * interval to follow and isn't moved.
+ * Re-parking: move the Bunpro item to the stage that reflects Anki's interval
+ * (stageForInterval, with the user's modifier): under Later the lowest whose
+ * interval is at least Anki's (or Master), erring late; under Earlier the
+ * highest no longer than Anki's, erring early. Either way its stage says how
+ * well it's known and, if the bridge stops, Bunpro's own schedule is close to
+ * Anki's. The stage is set exactly: only a raise sets the next review from
+ * now, so an item at the stage or above it (but due) is lowered one stage
+ * first. A card in an (re)learning step has no interval to follow and isn't
+ * moved.
  * Bunpro may round the date down (to its 3 AM with daily Review Queueing
  * Timing), so it can come a little before Anki's day starts; a sync lowers
  * the item on Anki's due day anyway.
@@ -20,6 +21,7 @@ import {
 } from "@/bunpro/items";
 import { stageForInterval } from "@/bunpro/stages";
 import { setStreak } from "@/bunpro/streak";
+import { stageRule } from "@/storage";
 import { notify } from "@/ui/notice";
 
 /** Sets the item's stage, writing only what's needed; returns the stage it ended up at. */
@@ -110,6 +112,7 @@ export async function followAnki(
                 stageForInterval(
                     interval,
                     await strictIntervalModifier(stub.item.type),
+                    stageRule.load(),
                 ),
             );
             bunpro = ` · Bunpro stage ${stage}`;

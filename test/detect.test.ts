@@ -52,6 +52,7 @@ function input(
         hasHistory: true,
         now: NOW,
         modifier: 1,
+        stageRule: "later",
         today: TODAY,
         ...over,
     };
@@ -305,6 +306,19 @@ describe("the stage for the interval", () => {
             stepsOf(input({}, { streak, nextReview: future })),
         ).toMatchObject([{ kind: "park", stage: 5, wanted: WANTED }]);
     });
+    it("is parked at the highest stage no longer than the interval under Earlier", () => {
+        expect(
+            stepsOf(
+                input(
+                    {
+                        stub: { ...input().stub, interval: 10 },
+                        stageRule: "earlier",
+                    },
+                    { streak: 7, nextReview: future },
+                ),
+            ),
+        ).toMatchObject([{ kind: "park", stage: 6 }]);
+    });
     it("is parked when due on Bunpro at the right stage", () => {
         expect(stepsOf(input({}, { nextReview: past }))).toMatchObject([
             { kind: "park", stage: 5 },
@@ -406,6 +420,16 @@ describe("a Master item with Master+", () => {
                 input(master, { ...flagged, streak: 11, nextReview: past }),
             ),
         ).toMatchObject([{ kind: "park", stage: 12 }]);
+    });
+    it("is not a Master+ problem under Earlier, which targets stage 11 for 400 d", () => {
+        expect(
+            stepsOf(
+                input(
+                    { ...master, stageRule: "earlier" },
+                    { ...flagged, streak: 12, nextReview: past },
+                ),
+            ),
+        ).toMatchObject([{ kind: "park", stage: 11 }]);
     });
     it("is parked when flagged but the target is lower", () => {
         expect(

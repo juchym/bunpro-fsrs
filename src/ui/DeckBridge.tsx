@@ -18,7 +18,7 @@ import {
 import { type DeckInfo, fetchDeck, fetchDeckItems } from "@/bunpro/decks";
 import { accountMismatch, intervalModifier } from "@/bunpro/account";
 import { fetchReviewsFor, itemKey } from "@/bunpro/items";
-import { loadLink, onLinkChanged } from "@/storage";
+import { loadLink, onLinkChanged, stageRule } from "@/storage";
 
 import { openSettings } from "./dialog";
 import { CLOSE_ANKI, Failed, Panel } from "./kit";
@@ -94,6 +94,7 @@ export function DeckBridge({ code }: { code: string }) {
             const stubs: StubNote[] = [];
             let started = 0;
             const now = Date.now();
+            const rule = stageRule.load();
             // A deck can list an item twice (in two units): count it once.
             const seen = new Set<string>();
             for (const item of items) {
@@ -114,6 +115,7 @@ export function DeckBridge({ code }: { code: string }) {
                         config,
                         today,
                         modifier[item.type],
+                        rule,
                         now,
                     ),
                 });

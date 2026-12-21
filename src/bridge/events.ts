@@ -86,7 +86,7 @@ export interface AnkiDue {
 export interface Park {
     kind: "park";
     review: ReviewState;
-    /** The stage to park at (see stageForInterval). */
+    /** The stage to park at (see stageForInterval: Later or Earlier). */
     stage: number;
     /** When Anki wants the item, ms; null if Anki's day is unknown. */
     wanted: number | null;

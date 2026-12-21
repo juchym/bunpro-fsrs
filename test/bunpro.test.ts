@@ -364,18 +364,29 @@ describe("Master+", () => {
             ],
         };
         const { masterPlusWarning } = await settings();
-        expect(await masterPlusWarning()).toBe(
+        expect(await masterPlusWarning("later")).toBe(
             "Master+ is on for vocab. A bridged item whose Anki interval is past 176 days is at Master on Bunpro, and Master+ may bring it back early; the script tells you if it does.",
+        );
+    });
+
+    it("gives the Master threshold of the stage rule", async () => {
+        world().settingsReply = {
+            allow_recurring_mastered_grammar: true,
+            allow_recurring_mastered_vocab: false,
+        };
+        const { masterPlusWarning } = await settings();
+        expect(await masterPlusWarning("earlier")).toBe(
+            "Master+ is on for grammar. A bridged item whose Anki interval is 730 days or more is at Master on Bunpro, and Master+ may bring it back early; the script tells you if it does.",
         );
     });
 
     it("says nothing when it's off, missing or unreadable", async () => {
         const { masterPlusWarning } = await settings();
-        expect(await masterPlusWarning()).toBeNull();
+        expect(await masterPlusWarning("later")).toBeNull();
         world().settingsReply = { user: { theme: "dark" } };
-        expect(await masterPlusWarning()).toBeNull();
+        expect(await masterPlusWarning("later")).toBeNull();
         world().settingsReply = { allow_recurring_mastered_vocab: "yes" };
-        expect(await masterPlusWarning()).toBeNull();
+        expect(await masterPlusWarning("later")).toBeNull();
     });
 });
 
@@ -386,15 +397,96 @@ describe("stages", () => {
         // a sensible stage too.
         expect(
             [0, 0.1, 0.5, 1, 3, 30, 100, 176, 177, 400, 730, 1000].map((d) =>
-                stageForInterval(d, 1),
+                stageForInterval(d, 1, "later"),
             ),
         ).toEqual([1, 1, 3, 3, 5, 9, 11, 11, 12, 12, 12, 12]);
         // Exactly a stage's interval counts; a day over doesn't.
-        expect(stageForInterval(48, 1)).toBe(9);
-        expect(stageForInterval(49, 1)).toBe(10);
+        expect(stageForInterval(48, 1, "later")).toBe(9);
+        expect(stageForInterval(49, 1, "later")).toBe(10);
         // Times the SRS interval modifier: stage 9 is 38.4 d at x0.8.
-        expect(stageForInterval(38, 0.8)).toBe(9);
-        expect(stageForInterval(39, 0.8)).toBe(10);
+        expect(stageForInterval(38, 0.8, "later")).toBe(9);
+        expect(stageForInterval(39, 0.8, "later")).toBe(10);
+    });
+
+    it("gives the highest stage whose interval doesn't exceed an Anki interval, under Earlier", async () => {
+        const { stageForInterval } = await import("@/bunpro/stages");
+        expect(
+            [1, 3, 12, 13, 175, 176, 729, 730, 1000].map((d) =>
+                stageForInterval(d, 1, "earlier"),
+            ),
+        ).toEqual([3, 4, 7, 7, 10, 11, 11, 12, 12]);
+        // Times the SRS interval modifier: stage 9 is 38.4 d at x0.8.
+        expect(stageForInterval(38, 0.8, "earlier")).toBe(8);
+        expect(stageForInterval(39, 0.8, "earlier")).toBe(9);
+        // At x2 stage 3 is 2 d, stage 4 is 4 d.
+        expect(stageForInterval(3, 2, "earlier")).toBe(3);
+        expect(stageForInterval(4, 2, "earlier")).toBe(4);
+        // At x0.5 stage 4 is 1 d: stage 3 is 12 h, stage 5 is 2 d.
+        expect(stageForInterval(1, 0.5, "earlier")).toBe(4);
+        expect(stageForInterval(2, 0.5, "earlier")).toBe(5);
+    });
+
+    it("gives the same stage under both rules for a stage's own interval", async () => {
+        const { stageForInterval } = await import("@/bunpro/stages");
+        const stages: [number, number][] = [
+            [1, 3],
+            [2, 4],
+            [4, 5],
+            [8, 6],
+            [12, 7],
+            [24, 8],
+            [48, 9],
+            [96, 10],
+            [176, 11],
+            [730, 12],
+        ];
+        for (const [days, stage] of stages) {
+            expect(stageForInterval(days, 1, "later")).toBe(stage);
+            expect(stageForInterval(days, 1, "earlier")).toBe(stage);
+        }
+    });
+
+    it("never gives stage 0 under Earlier: stage 1 if none fits", async () => {
+        const { stageForInterval } = await import("@/bunpro/stages");
+        expect(stageForInterval(0, 1, "earlier")).toBe(1);
+        expect(stageForInterval(0.1, 1, "earlier")).toBe(1);
+        expect(stageForInterval(1, 7, "earlier")).toBe(1);
+    });
+
+    it("gives a bridged stage back under both rules", async () => {
+        const { stageDays, stageForInterval } = await import("@/bunpro/stages");
+        for (const rule of ["later", "earlier"] as const) {
+            for (let stage = 3; stage <= 12; stage++)
+                expect(stageForInterval(stageDays(stage), 1, rule)).toBe(stage);
+            // Stages 1 and 2 are bridged as 1 d, which is stage 3.
+            expect(stageForInterval(stageDays(1), 1, rule)).toBe(3);
+            expect(stageForInterval(stageDays(2), 1, rule)).toBe(3);
+        }
+    });
+
+    it("gives a bridged stage back with a modifier too, but for stage 3's 1 d minimum", async () => {
+        const { stageDays, stageForInterval } = await import("@/bunpro/stages");
+        // The 1 d minimum is above stage 3's interval (and, under Later, its
+        // rounded-down one), so these come back as stage 4.
+        const raised: Record<string, number[]> = {
+            later: [0.5, 0.8, 0.9],
+            earlier: [0.5],
+        };
+        for (const rule of ["later", "earlier"] as const)
+            for (const modifier of [0.5, 0.8, 0.9, 1, 1.25, 2])
+                for (let stage = 3; stage <= 12; stage++)
+                    expect(
+                        stageForInterval(
+                            stageDays(stage, modifier, rule),
+                            modifier,
+                            rule,
+                        ),
+                        `${rule} x${modifier} stage ${stage}`,
+                    ).toBe(
+                        stage === 3 && raised[rule]?.includes(modifier)
+                            ? 4
+                            : stage,
+                    );
     });
 
     it("gives a stage's interval in whole days, at least 1", async () => {
@@ -407,6 +499,10 @@ describe("stages", () => {
         expect(stageDays(11, 0.5)).toBe(88);
         // Rounded down, so stageForInterval gives the stage back: 4 d x0.9 is 3.6 d.
         expect(stageDays(5, 0.9)).toBe(3);
+        // Rounded up under Earlier, so it gives the stage back there.
+        expect(stageDays(5, 0.9, "earlier")).toBe(4);
+        expect(stageDays(4, 1.25, "earlier")).toBe(3);
+        expect(stageDays(1, 0.5, "earlier")).toBe(1);
         expect(stageDays(4, 1.25)).toBe(2);
         expect(stageDays(1, 0.5)).toBe(1);
         expect(stageDays(-1)).toBe(1);

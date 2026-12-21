@@ -17,16 +17,23 @@ const STAGE_SECONDS = [
 
 export const MASTER_STAGE = 12;
 
+/** Which side of Anki's interval the stage errs on (the "stageRule" setting). */
+export type StageRule = "later" | "earlier";
+
 /**
- * A stage's interval in whole days (rounded down, so the stage is the one
- * stageForInterval gives for it), at least 1 (Anki review cards need one),
- * times the SRS interval modifier. With a modifier below 1 the minimum can
- * still exceed stage 3's interval: Anki intervals are whole days.
+ * A stage's interval in whole days, at least 1 (Anki review cards need one),
+ * times the SRS interval modifier. Rounded so that stageForInterval gives the
+ * stage back: down under Later, up under Earlier. With a modifier below 1 the
+ * minimum can still exceed stage 3's interval: Anki intervals are whole days.
  */
-export const stageDays = (stage: number, modifier = 1): number =>
+export const stageDays = (
+    stage: number,
+    modifier = 1,
+    rule: StageRule = "later",
+): number =>
     Math.max(
         1,
-        Math.floor(
+        (rule === "later" ? Math.floor : Math.ceil)(
             ((STAGE_SECONDS[Math.min(Math.max(stage, 0), MASTER_STAGE)] ?? 0) *
                 modifier) /
                 86400,
@@ -34,13 +41,28 @@ export const stageDays = (stage: number, modifier = 1): number =>
     );
 
 /**
- * The lowest stage (1 to Master) whose interval, times the SRS interval
- * modifier, is at least `days`; Master if none is. So when the bridge stops,
- * Bunpro doesn't bring the item back before Anki would.
+ * The stage (1 to Master) for an Anki interval of `days`, with each stage's
+ * interval times the SRS interval modifier.
+ * Later: the lowest stage at least as long as `days`, Master if none is: if
+ * the bridge stops, Bunpro errs late.
+ * Earlier: the highest stage no longer than `days`, stage 1 if none is: if
+ * the bridge stops, Bunpro errs early.
  */
-export const stageForInterval = (days: number, modifier: number): number => {
-    const stage = STAGE_SECONDS.findIndex(
-        (seconds, i) => i > 0 && seconds * modifier >= days * 86400,
-    );
-    return stage === -1 ? MASTER_STAGE : stage;
+export const stageForInterval = (
+    days: number,
+    modifier: number,
+    rule: StageRule,
+): number => {
+    const seconds = days * 86400;
+    if (rule === "later") {
+        const stage = STAGE_SECONDS.findIndex(
+            (stageSeconds, i) => i > 0 && stageSeconds * modifier >= seconds,
+        );
+        return stage === -1 ? MASTER_STAGE : stage;
+    }
+    // The stages are in order, so how many fit is the highest that does.
+    const fitting = STAGE_SECONDS.filter(
+        (stageSeconds, i) => i > 0 && stageSeconds * modifier <= seconds,
+    ).length;
+    return Math.max(1, fitting);
 };

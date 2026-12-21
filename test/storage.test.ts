@@ -50,6 +50,19 @@ describe("the experiments", () => {
     });
 });
 
+describe("the stage rule", () => {
+    it("is Later by default, and when what's stored doesn't fit", () => {
+        expect(st.stageRule.load()).toBe("later");
+        world().gm.set("stageRule", "sooner");
+        expect(st.stageRule.load()).toBe("later");
+    });
+
+    it("loads back as saved", () => {
+        st.stageRule.save("earlier");
+        expect(st.stageRule.load()).toBe("earlier");
+    });
+});
+
 describe("the link", () => {
     it("tells every listener when it changes, unless asked not to", async () => {
         const heard: string[] = [];

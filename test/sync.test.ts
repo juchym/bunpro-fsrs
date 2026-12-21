@@ -187,6 +187,20 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
         expect(texts(out)).toContain("Moved 1 item");
     });
 
+    it("moves an item to the other rule's stage at the next full check, and back", async () => {
+        // 10 d: stage 7 (12 d) under Later, stage 6 (8 d) under Earlier.
+        setup([{ gp: 19, streak: 7, due: DAY0 + 3, next: NOW + D }]);
+        await t.full();
+        expect(world().bunpro).toEqual([]);
+        t.stageRule.save("earlier");
+        const out = await t.full();
+        expect(review(19).streak).toBe(6);
+        expect(texts(out)).toContain("Moved 1 item");
+        t.stageRule.save("later");
+        await t.full();
+        expect(review(19).streak).toBe(7);
+    });
+
     it("lowers a stage that is too high, then raises it", async () => {
         setup([{ gp: 6, streak: 9, due: DAY0 + 1, next: NOW + 40 * D }]);
         await t.full();

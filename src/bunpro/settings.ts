@@ -2,6 +2,7 @@
 import * as z from "@/schema";
 
 import { bunproRequest } from "./api";
+import type { StageRule } from "./stages";
 
 /** The Master+ switches; anything else in their object is ignored. */
 const MasterPlus = z.object({
@@ -22,14 +23,17 @@ function findHolder(value: unknown, key: string): object | null {
 
 /**
  * A note if Master+ (recurring mastered reviews) is on for either type, or
- * null. A bridged item whose Anki interval is past 176 days is parked at
- * Master, where Master+ may bring it back early (reported by detect.ts). Seen 2026-12-11: reviews created while
+ * null. A bridged item is parked at Master when its Anki interval is past 176
+ * days (Later) or at least 730 days (Earlier), and Master+ may bring it back
+ * early (reported by detect.ts). Seen 2026-12-11: reviews created while
  * Master+ is on get `is_recurring_mastered` at once (stage 0), older reviews
  * don't (answering or set_streak to stage 12 left the flag false), and "Mark
  * as mastered" sets it. A flagged item at stage 12 comes back on the recurring
  * schedule; set_streak keeps the flag.
  */
-export async function masterPlusWarning(): Promise<string | null> {
+export async function masterPlusWarning(
+    rule: StageRule,
+): Promise<string | null> {
     const raw = await bunproRequest<unknown>("GET", "/user/advanced_settings");
     const parsed = MasterPlus.safeParse(
         findHolder(raw, "allow_recurring_mastered_vocab"),
@@ -41,5 +45,6 @@ export async function masterPlusWarning(): Promise<string | null> {
         s.allow_recurring_mastered_vocab === true && "vocab",
     ].filter(Boolean);
     if (on.length === 0) return null;
-    return `Master+ is on for ${on.join(" and ")}. A bridged item whose Anki interval is past 176 days is at Master on Bunpro, and Master+ may bring it back early; the script tells you if it does.`;
+    const master = rule === "later" ? "past 176 days" : "730 days or more";
+    return `Master+ is on for ${on.join(" and ")}. A bridged item whose Anki interval is ${master} is at Master on Bunpro, and Master+ may bring it back early; the script tells you if it does.`;
 }

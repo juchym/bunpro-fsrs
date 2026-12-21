@@ -9,7 +9,7 @@ import { stubFields } from "./stubs";
 import { linkAccount } from "@/bunpro/account";
 import { fetchReviewsFor, itemKey } from "@/bunpro/items";
 import { masterPlusWarning } from "@/bunpro/settings";
-import type { AnkiLink } from "@/storage";
+import { type AnkiLink, stageRule } from "@/storage";
 import { plural } from "@/util";
 
 interface NoteInfo {
@@ -147,7 +147,9 @@ export async function checkDeck(deck: {
     // retention, parameters): the bridge follows whatever Anki schedules.
 
     // 4. Bunpro's Master+ (a note only; reading it may fail harmlessly).
-    const masterPlus = await masterPlusWarning().catch(() => null);
+    const masterPlus = await masterPlusWarning(stageRule.load()).catch(
+        () => null,
+    );
     if (masterPlus) check.warnings.push(masterPlus);
     return check;
 }

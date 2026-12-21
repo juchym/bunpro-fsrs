@@ -27,7 +27,7 @@ import {
     type ReviewState,
 } from "@/bunpro/items";
 import { isReviewableType } from "@/bunpro/reviews";
-import { MASTER_STAGE, stageDays } from "@/bunpro/stages";
+import { MASTER_STAGE, stageDays, type StageRule } from "@/bunpro/stages";
 import { type AnkiLink, dropAnswers } from "@/storage";
 import { chunks } from "@/util";
 
@@ -112,9 +112,11 @@ export function planStub(
     today: AnkiDay,
     /** The item type's SRS interval modifier (intervalModifier). */
     modifier: number,
+    /** The stage rule: the interval is rounded the way it needs to give the stage back. */
+    rule: StageRule,
     now = Date.now(),
 ): StubPlan {
-    const ivl = stageDays(review.streak, modifier);
+    const ivl = stageDays(review.streak, modifier, rule);
     const reps = review.timesStudied;
     const lapses = Math.round(reps * (1 - review.accuracy / 100));
     const mastered = review.streak >= MASTER_STAGE;

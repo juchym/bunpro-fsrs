@@ -10,6 +10,11 @@
   elsewhere since the panel opened is no longer bridged from the old one (you are asked
   to confirm the new plan, with a note of what changed). The panel follows changes made on Bunpro's page, and opening
   or returning to an item's page checks its bridged item against Anki at once.
+- A new Settings choice, Bunpro stage for an item not due in Anki: Later (the default) or
+  Earlier. Later puts it at the lowest stage at least as long as Anki's interval; Earlier,
+  at the highest stage no longer, so Bunpro shows it early rather than late if the bridge
+  stops, at the cost of more moves on Bunpro while it runs. A change applies at the next
+  full check.
 - The Bunpro stage now follows Anki's interval: the lowest stage at least as long, and
   Master past 176 days. If the bridge stops, Bunpro schedules items about as Anki would.
   Items already bridged are moved at the next full check. Items in a (re)learning step

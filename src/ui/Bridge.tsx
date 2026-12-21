@@ -30,7 +30,7 @@ import {
 import type { ReviewableType } from "@/bunpro/reviews";
 import { accountMismatch, intervalModifier } from "@/bunpro/account";
 import { MASTER_STAGE } from "@/bunpro/stages";
-import { loadLink, onLinkChanged } from "@/storage";
+import { loadLink, onLinkChanged, stageRule } from "@/storage";
 
 import { openSettings } from "./dialog";
 import { CLOSE_ANKI, Failed, Panel } from "./kit";
@@ -168,6 +168,7 @@ export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
                     config,
                     await todayP,
                     await intervalModifier(item.type),
+                    stageRule.load(),
                 );
                 show({
                     kind: "ready",

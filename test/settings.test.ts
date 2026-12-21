@@ -136,6 +136,11 @@ describe("Create new", () => {
         expect(
             await screen.findByText(/Master\+ is on for grammar/),
         ).toBeTruthy();
+        expect(text()).toContain("is past 176 days");
+        cleanup();
+        storage.stageRule.save("earlier");
+        await open(null);
+        expect(await screen.findByText(/730 days or more/)).toBeTruthy();
         cleanup();
         world().failPaths.set("/user/advanced_settings", 500);
         await open(null);
@@ -327,6 +332,32 @@ describe("linked", () => {
             GrammarPoint: true,
             Vocab: true,
         });
+    });
+
+    it("shows the stage rule, Later by default, and saves the other", async () => {
+        await open();
+        const later = screen.getByLabelText<HTMLInputElement>(
+            "Later (default): the lowest stage at least as long as Anki's interval",
+        );
+        const earlier = screen.getByLabelText<HTMLInputElement>(
+            "Earlier: the highest stage no longer than Anki's interval",
+        );
+        expect([later.checked, earlier.checked]).toEqual([true, false]);
+        fireEvent.click(earlier);
+        expect(storage.stageRule.load()).toBe("earlier");
+        expect([later.checked, earlier.checked]).toEqual([false, true]);
+        fireEvent.click(later);
+        expect(storage.stageRule.load()).toBe("later");
+    });
+
+    it("shows the stored stage rule", async () => {
+        storage.stageRule.save("earlier");
+        await open();
+        expect(
+            screen.getByLabelText<HTMLInputElement>(
+                "Earlier: the highest stage no longer than Anki's interval",
+            ).checked,
+        ).toBe(true);
     });
 
     it("shows the experiments, all on, and saves a toggle", async () => {

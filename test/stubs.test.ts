@@ -72,13 +72,13 @@ const entry = (gp: number, state: Partial<ReviewState> = {}) => {
     return {
         item: item(gp),
         review,
-        plan: st.planStub(review, {}, TODAY, 1),
+        plan: st.planStub(review, {}, TODAY, 1, "later"),
     };
 };
 
 describe("planning a stub", () => {
     it("copies the stage's interval, the counts and the next review's Anki day", () => {
-        expect(st.planStub(reviewOf(1), {}, TODAY, 1)).toEqual({
+        expect(st.planStub(reviewOf(1), {}, TODAY, 1, "later")).toEqual({
             ivl: 4,
             factor: 2500,
             reps: 10,
@@ -96,6 +96,7 @@ describe("planning a stub", () => {
                 {},
                 TODAY,
                 1,
+                "later",
             ).dueInDays,
         ).toBe(9);
         // 66% of 6: two misses, as Bunpro truncates 4/6.
@@ -105,22 +106,30 @@ describe("planning a stub", () => {
                 {},
                 TODAY,
                 1,
+                "later",
             ).lapses,
         ).toBe(2);
     });
 
     it("scales the interval by the SRS interval modifier", () => {
-        expect(st.planStub(reviewOf(1), {}, TODAY, 2).ivl).toBe(8);
-        expect(st.planStub(reviewOf(1), {}, TODAY, 0.5).ivl).toBe(2);
+        expect(st.planStub(reviewOf(1), {}, TODAY, 2, "later").ivl).toBe(8);
+        expect(st.planStub(reviewOf(1), {}, TODAY, 0.5, "later").ivl).toBe(2);
         // At least a day.
         expect(
-            st.planStub(reviewOf(1, { streak: 1 }), {}, TODAY, 0.5).ivl,
+            st.planStub(reviewOf(1, { streak: 1 }), {}, TODAY, 0.5, "later")
+                .ivl,
         ).toBe(1);
+    });
+
+    it("rounds the interval up under Earlier, as stageForInterval needs", () => {
+        // Stage 5 at x0.9 is 3.6 d.
+        expect(st.planStub(reviewOf(1), {}, TODAY, 0.9, "later").ivl).toBe(3);
+        expect(st.planStub(reviewOf(1), {}, TODAY, 0.9, "earlier").ivl).toBe(4);
     });
 
     it("is due on the Anki day the next review falls in, as Anki schedules", () => {
         const due = (nextReview: string | null, now?: number) =>
-            st.planStub(reviewOf(1, { nextReview }), {}, TODAY, 1, now)
+            st.planStub(reviewOf(1, { nextReview }), {}, TODAY, 1, "later", now)
                 .dueInDays;
         // Anki's today runs to Dec 14, 4 AM.
         expect(due(at(12, 13, 23))).toBe(0);
@@ -148,6 +157,7 @@ describe("planning a stub", () => {
             {},
             TODAY,
             1,
+            "later",
         );
         expect(plan).toMatchObject({
             ivl: 730,
@@ -160,12 +170,18 @@ describe("planning a stub", () => {
 
     it("replays the difficulty and picks the matching ease with FSRS-6 parameters", () => {
         const d = fsrs.replayD(10, 1);
-        const plan = st.planStub(reviewOf(1), FSRS, TODAY, 1);
+        const plan = st.planStub(reviewOf(1), FSRS, TODAY, 1, "later");
         expect(plan.difficulty).toBe(d);
         expect(plan.factor).toBe(Math.round(fsrs.easeFor(d, 4) * 1000));
         // Historical retention defaults to 0.9.
         expect(
-            st.planStub(reviewOf(1), { fsrsParams6: FSRS6_DEFAULTS }, TODAY, 1),
+            st.planStub(
+                reviewOf(1),
+                { fsrsParams6: FSRS6_DEFAULTS },
+                TODAY,
+                1,
+                "later",
+            ),
         ).toEqual(plan);
     });
 
@@ -177,12 +193,14 @@ describe("planning a stub", () => {
         });
         const d = fsrs.replayD(20, 15);
         expect(fsrs.easeFor(d, 176)).toBeLessThan(1.3);
-        expect(st.planStub(review, FSRS, TODAY, 1).factor).toBe(1300);
+        expect(st.planStub(review, FSRS, TODAY, 1, "later").factor).toBe(1300);
     });
 
     it("uses Anki's default ease without a full set of parameters", () => {
         for (const preset of [{ fsrsParams6: FSRS6_DEFAULTS.slice(0, 19) }, {}])
-            expect(st.planStub(reviewOf(1), preset, TODAY, 1)).toMatchObject({
+            expect(
+                st.planStub(reviewOf(1), preset, TODAY, 1, "later"),
+            ).toMatchObject({
                 factor: 2500,
                 difficulty: null,
             });

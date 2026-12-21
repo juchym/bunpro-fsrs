@@ -10,7 +10,11 @@ import {
     type Stub,
 } from "@/anki/stubs";
 import type { ReviewState } from "@/bunpro/items";
-import { MASTER_STAGE, stageForInterval } from "@/bunpro/stages";
+import {
+    MASTER_STAGE,
+    stageForInterval,
+    type StageRule,
+} from "@/bunpro/stages";
 
 import type { Problem, Step } from "./events";
 
@@ -33,6 +37,8 @@ export interface DetectInput {
     now: number;
     /** The SRS interval modifier of the stub's item type. */
     modifier: number;
+    /** Which side of Anki's interval the parking stage errs on. */
+    stageRule: StageRule;
     /** Anki's day; null in a quick check, or if it couldn't be read. */
     today: AnkiDay | null;
 }
@@ -64,7 +70,7 @@ interface Context {
     wanted: number | null;
     /** Bunpro's release time has come (`next_review <= now`). */
     dueOnBunpro: boolean;
-    /** The stage invariant 6 wants: the lowest whose interval reaches Anki's. */
+    /** The stage invariant 6 wants (see stageForInterval). */
     parkStage: number;
 }
 
@@ -109,7 +115,11 @@ function contextOf(input: DetectInput, review: ReviewState): Context {
             known?.studied !== counts.studied || known.misses !== counts.misses,
         wanted: wantedAt(stub, today),
         dueOnBunpro: next !== null && next <= now,
-        parkStage: stageForInterval(stub.interval, input.modifier),
+        parkStage: stageForInterval(
+            stub.interval,
+            input.modifier,
+            input.stageRule,
+        ),
     };
 }
 
@@ -264,8 +274,9 @@ function notDueInAnkiIsNotDueOnBunpro(ctx: Context): Step[] | null {
 
 /**
  * Invariant 6: an item not due in Anki that is not being (re)learned is at
- * the lowest Bunpro stage with an interval greater than or equal to its Anki
- * interval (or Master if none). Reconciled by `park`.
+ * the stage its Anki interval gives (stageForInterval): under Later the lowest
+ * Bunpro stage at least as long (or Master if none), under Earlier the highest
+ * no longer. Reconciled by `park`.
  */
 function atStageForInterval(ctx: Context): Step[] | null {
     return settled(ctx) &&

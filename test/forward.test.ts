@@ -70,6 +70,31 @@ describe("forwarding", () => {
         expect(notices()).toBe("gp93: Good → review, 40 d · Bunpro stage 9");
     });
 
+    it.each([
+        ["later", 8],
+        ["earlier", 7],
+    ] as const)(
+        "parks a 13 d interval under %s at stage %i",
+        async (rule, stage) => {
+            setup([due(94)]);
+            t.stageRule.save(rule);
+            world().before["cards.get"] = () => {
+                stub(94).goodIvl = 13;
+            };
+            t.forwardAnswer({
+                reviewId: 940,
+                correct: true,
+                at: NOW,
+                token: "t",
+            });
+            await t.settled();
+            expect(review(94).streak).toBe(stage);
+            expect(notices()).toBe(
+                `gp94: Good → review, 13 d · Bunpro stage ${stage}`,
+            );
+        },
+    );
+
     describe("a Bunpro item already at the stage of its interval", () => {
         // 10 d: stage 7 (12 d).
         const answer = async (gp: number, next: number | null) => {

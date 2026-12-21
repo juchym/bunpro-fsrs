@@ -14,8 +14,10 @@ Checked for every bridged item at every sync. Anki decides the schedule; Bunpro 
 4. **An item due in Anki is due on Bunpro.**
    Reconcile by: (increasing and then) lowering its Bunpro stage.
 
-5. **An item not due in Anki that is not being (re)learned is not due on Bunpro.**
+5. **An item not due in Anki that is not being learned or relearned is not due on Bunpro.**
    Reconcile by: (lowering and then) increasing its Bunpro stage.
 
-6. **An item not due in Anki that is not being (re)learned is at the lowest Bunpro stage with an interval greater than or equal to its Anki interval (or Master if none).**
-   Reconcile by: lowering and then increasing its Bunpro stage to such a stage.
+6a. (Later) **An item not due in Anki that is not being learned or relearned is at the lowest Bunpro stage at least as long as its Anki interval (or Master if none).**
+
+6b. (Earlier) **An item not due in Anki that is not being learned or relearned is at the highest Bunpro stage no longer than its Anki interval.**
+Reconcile by: lowering and then increasing its Bunpro stage to such a stage.

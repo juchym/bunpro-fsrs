@@ -7,6 +7,7 @@ import { GM_deleteValue, GM_getValue, GM_setValue } from "$";
 
 import type { ReviewState } from "@/bunpro/items";
 import { REVIEWABLE_TYPES } from "@/bunpro/reviews";
+import type { StageRule } from "@/bunpro/stages";
 import {
     allEntries,
     clearStore,
@@ -443,6 +444,17 @@ function stored<T>(key: string, schema: z.ZodMiniType<T>, fallback: T) {
         save: (value: T): void => GM_setValue(key, value),
     };
 }
+
+/**
+ * Which Bunpro stage an item not due in Anki is parked at: "later" (the
+ * lowest stage at least as long as Anki's interval) or "earlier" (the highest
+ * stage no longer than it); see stageForInterval.
+ */
+export const stageRule = stored<StageRule>(
+    "stageRule",
+    z.enum(["later", "earlier"]),
+    "later",
+);
 
 /** When a sync last got an answer from Anki (ms since epoch; 0: never). */
 export const lastSyncRunAt = stored("syncLastRun", z.number(), 0);
