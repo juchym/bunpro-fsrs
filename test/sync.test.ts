@@ -2755,6 +2755,69 @@ describe("before a review session", () => {
     });
 });
 
+describe("syncsSettled", () => {
+    /** Due on Bunpro, not in Anki: a quick check moves it. */
+    const dueOnBunpro = (gp: number) => {
+        setup([{ gp, due: DAY0 + 3, next: NOW - H }]);
+        world().gm.set("syncLastFull", Date.now());
+    };
+
+    it("resolves at once when no sync runs", async () => {
+        await expect(t.syncsSettled()).resolves.toBeUndefined();
+    });
+
+    it("resolves only after a running sync has finished, its Bunpro writes included", async () => {
+        dueOnBunpro(90);
+        const sync = t.syncDue({ quiet: true });
+        let writes: string[] | null = null;
+        const settled = t.syncsSettled().then(() => {
+            writes = [...world().bunpro];
+        });
+        await sync;
+        await settled;
+        expect(writes).toEqual([expect.stringMatching(/^set 900 /)]);
+    });
+
+    it("counts a call from the moment it is made, before its first await", async () => {
+        dueOnBunpro(91);
+        const sync = t.syncDue({ quiet: true });
+        await t.syncsSettled();
+        expect(world().bunpro).toEqual([expect.stringMatching(/^set 910 /)]);
+        await sync;
+    });
+
+    it("waits for a sync that starts while it waits", async () => {
+        dueOnBunpro(92);
+        let later: Promise<unknown> = Promise.resolve();
+        // Anki wants item 93 due from now on: only the later sync sees it.
+        setup([
+            { gp: 92, due: DAY0 + 3, next: NOW - H },
+            { gp: 93, isDue: false, next: NOW + D },
+        ]);
+        world().gm.set("syncLastFull", Date.now());
+        world().onHydrate = () => {
+            world().onHydrate = null;
+            stub(93).isDue = true;
+            later = t.syncDue({ quiet: true, full: true });
+        };
+        const first = t.syncDue({ quiet: true });
+        await t.syncsSettled();
+        expect(review(93).streak).toBe(4);
+        await Promise.all([first, later]);
+    });
+
+    it("resolves when the sync failed", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        dueOnBunpro(94);
+        world().before.findCards = () => {
+            throw new Error("busy");
+        };
+        const sync = t.syncDue({ quiet: true });
+        await expect(t.syncsSettled()).resolves.toBeUndefined();
+        await sync;
+    });
+});
+
 describe("rule 4: new in Anki → reset on Bunpro", () => {
     const forgotten = { queue: 0, due: 1, streak: 6, next: NOW + 9 * D };
 

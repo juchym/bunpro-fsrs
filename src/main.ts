@@ -2,13 +2,19 @@ import { GM, GM_registerMenuCommand } from "$";
 
 import { enqueue, forwardAnswer } from "./bridge/forward";
 import { endInflight, markInflight } from "./bridge/inflight";
-import { syncAfterAction, syncDue, watchSyncDue } from "./bridge/syncDue";
+import {
+    syncAfterAction,
+    syncDue,
+    syncsSettled,
+    watchSyncDue,
+} from "./bridge/syncDue";
 import { queueWrapupMisses } from "./bridge/wrapupMisses";
 import { rememberLessons } from "./bridge/autoBridge";
 import {
     watchAnswers,
     watchLessons,
     watchPageReads,
+    watchDueReads,
     watchPendingReviews,
     watchReviewActions,
     watchSessionStart,
@@ -39,6 +45,12 @@ function start() {
         // Read the queue afresh, not the kept copy.
         queueChanged();
         await syncDue({ beforeSession: true });
+    });
+    // One macrotask first: the listeners of the event that made the page read
+    // (a focus, a load) must have started their sync.
+    watchDueReads(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        await syncsSettled();
     });
     GM_registerMenuCommand("Settings", openSettings);
     GM_registerMenuCommand(

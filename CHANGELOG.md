@@ -4,6 +4,8 @@
 
 - Starting a review session on this computer first makes Bunpro's due items match Anki's
   (waiting up to 5 seconds), so the session holds what Anki has due.
+- While a sync runs, Bunpro's page waits (up to 3 seconds) before reading its due counts,
+  so the review button shows the counts after the sync.
 - Bridging an item reads it from Bunpro again first: a stage changed on the page or
   elsewhere since the panel opened is no longer bridged from the old one (you are asked
   to confirm the new plan, with a note of what changed). The panel follows changes made on Bunpro's page, and opening

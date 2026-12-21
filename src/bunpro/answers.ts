@@ -27,6 +27,8 @@ import { isReviewableType } from "./reviews";
 import {
     ACK_EVENT,
     ACTION_EVENT,
+    DUE_ACK_EVENT,
+    DUE_START_EVENT,
     EVENT,
     FAILED_EVENT,
     HYDRATED_EVENT,
@@ -130,6 +132,33 @@ export function watchSessionStart(reconcile: () => Promise<void>): void {
                 .then(() =>
                     document.dispatchEvent(
                         new CustomEvent(SESSION_ACK_EVENT, { detail: token }),
+                    ),
+                ),
+    );
+}
+
+/**
+ * The page holds its reads of the due counts (`GET /user/due`, `GET
+ * /user/queue`) and announces each; `settled` resolves once no sync is
+ * running, and the page is let go then. A failure is only logged: the page
+ * then reads the counts as it would without us.
+ */
+export function watchDueReads(settled: () => Promise<void>): void {
+    listen(
+        DUE_START_EVENT,
+        FailedDetail,
+        "a due count read",
+        ({ token }) =>
+            void settled()
+                .catch((error: unknown) =>
+                    console.warn(
+                        "[bunpro-fsrs] couldn't wait for the sync before a due count read",
+                        error,
+                    ),
+                )
+                .then(() =>
+                    document.dispatchEvent(
+                        new CustomEvent(DUE_ACK_EVENT, { detail: token }),
                     ),
                 ),
     );

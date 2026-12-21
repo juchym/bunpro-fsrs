@@ -53,6 +53,8 @@ async function page(
     end: () => Promise<void> = () => Promise.resolve(),
     // How the script settles a session start; null: nothing listens.
     session: (() => Promise<void>) | null = () => Promise.resolve(),
+    // How the script settles a read of the due counts; null: nothing listens.
+    dueRead: (() => Promise<void>) | null = () => Promise.resolve(),
 ) {
     const scripts: { textContent: string; remove: () => void }[] = [];
     Object.assign(document, {
@@ -81,6 +83,7 @@ async function page(
         },
     });
     if (session) answers.watchSessionStart(session);
+    if (dueRead) answers.watchDueReads(dueRead);
     answers.watchReviewActions((ids) => actions.push(ids));
     answers.watchPageReads((ids) => reads.push(ids));
     answers.watchPendingReviews((reviews) => pending.push(reviews));
@@ -1126,5 +1129,115 @@ describe("lesson quiz misses", () => {
         );
         change(state({ "total-submissions-count": "4" }));
         expect(m.takeLessonMisses("GrammarPoint", 994)).toBe(1);
+    });
+});
+
+describe("holding the reads of the due counts", () => {
+    const timers = () =>
+        vi.useFakeTimers({
+            toFake: ["Date", "setTimeout", "clearTimeout"],
+            now: NOW,
+        });
+    const due = `${API}/user/due`;
+    const queue = `${API}/user/queue`;
+    const slow = () => new Promise<void>(() => undefined);
+    const withDueRead = (dueRead: (() => Promise<void>) | null) =>
+        page(undefined, undefined, undefined, undefined, dueRead);
+
+    it.each([due, queue, `${due}?x=1`, `${queue}?x=1`])(
+        "sends %s only once the script has settled, and at once then",
+        async (target) => {
+            timers();
+            const order: string[] = [];
+            let release = () => {};
+            const { win } = await page(
+                () => {
+                    order.push("request");
+                    return new Response("{}");
+                },
+                undefined,
+                undefined,
+                undefined,
+                () => {
+                    order.push("wait");
+                    return new Promise<void>((resolve) => (release = resolve));
+                },
+            );
+            const read = win.fetch(target);
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(order).toEqual(["wait"]);
+            release();
+            await read;
+            expect(order).toEqual(["wait", "request"]);
+            expect(vi.getTimerCount()).toBe(0);
+        },
+    );
+
+    it("sends the request after 3 s when the script takes longer", async () => {
+        timers();
+        const { win } = await withDueRead(slow);
+        let sent = false as boolean;
+        void win.fetch(due).then(() => (sent = true));
+        await vi.advanceTimersByTimeAsync(2999);
+        expect(sent).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(sent).toBe(true);
+    });
+
+    it("sends the request after 3 s when nothing listens", async () => {
+        timers();
+        const { win } = await withDueRead(null);
+        let sent = false as boolean;
+        void win.fetch(due).then(() => (sent = true));
+        await vi.advanceTimersByTimeAsync(2999);
+        expect(sent).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(sent).toBe(true);
+    });
+
+    it("lets the request go at once when the script fails, and says so in the console", async () => {
+        timers();
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const { win } = await withDueRead(() =>
+            Promise.reject(new Error("broken")),
+        );
+        await win.fetch(due);
+        expect(warn).toHaveBeenCalledWith(
+            "[bunpro-fsrs] couldn't wait for the sync before a due count read",
+            expect.any(Error),
+        );
+    });
+
+    it("doesn't hold other verbs or other paths", async () => {
+        timers();
+        const { win } = await withDueRead(slow);
+        await win.fetch(due, { method: "POST" });
+        await win.fetch(queue, { method: "PATCH" });
+        await win.fetch(`${API}/user_stats/review_queue`);
+        await win.fetch(`${API}/user/advanced_settings`);
+    });
+
+    it("doesn't hold a read that follows the script's own nudge", async () => {
+        timers();
+        let starts = 0;
+        const { win, answers } = await withDueRead(() => {
+            starts++;
+            return slow();
+        });
+        answers.refreshDueCounts();
+        await win.fetch(due);
+        await win.fetch(queue);
+        expect(starts).toBe(0);
+    });
+
+    it("holds a read once the nudge's window has passed", async () => {
+        timers();
+        const { win, answers } = await withDueRead(slow);
+        answers.refreshDueCounts();
+        vi.setSystemTime(NOW + 2001);
+        let sent = false as boolean;
+        void win.fetch(due).then(() => (sent = true));
+        await vi.advanceTimersByTimeAsync(100);
+        expect(sent).toBe(false);
     });
 });

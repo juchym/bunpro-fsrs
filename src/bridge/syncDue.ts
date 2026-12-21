@@ -39,6 +39,9 @@
  * releases before Anki wants it, is followed within a minute, not at the next
  * full check.
  *
+ * Bunpro's page holds its reads of the due counts while a sync runs
+ * (syncsSettled), so they show the counts after it.
+ *
  * When a review session starts on this computer, Bunpro's page holds its
  * request for the items (shim.ts) until a quick check has run, so the session
  * loads what Anki has due.
@@ -109,11 +112,33 @@ export interface SyncReport {
     text: string;
 }
 
+/** Calls of syncDue in progress, from the moment each is made. */
+let calls = 0;
+/** Waiters for no call in progress. */
+let idle: (() => void)[] = [];
+
+/**
+ * Resolves once no syncDue call is in progress, those made while it waits
+ * included. Never rejects, whether or not the sync succeeded.
+ */
+export function syncsSettled(): Promise<void> {
+    if (calls === 0) return Promise.resolve();
+    return new Promise((resolve) => idle.push(resolve));
+}
+
 /** Whether this tab is syncing now (an automatic or a manual run). */
 export const syncRunning = (): boolean => current !== null;
 
 /** When the last check reached Anki (any tab), or 0. */
 export const lastSyncRun = (): number => lastSyncRunAt.load();
+
+interface SyncOptions {
+    manual?: boolean;
+    quiet?: boolean;
+    full?: boolean;
+    only?: number[];
+    beforeSession?: boolean;
+}
 
 /**
  * Automatic runs report only what they changed (and each problem once). A
@@ -124,14 +149,21 @@ export const lastSyncRun = (): number => lastSyncRunAt.load();
  * review session. All three wait for a running sync instead of skipping.
  */
 export async function syncDue(
-    options: {
-        manual?: boolean;
-        quiet?: boolean;
-        full?: boolean;
-        only?: number[];
-        beforeSession?: boolean;
-    } = {},
+    options: SyncOptions = {},
 ): Promise<SyncReport[]> {
+    calls++;
+    try {
+        return await syncOnce(options);
+    } finally {
+        if (--calls === 0) {
+            const waiting = idle;
+            idle = [];
+            waiting.forEach((resolve) => resolve());
+        }
+    }
+}
+
+async function syncOnce(options: SyncOptions): Promise<SyncReport[]> {
     const reports: SyncReport[] = [];
     const report = (kind: SyncReport["kind"], text: string) => {
         reports.push({ kind, text });

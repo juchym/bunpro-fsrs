@@ -431,6 +431,71 @@ describe("start-up", () => {
         Reflect.deleteProperty(document, "readyState");
     });
 
+    /**
+     * The page announces a read of its due counts, then the tab becomes
+     * visible, in one task (a microtask checkpoint between). Resolves with the Bunpro writes made when the
+     * script let the read go.
+     */
+    const dueReads = async (sync: boolean) => {
+        Object.defineProperty(document, "readyState", {
+            value: "loading",
+            configurable: true,
+        });
+        setup([{ gp: 74, due: DAY0 + 3, next: NOW - 3600e3 }]);
+        world().gm.set("syncLastFull", NOW);
+        // No poll timer outlives the test.
+        vi.useFakeTimers({ toFake: ["Date", "setInterval"], now: NOW });
+        await import("@/main");
+        // Started while not linked: its first run ends at once, and the
+        // listener for the tab becoming visible is in place.
+        const { watchSyncDue } = await import("@/bridge/syncDue");
+        watchSyncDue();
+        const storage = await import("@/storage");
+        storage.saveLink(LINK, { quiet: true });
+        const acked = new Promise<{ detail: string; writes: string[] }>(
+            (resolve) =>
+                document.addEventListener("bunpro-fsrs:due-ack", (e) =>
+                    resolve({
+                        detail: String((e as CustomEvent).detail),
+                        writes: [...world().bunpro],
+                    }),
+                ),
+        );
+        document.dispatchEvent(
+            new CustomEvent("bunpro-fsrs:due-start", {
+                detail: JSON.stringify({ token: "t2" }),
+            }),
+        );
+        if (sync) {
+            // A browser runs the microtasks between two listeners of one
+            // event: only the next task is sure to come after them all.
+            await Promise.resolve();
+            Object.defineProperty(document, "visibilityState", {
+                value: "visible",
+                configurable: true,
+            });
+            document.dispatchEvent(new Event("visibilitychange"));
+        }
+        return acked;
+    };
+
+    it("holds the page's read of its due counts until the sync running then has moved the items", async () => {
+        const acked = await dueReads(true);
+        expect(acked.detail).toBe("t2");
+        expect(acked.writes).toEqual([expect.stringMatching(/^set 740 /)]);
+        Reflect.deleteProperty(document, "readyState");
+        Reflect.deleteProperty(document, "visibilityState");
+        const { afterAnswers } = await import("@/bridge/forward");
+        await afterAnswers(async () => {});
+    });
+
+    it("lets a read of the due counts go at once when no sync runs", async () => {
+        const acked = await dueReads(false);
+        expect(acked.detail).toBe("t2");
+        expect(acked.writes).toEqual([]);
+        Reflect.deleteProperty(document, "readyState");
+    });
+
     /** The page's own read of items 71 and 72 (one without a stub) reaches the script. */
     const pageReads = async (reviewIds: number[], nudged = false) => {
         Object.defineProperty(document, "readyState", {

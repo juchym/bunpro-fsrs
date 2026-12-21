@@ -133,7 +133,9 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
   due that Anki doesn't want yet (it lists 500 at most). The hourly full check stays as
   the backstop, also for items that lie beyond those 500. When you start a review
   session on this computer, the script first makes Bunpro's due items match Anki's
-  (waiting up to 5 seconds), so the session holds what Anki has due.
+  (waiting up to 5 seconds), so the session holds what Anki has due. While a sync runs,
+  Bunpro's page waits (up to 3 seconds) before reading its due counts, so the review
+  button shows the counts after the sync.
 - **Bunpro sets stages, not dates.** The script puts an item at the lowest stage whose
   interval (with your interval modifier) is at least Anki's interval, and at Master past
   176 days. Bunpro's date may then come a little before Anki's due day (with daily

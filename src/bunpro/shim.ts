@@ -22,9 +22,13 @@
  *   that throws is logged and the request goes out regardless.
  * - An answer is never held beyond ACK_WAIT_MS, the wait for the script to
  *   mark it as in flight.
- * - The start of a review session (`GET reviews/quiz_index`) is the only other
- *   hold, never beyond SESSION_HOLD_MS: the script makes the items due on
- *   Bunpro match Anki's first, so the session loads exactly those.
+ * - The start of a review session (`GET reviews/quiz_index`) is held, never
+ *   beyond SESSION_HOLD_MS: the script makes the items due on Bunpro match
+ *   Anki's first, so the session loads exactly those.
+ * - The page's reads of its due counts (`GET user/due`, `GET user/queue`) are
+ *   the last hold, never beyond DUE_HOLD_MS: the script lets a sync that is
+ *   running finish first, so the counts shown are those after it. Reads that
+ *   follow the script's own focus nudge are not held.
  *
  * The hook reports to the script with DOM events whose detail is a JSON
  * string, which crosses the boundary in every userscript manager. The event
@@ -40,6 +44,10 @@ export const FAILED_EVENT = "bunpro-fsrs:answer-failed";
 const ACK_WAIT_MS = 1000;
 /** How long the page holds the start of a review session for the script to reconcile. */
 const SESSION_HOLD_MS = 5000;
+/** How long the page holds a read of its due counts while a sync runs. */
+const DUE_HOLD_MS = 3000;
+export const DUE_START_EVENT = "bunpro-fsrs:due-start";
+export const DUE_ACK_EVENT = "bunpro-fsrs:due-ack";
 export const SESSION_START_EVENT = "bunpro-fsrs:session-start";
 export const SESSION_ACK_EVENT = "bunpro-fsrs:session-ack";
 export const ACTION_EVENT = "bunpro-fsrs:review-action";
@@ -161,6 +169,19 @@ const PAGE_HOOK = `(() => {
             before: () =>
                 hold(${JSON.stringify(SESSION_START_EVENT)}, ${JSON.stringify(SESSION_ACK_EVENT)}, {}, ${SESSION_HOLD_MS}),
             after: (response) => reportPending(response),
+        },
+        {
+            // The review button and badge counts, read on load and on focus.
+            // Held while a sync runs, so they show the counts after it. Not
+            // held after our own nudge: the sync has made its writes by then.
+            name: "due counts",
+            url: url("user\\\\/(?:due|queue)"),
+            method: "GET",
+            needsBody: false,
+            before: (request) =>
+                request.nudged
+                    ? undefined
+                    : hold(${JSON.stringify(DUE_START_EVENT)}, ${JSON.stringify(DUE_ACK_EVENT)}, {}, ${DUE_HOLD_MS}),
         },
         {
             // Reset, set stage and the like, from the item's page or a review list.
