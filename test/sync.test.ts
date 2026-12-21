@@ -111,11 +111,59 @@ describe("rule 1: due in Anki → due on Bunpro", () => {
         expect(world().refreshes).toBe(0);
     });
 
-    it("reports an item already at stage 0 instead", async () => {
+    it("raises an item at stage 0 to 1, then lowers it to 0, due now", async () => {
         setup([{ gp: 3, streak: 0, isDue: true, next: NOW + H }]);
+        const id = review(3).id;
+        const out = await t.quick();
+        expect(world().bunpro).toEqual([`set ${id} 1`, `set ${id} 0`]);
+        expect(review(3).streak).toBe(0);
+        expect(nextOf(3)).toBeLessThanOrEqual(Date.now());
+        expect(texts(out)).toContain("Made 1 item due");
+        expect(texts(out)).not.toContain("stage 0");
+    });
+
+    it("does the same for a stage 0 item Bunpro has no next date for", async () => {
+        setup([{ gp: 59, streak: 0, isDue: true, next: null }]);
+        const id = review(59).id;
+        await t.quick();
+        expect(world().bunpro).toEqual([`set ${id} 1`, `set ${id} 0`]);
+    });
+
+    it("leaves a stage 0 item already due on Bunpro", async () => {
+        setup([{ gp: 60, streak: 0, isDue: true, next: NOW - H }]);
+        await t.quick();
+        expect(world().bunpro).toEqual([]);
+    });
+
+    it("lowers a stage 1 item with one write", async () => {
+        setup([{ gp: 61, streak: 1, isDue: true, next: NOW + D }]);
+        const id = review(61).id;
+        await t.quick();
+        expect(world().bunpro).toEqual([`set ${id} 0`]);
+    });
+
+    it("doesn't lower a stage 0 item whose raising failed", async () => {
+        setup([{ gp: 62, streak: 0, isDue: true, next: NOW + H }]);
+        world().failStage.add(1);
         const out = await t.quick();
         expect(world().bunpro).toEqual([]);
-        expect(texts(out)).toContain("gp3 (already at stage 0)");
+        expect(texts(out)).toMatch(/gp62 \(/);
+        expect(texts(out)).not.toContain("Made");
+    });
+
+    it("lowers 1 → 0 at the next check when the lowering of a stage 0 item failed", async () => {
+        setup([{ gp: 63, streak: 0, isDue: true, next: NOW + H }]);
+        const id = review(63).id;
+        world().failStage.add(0);
+        const out = await t.quick();
+        expect(world().bunpro).toEqual([`set ${id} 1`]);
+        expect(review(63).streak).toBe(1);
+        expect(texts(out)).toMatch(/gp63 \(/);
+        world().failStage.clear();
+        world().bunpro.length = 0;
+        await t.quick();
+        expect(world().bunpro).toEqual([`set ${id} 0`]);
+        expect(review(63).streak).toBe(0);
     });
 
     it("lowers an item Bunpro has no next date for", async () => {
@@ -2317,13 +2365,14 @@ describe("a change made on Bunpro's page", () => {
 
     it("keeps the problems already reported for the stubs it doesn't check", async () => {
         setup([
-            { gp: 370, streak: 0, isDue: true, next: NOW + H },
+            { gp: 370, isDue: true, next: NOW + D },
             { gp: 371, due: DAY0 + 3, next: NOW + 3 * D },
         ]);
-        expect(texts(await t.quick())).toContain("already at stage 0");
+        world().reviews.delete(370);
+        expect(texts(await t.quick())).toContain("gp370 (not found");
         await t.syncAfterAction([review(371).id]);
-        expect(world().gm.get("syncWarned")).toEqual(["3700:stage0"]);
-        expect(texts(await t.quick())).not.toContain("already at stage 0");
+        expect(world().gm.get("syncWarned")).toEqual(["3700:removed"]);
+        expect(texts(await t.quick())).not.toContain("gp370 (not found");
     });
 
     it("a request for every stub made while a sync runs is still carried out", async () => {
@@ -2344,21 +2393,30 @@ describe("a change made on Bunpro's page", () => {
 
     it("forgets the problem of a checked stub once it is gone, and keeps the others", async () => {
         setup([
-            { gp: 372, streak: 0, isDue: true, next: NOW + H },
-            { gp: 373, streak: 0, isDue: true, next: NOW + H },
+            { gp: 372, isDue: true, next: NOW + D },
+            { gp: 373, isDue: true, next: NOW + D },
         ]);
+        const back = { ...review(373) };
+        world().reviews.delete(372);
+        world().reviews.delete(373);
         await t.quick();
         expect(world().gm.get("syncWarned")).toEqual([
-            "3720:stage0",
-            "3730:stage0",
+            "3720:removed",
+            "3730:removed",
         ]);
-        review(373).streak = 5;
-        await t.syncAfterAction([review(373).id]);
-        expect(world().gm.get("syncWarned")).toEqual(["3720:stage0"]);
-        // Back at stage 0: reported again.
-        review(373).streak = 0;
-        review(373).next = NOW + H;
-        expect(texts(await t.quick())).toContain("gp373 (already at stage 0)");
+        world().reviews.set(373, back);
+        await t.syncAfterAction([back.id]);
+        expect(world().gm.get("syncWarned")).toEqual(["3720:removed"]);
+        // Gone again: reported again.
+        world().reviews.delete(373);
+        expect(texts(await t.quick())).toContain("gp373 (not found");
+    });
+
+    it("drops a stage 0 problem stored by an earlier version once the item is checked", async () => {
+        setup([{ gp: 374, streak: 0, isDue: true, next: NOW - H }]);
+        world().gm.set("syncWarned", ["3740:stage0"]);
+        await t.quick();
+        expect(world().gm.get("syncWarned")).toEqual([]);
     });
 
     describe("looking at a reset item again", () => {

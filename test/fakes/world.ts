@@ -115,6 +115,8 @@ export interface World {
     ankiDown: boolean;
     /** Review IDs whose set_streak, add or remove fails (HTTP 500). */
     failSet: Set<number>;
+    /** Stages whose set_streak fails (HTTP 500), to fail one step of a raise-then-lower. */
+    failStage: Set<number>;
     /** Card IDs whose answers Anki refuses. */
     refuse: Set<number>;
     /** Answers Anki takes before refusing the rest (all by default). */
@@ -297,6 +299,7 @@ export function resetWorld(): World {
         rounding: "daily",
         ankiDown: false,
         failSet: new Set(),
+        failStage: new Set(),
         refuse: new Set(),
         answersLeft: Infinity,
         lostReplies: 0,
@@ -835,7 +838,8 @@ export function bunpro(
         body.action_type === "set_streak"
     ) {
         const id = only(body.review_ids);
-        if (w.failSet.has(id)) return [500, null];
+        if (w.failSet.has(id) || w.failStage.has(body.new_streak))
+            return [500, null];
         for (const r of w.reviews.values()) {
             if (r.id !== id) continue;
             const raise = body.new_streak > r.streak;

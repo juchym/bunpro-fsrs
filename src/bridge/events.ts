@@ -80,7 +80,7 @@ export interface BunproReset {
     startedAt: number;
 }
 
-/** A due status mismatch: due in Anki, not on Bunpro. Bunpro should lower the item a stage. */
+/** A due status mismatch: due in Anki, not on Bunpro. Bunpro should lower the item a stage (at stage 0, raise it to 1 first). */
 export interface AnkiDue {
     kind: "ankiDue";
     review: ReviewState;

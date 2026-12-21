@@ -269,9 +269,12 @@ export async function handleReset(
 }
 
 /**
- * Lowers the item one stage, which makes it due on Bunpro at once. Logs what
- * Bunpro reported before and right after, to find out why a lowered item
- * sometimes still showed as not due on the next sync.
+ * Lowers the item one stage, which makes it due on Bunpro at once. At stage 0
+ * it is raised to 1 first. If the lowering then fails, the item stays at
+ * stage 1, not due, and the next check lowers it 1 → 0 the normal way: it is
+ * due in Anki still. Logs what Bunpro reported before and right after, to
+ * find out why a lowered item sometimes still showed as not due on the next
+ * sync (at stage 0 that reads "stage 0 → 0": the stage is read back).
  */
 export async function handleAnkiDue(
     stub: Stub,
@@ -279,7 +282,12 @@ export async function handleAnkiDue(
     event: AnkiDue,
 ): Promise<void> {
     const { review } = event;
-    await setStreak(review.id, review.streak - 1);
+    if (review.streak <= 0) {
+        await setStreak(review.id, 1);
+        await setStreak(review.id, 0);
+    } else {
+        await setStreak(review.id, review.streak - 1);
+    }
     const unread = (why: string) =>
         `stage ${review.streak} → ?, next_review ${review.nextReview} → ? (after: couldn't read (${why}))`;
     const change = await fetchReviewsFor([item]).then(

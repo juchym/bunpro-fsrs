@@ -199,24 +199,15 @@ function midWrapUp({ review }: Context): Step[] | null {
 
 /**
  * Invariant 4: an item due in Anki is due on Bunpro. Reconciled by lowering
- * its stage once (`ankiDue`), as Bunpro doesn't show it otherwise.
+ * its stage once (`ankiDue`), as Bunpro doesn't show it otherwise. At stage 0
+ * there's no lower stage: handle.ts raises it to 1 first.
  */
 function dueInAnkiIsDueOnBunpro({
-    stub,
     review,
     dueInAnki,
     dueOnBunpro,
 }: Context): Step[] | null {
-    if (!dueInAnki || dueOnBunpro) return null;
-    return [
-        review.streak <= 0
-            ? {
-                  kind: "problem",
-                  key: `${review.id}:stage0`,
-                  text: `${stub.name} (already at stage 0)`,
-              }
-            : { kind: "ankiDue", review },
-    ];
+    return dueInAnki && !dueOnBunpro ? [{ kind: "ankiDue", review }] : null;
 }
 
 /** Whether Anki isn't due for the item and isn't (re)learning it: 5 and 6 apply. (Re)learning is Anki's `is:learn`, card type 1 or 3 in whatever queue. */

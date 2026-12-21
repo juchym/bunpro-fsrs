@@ -184,13 +184,9 @@ describe("due status", () => {
         ]);
     });
 
-    it("reports a stage 0 item due in Anki", () => {
-        expect(stepsOf(input({ dueInAnki: true }, { streak: 0 }))).toEqual([
-            {
-                kind: "problem",
-                key: "10:stage0",
-                text: "Stub (already at stage 0)",
-            },
+    it("makes a stage 0 item due in Anki due on Bunpro too", () => {
+        expect(kinds(input({ dueInAnki: true }, { streak: 0 }))).toEqual([
+            "ankiDue",
         ]);
     });
 
