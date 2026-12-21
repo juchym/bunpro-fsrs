@@ -48,6 +48,7 @@ function input(
             interval: 4,
         },
         review: review(rev),
+        removed: false,
         dueInAnki: false,
         hasHistory: true,
         now: NOW,
@@ -86,13 +87,68 @@ describe("a stub with newer state", () => {
     });
 });
 
-describe("without a review", () => {
-    it("is a problem about the removed review", () => {
-        expect(detect(input({ review: null }))).toEqual({
-            kind: "problem",
-            key: "10:removed",
-            text: "Stub (not in your Bunpro reviews any more; unbridge it from its page if you removed it)",
-        });
+describe("without a record of the item", () => {
+    it("is a problem, whether or not the card is new", () => {
+        const text = "Stub (not found on Bunpro; unbridge it from its page)";
+        const problem = { kind: "problem", key: "10:removed", text };
+        expect(detect(input({ review: null }))).toEqual(problem);
+        const stub = { ...input().stub, cardType: 0 };
+        expect(detect(input({ review: null, stub }))).toEqual(problem);
+    });
+});
+
+describe("an item removed from reviews on Bunpro", () => {
+    // Removed on Bunpro: stage 0 and no next review.
+    const gone = { streak: 0, nextReview: null };
+    const stubOf = (cardType: number, over = {}) => ({
+        ...input().stub,
+        cardType,
+        due: 101,
+        ...over,
+    });
+    const removed = (stub: DetectInput["stub"], over = {}) =>
+        input({ removed: true, stub, ...over }, gone);
+
+    it("is added back and parked when a review card isn't due in Anki", () => {
+        expect(stepsOf(removed(stubOf(2)))).toEqual([
+            { kind: "addBack", park: { stage: 5, wanted: WANTED } },
+        ]);
+    });
+    it("is added back and parked at the stage of the Anki setting", () => {
+        const stub = stubOf(2, { interval: 10 });
+        expect(stepsOf(removed(stub, { stageRule: "earlier" }))).toEqual([
+            { kind: "addBack", park: { stage: 6, wanted: WANTED } },
+        ]);
+    });
+    it("is parked without a date if Anki's day is unknown", () => {
+        expect(stepsOf(removed(stubOf(2), { today: null }))).toEqual([
+            { kind: "addBack", park: { stage: 5, wanted: null } },
+        ]);
+    });
+    it("is added back, not parked, when due in Anki", () => {
+        expect(stepsOf(removed(stubOf(2), { dueInAnki: true }))).toEqual([
+            { kind: "addBack", park: null },
+        ]);
+    });
+    it.each([1, 3])(
+        "is added back, not parked, while (re)learning in Anki (type %i)",
+        (cardType) => {
+            expect(stepsOf(removed(stubOf(cardType)))).toEqual([
+                { kind: "addBack", park: null },
+            ]);
+        },
+    );
+    it("is nothing to do when new in Anki", () => {
+        expect(
+            stepsOf(removed(stubOf(0), { dueInAnki: true, hasHistory: false })),
+        ).toEqual([{ kind: "inStep" }]);
+    });
+    it("ignores the counts Bunpro kept", () => {
+        const kept = { ...gone, timesStudied: 0, accuracy: 100 };
+        const stub = stubOf(2, { counts: { studied: 9, misses: 2 } });
+        expect(
+            kinds(input({ removed: true, stub, today: TODAY }, kept)),
+        ).toEqual(["addBack"]);
     });
 });
 
@@ -544,8 +600,7 @@ describe("a drop in answers", () => {
 
 describe("a stub that is new in Anki", () => {
     const fresh = { ...input().stub, cardType: 0, due: 3 };
-    const reset = { streak: 0, timesStudied: 0, accuracy: 100 };
-    it("has its review reset, whatever the due dates say", () => {
+    it("has its review removed, whatever the due dates say", () => {
         const r = review();
         expect(stepsOf(input({ stub: fresh }))).toEqual([
             { kind: "ankiNew", review: r },
@@ -560,11 +615,11 @@ describe("a stub that is new in Anki", () => {
     it.each([
         ["stage 0 but studied", { streak: 0, timesStudied: 3 }],
         ["above stage 0 but never studied", { streak: 2, timesStudied: 0 }],
-    ])("has its review reset if it is %s", (_, rev) => {
+    ])("has its review removed if it is %s", (_, rev) => {
         expect(kinds(input({ stub: fresh }, rev))).toEqual(["ankiNew"]);
     });
 
-    it("is a problem, not a reset, if it was never scheduled", () => {
+    it("is a problem, not a removal, if it was never scheduled", () => {
         expect(stepsOf(input({ stub: fresh, hasHistory: false }))).toEqual([
             {
                 kind: "problem",
@@ -574,23 +629,15 @@ describe("a stub that is new in Anki", () => {
         ]);
     });
 
-    it("is left alone if its review is reset already, and not parked", () => {
-        const past = { ...reset, nextReview: iso(NOW - HOUR) };
-        expect(
-            kinds(
-                input(
-                    { stub: { ...fresh, counts: { studied: 0, misses: 0 } } },
-                    past,
-                ),
-            ),
-        ).toEqual(["inStep"]);
-    });
-
-    it("records the counts of a review reset already", () => {
-        expect(kinds(input({ stub: fresh }, reset))).toEqual([
-            "counts",
-            "inStep",
-        ]);
+    it("has its review removed even if it is reset on Bunpro already", () => {
+        const past = {
+            streak: 0,
+            timesStudied: 0,
+            accuracy: 100,
+            nextReview: iso(NOW - HOUR),
+        };
+        const stub = { ...fresh, counts: { studied: 0, misses: 0 } };
+        expect(kinds(input({ stub }, past))).toEqual(["ankiNew"]);
     });
 
     it("takes answers found elsewhere first", () => {

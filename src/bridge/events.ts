@@ -31,7 +31,11 @@
  *    The stub keeps its schedule; the answers given since reach Anki as found
  *    answers.
  * 5. New in Anki: the stub's card was reset there (Forget), so the item isn't
- *    learned. Found by polling, `ankiNew`; the review is reset on Bunpro too.
+ *    learned. Found by polling, `ankiNew`; the item is removed from reviews on
+ *    Bunpro (it comes back as a lesson). Once removed it stays so: nothing to do.
+ * 6. Removed from reviews on Bunpro while the card isn't new in Anki: found by
+ *    polling, `addBack`; the item is added to reviews again (and parked, if
+ *    Anki isn't due for it). To stop studying an item, unbridge it.
  *
  * Syncing detects them (detect.ts, pure) and carries them out (handle.ts).
  */
@@ -92,10 +96,17 @@ export interface Park {
     wanted: number | null;
 }
 
-/** Event 5: the stub is new in Anki, but its review isn't at stage 0 with no answers. Reset it on Bunpro. */
+/** Event 5: the stub is new in Anki, but its item is in reviews on Bunpro. Remove it from them. */
 export interface AnkiNew {
     kind: "ankiNew";
     review: ReviewState;
+}
+
+/** Event 6: the item was removed from reviews on Bunpro, but Anki has it learned. */
+export interface AddBack {
+    kind: "addBack";
+    /** Where to park it once added (it comes back at stage 0, due now); null if Anki is due for it or is (re)learning it. */
+    park: { stage: number; wanted: number | null } | null;
 }
 
 /**
@@ -115,7 +126,8 @@ type BridgeEvent =
     | BunproReset
     | AnkiDue
     | Park
-    | AnkiNew;
+    | AnkiNew
+    | AddBack;
 
 /** Something to tell the user about; `key` names it so it's reported once. */
 export interface Problem {

@@ -114,15 +114,24 @@ export const ReviewRecord = z.object({
 
 const HydrateResponse = z.object({ data: z.array(ReviewRecord) });
 
+/**
+ * "Remove from reviews" keeps the record with complete: false (stage 0, no
+ * next review); Bunpro's own counts skip those too.
+ */
+const isRemoved = (record: z.infer<typeof ReviewRecord>): boolean =>
+    record.attributes.complete === false;
+
 /** The record's review, or null if it isn't one of a reviewable type or isn't in the user's reviews. */
 export function readReview(
     record: z.infer<typeof ReviewRecord>,
 ): ReviewState | null {
+    return isRemoved(record) ? null : readRecord(record);
+}
+
+/** The record's review, removed from reviews or not; null if it isn't of a reviewable type. */
+function readRecord(record: z.infer<typeof ReviewRecord>): ReviewState | null {
     const a = record.attributes;
     if (!isReviewableType(a.reviewable_type)) return null;
-    // "Remove from reviews" keeps the record with complete: false
-    // (stage 0, no next review); Bunpro's own counts skip those too.
-    if (a.complete === false) return null;
     return {
         id: Number(record.id),
         item: { type: a.reviewable_type, id: a.reviewable_id },
@@ -147,6 +156,12 @@ export async function fetchReview(item: Item): Promise<ReviewState | null> {
 /** Items per request: Bunpro's own app sends a page's worth; this stays modest. */
 const HYDRATE_CHUNK = 100;
 
+/** Bunpro's record of an item, and whether the user removed it from their reviews. */
+export interface ReviewFound {
+    review: ReviewState;
+    removed: boolean;
+}
+
 /**
  * The user's reviews of these items (only those in their reviews), in requests
  * of HYDRATE_CHUNK items: the size follows the items asked for, not the
@@ -155,7 +170,18 @@ const HYDRATE_CHUNK = 100;
 export async function fetchReviewsFor(
     items: ItemRef[],
 ): Promise<ReviewState[]> {
-    const out: ReviewState[] = [];
+    const found = await fetchRecordsFor(items);
+    return found.flatMap((f) => (f.removed ? [] : [f.review]));
+}
+
+/**
+ * Like fetchReviewsFor, but also the items removed from reviews (Bunpro keeps
+ * their record), so that those can be told from items it has no record of.
+ */
+export async function fetchRecordsFor(
+    items: ItemRef[],
+): Promise<ReviewFound[]> {
+    const out: ReviewFound[] = [];
     for (const chunk of chunks(items, HYDRATE_CHUNK)) {
         const raw = await bunproRequest<unknown>(
             "POST",
@@ -172,8 +198,9 @@ export async function fetchReviewsFor(
         }
         const wanted = new Set(chunk.map(itemKey));
         for (const record of parsed.data.data) {
-            const review = readReview(record);
-            if (review && wanted.has(itemKey(review.item))) out.push(review);
+            const review = readRecord(record);
+            if (review && wanted.has(itemKey(review.item)))
+                out.push({ review, removed: isRemoved(record) });
         }
     }
     return out;

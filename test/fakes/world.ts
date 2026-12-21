@@ -46,6 +46,8 @@ interface Review {
     started?: number | undefined;
     /** review_misses: wrong answers not yet closed by a passed wrap-up; absent → not sent. */
     misses?: number | undefined;
+    /** Removed from reviews: the record stays, with complete false. */
+    removed?: boolean | undefined;
 }
 
 interface Stub {
@@ -111,7 +113,7 @@ export interface World {
     rounding: "daily" | "hourly";
     /** AnkiConnect not running. */
     ankiDown: boolean;
-    /** Review IDs whose set_streak or reset fails (HTTP 500). */
+    /** Review IDs whose set_streak, add or remove fails (HTTP 500). */
     failSet: Set<number>;
     /** Card IDs whose answers Anki refuses. */
     refuse: Set<number>;
@@ -480,6 +482,8 @@ export interface ItemSpec {
     started?: number;
     /** review_misses; default: not sent. */
     misses?: number;
+    /** Removed from the Bunpro reviews: stage 0, no next review. */
+    removed?: boolean;
     queue?: number;
     /** Default: new for queue 0, relearning for queue 1, else review. */
     cardType?: number;
@@ -515,6 +519,7 @@ export function setup(items: ItemSpec[]): void {
             updated: x.updated,
             started: x.started,
             misses: x.misses,
+            removed: x.removed,
         });
         const own = `${studied}/${Math.floor(studied * (1 - acc / 100) + 1e-9)}`;
         w.stubs.set(x.gp * 100, {
@@ -802,7 +807,7 @@ export function bunpro(
                                 : new Date(r.next).toISOString(),
                         times_studied: r.studied,
                         accuracy: r.acc,
-                        complete: true,
+                        complete: !r.removed,
                         ...(r.updated
                             ? {
                                   updated_at: new Date(r.updated).toISOString(),
@@ -845,44 +850,63 @@ export function bunpro(
     }
     if (
         path === "/reviews/update_via_action_type" &&
-        body.action_type === "reset"
+        body.action_type === "remove"
     ) {
         const id = only(body.review_ids);
         const [, gp] = only(body.reviewables);
         if (body.deck_id !== null) return [422, null];
         const r = w.reviews.get(gp);
-        if (!r || r.id !== id) return [404, null];
+        if (!r || r.id !== id || r.removed) return [404, null];
         if (w.failSet.has(id)) return [500, null];
+        // The same review (same ID), at stage 0, with no next review.
+        Object.assign(r, {
+            streak: 0,
+            next: null,
+            removed: true,
+            started: Date.now(),
+        });
+        w.bunpro.push(`remove ${id}`);
+        return [200, bunproChange(r)];
+    }
+    if (
+        path === "/reviews/update_via_action_type" &&
+        body.action_type === "add"
+    ) {
+        // Adding takes no review IDs, only the item.
+        if (Object.hasOwn(body, "review_ids")) return [422, null];
+        const [, gp] = only(body.reviewables);
+        if (body.deck_id !== null) return [422, null];
+        const r = w.reviews.get(gp);
+        if (!r || !r.removed) return [404, null];
+        if (w.failSet.has(r.id)) return [500, null];
         // The same review (same ID), at stage 0 and due at once.
         Object.assign(r, {
             streak: 0,
             next: Date.now(),
-            studied: 0,
-            acc: null,
+            removed: false,
+            started: Date.now(),
         });
-        if (r.updated) r.updated = Date.now();
-        w.bunpro.push(`reset ${id}`);
-        const at = new Date(Date.now()).toISOString();
-        return [
-            200,
-            {
-                data: [
-                    {
-                        id: String(r.id),
-                        attributes: {
-                            streak: 0,
-                            next_review: at,
-                            started_studying_at: at,
-                            times_studied: 0,
-                            accuracy: null,
-                            complete: true,
-                        },
-                    },
-                ],
-            },
-        ];
+        w.bunpro.push(`add ${r.id}`);
+        return [200, bunproChange(r)];
     }
     return [404, null];
+}
+
+/** The reply to add and remove: the review as it is now. */
+function bunproChange(r: Review): { data: unknown[] } {
+    return {
+        data: [
+            {
+                id: String(r.id),
+                attributes: {
+                    streak: r.streak,
+                    next_review:
+                        r.next === null ? null : new Date(r.next).toISOString(),
+                    complete: !r.removed,
+                },
+            },
+        ],
+    };
 }
 
 /** A deck's info, unit counts, or one page of a unit's contents. */

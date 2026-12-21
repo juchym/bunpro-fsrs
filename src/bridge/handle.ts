@@ -13,10 +13,11 @@ import {
 } from "@/anki/stubs";
 import type { HistoryEntry } from "@/bunpro/history";
 import { fetchReviewsFor, type ItemRef } from "@/bunpro/items";
-import { resetReview, setStreak } from "@/bunpro/streak";
+import { addReview, removeReview, setStreak } from "@/bunpro/streak";
 import { type FoundPart, loadExperiments, saveAnswer } from "@/storage";
 
 import type {
+    AddBack,
     AnkiDue,
     AnkiNew,
     BunproReset,
@@ -293,14 +294,51 @@ export async function handleAnkiDue(
     );
 }
 
-/** Resets the item on Bunpro (stage 0, due now) and the stub's counts to match. */
+/**
+ * Removes the item from reviews on Bunpro; it comes back as a lesson. The
+ * stub's counts go to 0/0: the lesson starts a new count, and Bunpro's own
+ * are of no use while the item is removed.
+ */
 export async function handleAnkiNew(
     stub: Stub,
     item: ItemRef,
     event: AnkiNew,
 ): Promise<void> {
-    await resetReview(event.review.id, item);
+    await removeReview(event.review.id, item);
     await writeCounts(stub.noteId, { studied: 0, misses: 0 });
+}
+
+/**
+ * Adds the removed item back to reviews (stage 0, due now) and parks it if
+ * Anki isn't due for it. Returns where it is now, for the notice. Bunpro's
+ * counts are recorded as the stub's, whatever they are after the removal: if
+ * they dropped, the next sync would take it for a reset on Bunpro.
+ */
+export async function handleAddBack(
+    stub: Stub,
+    item: ItemRef,
+    event: AddBack,
+): Promise<string> {
+    await addReview(item);
+    const review = (await fetchReviewsFor([item])).at(0);
+    if (!review)
+        throw new Error(
+            "Bunpro doesn't show the item in its reviews after adding it.",
+        );
+    await writeCounts(stub.noteId, countsOf(review));
+    const { park } = event;
+    if (!park) return "stage 0, due now";
+    await repark(item, review.id, park.stage);
+    return parkedAt(stub, park.stage, park.wanted);
+}
+
+/** Where a parked item is: "stage 5, due in Anki Dec 20, 2026". */
+function parkedAt(stub: Stub, stage: number, wanted: number | null): string {
+    const at = `stage ${stage}`;
+    if (wanted === null) return at;
+    // A suspended or buried card's due date means nothing: it isn't coming.
+    const blocked = blockedBy(stub.queue);
+    return `${at}, ${blocked ? `${blocked} in Anki` : `due in Anki ${formatDay(wanted)}`}`;
 }
 
 /** Re-parks the item at its interval's stage; the entry for the moved list. */
@@ -310,9 +348,5 @@ export async function handlePark(
     event: Park,
 ): Promise<string> {
     const stage = await repark(item, event.review.id, event.stage);
-    const name = `${stub.name} → stage ${stage}`;
-    if (event.wanted === null) return name;
-    // A suspended or buried card's due date means nothing: it isn't coming.
-    const blocked = blockedBy(stub.queue);
-    return `${name}, ${blocked ? `${blocked} in Anki` : `due in Anki ${formatDay(event.wanted)}`}`;
+    return `${stub.name} → ${parkedAt(stub, stage, event.wanted)}`;
 }

@@ -29,8 +29,10 @@ export interface DetectInput {
         | "due"
         | "interval"
     >;
-    /** Null if Bunpro has no review of the item. */
+    /** Null if Bunpro has no record of the item. */
     review: ReviewState | null;
+    /** The item was removed from reviews on Bunpro (it keeps a record). */
+    removed: boolean;
     dueInAnki: boolean;
     /** Whether the stub's card has any review-log row (see cardsWithReviews). */
     hasHistory: boolean;
@@ -85,15 +87,12 @@ function newerProblem(stub: DetectInput["stub"]): Problem | null {
         : null;
 }
 
-/**
- * Territory of invariants 1 and 2: the item isn't in reviews on Bunpro. Today
- * this is only reported, whether or not the stub is new in Anki.
- */
-function removedProblem(stub: DetectInput["stub"]): Problem {
+/** Not an invariant: Bunpro has no record of the item, so there is nothing to add back. */
+function notFoundProblem(stub: DetectInput["stub"]): Problem {
     return {
         kind: "problem",
         key: `${stub.reviewId}:removed`,
-        text: `${stub.name} (not in your Bunpro reviews any more; unbridge it from its page if you removed it)`,
+        text: `${stub.name} (not found on Bunpro; unbridge it from its page)`,
     };
 }
 
@@ -158,29 +157,16 @@ function answersCounted({ known, counts, review }: Context): Step[] | null {
 }
 
 /**
- * Invariant 2: an item new in Anki is not in reviews on Bunpro. Falls short
- * of it: the review is reset on Bunpro (`ankiNew`), not removed from reviews.
- * Ends the plan for every stub that is new in Anki.
+ * Invariant 2: an item new in Anki is not in reviews on Bunpro. Reconciled by
+ * removing it (`ankiNew`). Ends the plan for every stub that is new in Anki.
  */
-function newInAnki({
-    stub,
-    review,
-    hasHistory,
-    counts,
-    countsDiffer,
-}: Context): Step[] | null {
+function newInAnki({ stub, review, hasHistory }: Context): Step[] | null {
     // New in Anki (card type 0, which Anki's `is:new` searches, whatever the
     // queue: a suspended new card is new too): the card was reset, so the
     // item isn't learned. A card given a due date by hand is a review card,
     // not new. Anki has no date for it (`due` is its place in the new queue),
     // so none of the due rules below apply.
     if (stub.cardType !== 0) return null;
-    // Reset on Bunpro already (it's due there since): nothing to do.
-    if (review.streak === 0 && review.timesStudied === 0)
-        return [
-            ...(countsDiffer ? [{ kind: "counts" as const, counts }] : []),
-            { kind: "inStep" },
-        ];
     // Added, but the tab closed before it was scheduled: nobody reset
     // it, and the item may well be learned. Never touch Bunpro for it.
     if (!hasHistory)
@@ -286,11 +272,28 @@ function atStageForInterval(ctx: Context): Step[] | null {
         : null;
 }
 
+/**
+ * Invariants 1 and 2 for an item removed from reviews on Bunpro: not in
+ * reviews is right if it's new in Anki, else it is added back (`addBack`).
+ * It comes back at stage 0, due now: right if Anki is due for it, or is
+ * (re)learning it; else invariants 5 and 6 park it.
+ */
+function removedFromReviews(input: DetectInput, review: ReviewState): Plan {
+    if (input.stub.cardType === 0)
+        return { kind: "steps", steps: [{ kind: "inStep" }] };
+    const ctx = contextOf(input, review);
+    const park = settled(ctx)
+        ? { stage: ctx.parkStage, wanted: ctx.wanted }
+        : null;
+    return { kind: "steps", steps: [{ kind: "addBack", park }] };
+}
+
 export function detect(input: DetectInput): Plan {
     const { review } = input;
     const newer = newerProblem(input.stub);
     if (newer) return newer;
-    if (!review) return removedProblem(input.stub);
+    if (!review) return notFoundProblem(input.stub);
+    if (input.removed) return removedFromReviews(input, review);
     const ctx = contextOf(input, review);
     const steps: Step[] = [];
     // Same item, new review id: the stub follows it. A safeguard for a case

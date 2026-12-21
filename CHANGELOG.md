@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- An item whose card is new in Anki (reset there) is now removed from your Bunpro reviews, and
+  comes back as a Bunpro lesson, instead of being reset to stage 0. An item removed from
+  your Bunpro reviews while Anki still schedules it is added back (parked at its stage
+  unless Anki is due for it) and reported; to stop studying an item, unbridge it.
 - Starting a review session on this computer first makes Bunpro's due items match Anki's
   (waiting up to 5 seconds), so the session holds what Anki has due.
 - While a sync runs, Bunpro's page waits (up to 3 seconds) before reading its due counts,

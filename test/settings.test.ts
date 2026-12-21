@@ -409,9 +409,7 @@ describe("linked", () => {
         await open();
         expect(text()).toContain("Last synced: not yet.");
         await click("Sync now");
-        const gone = await screen.findByText(
-            /not in your Bunpro reviews any more/,
-        );
+        const gone = await screen.findByText(/not found on Bunpro/);
         expect(gone.className).toBe("error");
         const madeDue = [
             ...document.querySelectorAll(".sync-check p.hint"),

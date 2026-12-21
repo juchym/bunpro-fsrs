@@ -2432,7 +2432,7 @@ describe("problems", () => {
         world().reviews.delete(40);
         const out = await t.full();
         expect(texts(out)).toContain(
-            "gp40 (not in your Bunpro reviews any more",
+            "gp40 (not found on Bunpro; unbridge it from its page)",
         );
     });
 
@@ -2546,9 +2546,9 @@ describe("problems", () => {
     it("reports each problem once in automatic runs, every time in manual ones", async () => {
         setup([{ gp: 48, isDue: true, next: NOW + D }]);
         world().reviews.delete(48);
-        expect(texts(await t.quick())).toContain("gp48 (not in your");
+        expect(texts(await t.quick())).toContain("gp48 (not found on Bunpro");
         expect(texts(await t.quick())).toBe("");
-        expect(texts(await t.full())).toContain("gp48 (not in your");
+        expect(texts(await t.full())).toContain("gp48 (not found on Bunpro");
     });
 
     it("reports an item whose review changes while it's re-parked", async () => {
@@ -2832,19 +2832,19 @@ describe("syncsSettled", () => {
     });
 });
 
-describe("rule 4: new in Anki → reset on Bunpro", () => {
+describe("rule 4: new in Anki → removed from Bunpro's reviews", () => {
     const forgotten = { queue: 0, due: 1, streak: 6, next: NOW + 9 * D };
 
     it.each(["quick", "full"] as const)(
-        "a %s check resets a forgotten stub once, counts and all",
+        "a %s check removes a forgotten stub's item once, and zeroes the counts",
         async (kind) => {
             setup([{ gp: 70, ...forgotten, counts: "10/2" }]);
             const out = await t[kind]();
             expect(texts(out)).toBe(
-                "gp70: new in Anki, so it was reset on Bunpro (stage 0, due now).",
+                "gp70 is new in Anki, so it was removed from your Bunpro reviews. It comes back as a Bunpro lesson.",
             );
-            expect(review(70)).toMatchObject({ streak: 0, studied: 0 });
-            expect(nextOf(70)).toBeLessThanOrEqual(Date.now());
+            expect(world().bunpro).toEqual(["remove 700"]);
+            expect(review(70)).toMatchObject({ streak: 0, removed: true });
             expect(JSON.parse(stub(70).counts ?? "")).toEqual({
                 v: 1,
                 times_studied: 0,
@@ -2853,7 +2853,7 @@ describe("rule 4: new in Anki → reset on Bunpro", () => {
             // At least: a refresh timer left by an earlier test in this file
             // (real timers, 5.5 s) may add one while this one runs.
             expect(world().refreshes).toBeGreaterThan(0);
-            // Reset and in step: nothing more to do.
+            // Removed and new in Anki: nothing more to do or to say.
             world().bunpro.length = 0;
             expect(texts(await t[kind]())).toBe(
                 kind === "full"
@@ -2865,10 +2865,10 @@ describe("rule 4: new in Anki → reset on Bunpro", () => {
         },
     );
 
-    it("resets a stub whose state field is empty", async () => {
+    it("removes the item of a stub whose state field is empty", async () => {
         setup([{ gp: 76, ...forgotten, counts: null }]);
         await t.quick();
-        expect(review(76).streak).toBe(0);
+        expect(review(76).removed).toBe(true);
         expect(JSON.parse(stub(76).counts ?? "")).toEqual({
             v: 1,
             times_studied: 0,
@@ -2884,11 +2884,11 @@ describe("rule 4: new in Anki → reset on Bunpro", () => {
         const out = await t.quick();
         expect(out).toHaveLength(1);
         expect(texts(out)).toBe(
-            "2 items new in Anki, so reset on Bunpro (stage 0, due now): gp71, gp72.",
+            "2 items new in Anki, so removed from your Bunpro reviews (gp71, gp72). They come back as Bunpro lessons.",
         );
     });
 
-    it("leaves an item that is reset on Bunpro already, noting its counts", async () => {
+    it("removes an item that is at stage 0 with no answers too", async () => {
         setup([
             {
                 gp: 73,
@@ -2900,13 +2900,8 @@ describe("rule 4: new in Anki → reset on Bunpro", () => {
                 counts: "3/1",
             },
         ]);
-        const out = await t.quick();
-        expect(world().bunpro).toEqual([]);
-        expect(texts(out)).toBe("");
-        expect(JSON.parse(stub(73).counts ?? "")).toMatchObject({
-            times_studied: 0,
-            misses: 0,
-        });
+        await t.quick();
+        expect(world().bunpro).toEqual(["remove 730"]);
     });
 
     it("doesn't touch Bunpro for a stub that was never scheduled", async () => {
@@ -2919,12 +2914,160 @@ describe("rule 4: new in Anki → reset on Bunpro", () => {
         );
     });
 
-    it("leaves a stub whose answers are waiting", async () => {
+    it("leaves a stub whose answers are waiting, which will make its card not new", async () => {
         setup([{ gp: 74, ...forgotten }]);
         await t.saveAnswer({ reviewId: 740, grade: 3, at: NOW });
         world().refuse.add(7400); // so it stays waiting
         await t.quick();
         expect(world().bunpro).toEqual([]);
+        expect(review(74).removed).toBeUndefined();
+    });
+
+    it("reports an item whose removal Bunpro refuses, and goes on", async () => {
+        setup([
+            { gp: 77, ...forgotten },
+            { gp: 78, ...forgotten },
+        ]);
+        world().failSet.add(770);
+        const out = await t.quick();
+        expect(review(78).removed).toBe(true);
+        expect(texts(out)).toContain("gp77 (");
+        expect(stub(77).counts).toContain('"times_studied":10');
+    });
+});
+
+describe("rule 1: removed from Bunpro's reviews → added back", () => {
+    // Removed on Bunpro: stage 0, no next review.
+    const removed = { removed: true, streak: 0, next: null, studied: 0 };
+    // A review card with a 10 d interval due in 3 days: stage 7 under Later.
+    const later = { due: DAY0 + 3, counts: "10/1" };
+
+    it("adds it back and parks it in one full check, with one notice", async () => {
+        setup([{ gp: 80, ...removed, ...later }]);
+        const out = await t.full();
+        expect(world().bunpro).toEqual(["add 800", "set 800 7"]);
+        expect(review(80)).toMatchObject({ streak: 7, removed: false });
+        expect(nextOf(80)).toBeGreaterThan(Date.now());
+        expect(texts(out)).toMatch(
+            /^gp80 was removed from your Bunpro reviews; it's back \(stage 7, due in Anki [^)]+\), because Anki still schedules it\. To stop studying an item, unbridge it\.$/,
+        );
+        expect(texts(out)).not.toContain("Moved");
+        expect(world().refreshes).toBeGreaterThan(0);
+        // In step now.
+        world().bunpro.length = 0;
+        expect(texts(await t.full())).toBe(
+            "Nothing to change: Bunpro matches Anki for the bridged item.",
+        );
+        expect(world().bunpro).toEqual([]);
+    });
+
+    it("parks at the stage of the Earlier setting", async () => {
+        t.stageRule.save("earlier");
+        setup([{ gp: 81, ...removed, ...later }]);
+        await t.full();
+        expect(review(81).streak).toBe(6);
+    });
+
+    it("leaves an item at stage 0, due now, when it is due in Anki", async () => {
+        setup([{ gp: 82, ...removed, ...later, isDue: true }]);
+        const out = await t.quick();
+        expect(world().bunpro).toEqual(["add 820"]);
+        expect(review(82).streak).toBe(0);
+        expect(nextOf(82)).toBeLessThanOrEqual(Date.now());
+        expect(texts(out)).toBe(
+            "gp82 was removed from your Bunpro reviews; it's back (stage 0, due now), because Anki still schedules it. To stop studying an item, unbridge it.",
+        );
+        // Due in both: nothing more.
+        world().bunpro.length = 0;
+        expect(texts(await t.quick())).toBe("");
+        expect(world().bunpro).toEqual([]);
+    });
+
+    it.each([1, 3])(
+        "leaves an item at stage 0 while Anki is (re)learning it (type %i)",
+        async (cardType) => {
+            setup([{ gp: 83, ...removed, ...later, cardType, queue: 1 }]);
+            await t.full();
+            expect(world().bunpro).toEqual(["add 830"]);
+            expect(review(83).streak).toBe(0);
+        },
+    );
+
+    it("parks a suspended review card, and says so", async () => {
+        setup([{ gp: 84, ...removed, ...later, queue: -1 }]);
+        const out = await t.full();
+        expect(world().bunpro).toEqual(["add 840", "set 840 7"]);
+        expect(texts(out)).toContain("(stage 7, suspended in Anki)");
+    });
+
+    it("lists several, each where it is", async () => {
+        setup([
+            { gp: 85, ...removed, ...later },
+            { gp: 86, ...removed, ...later, isDue: true },
+        ]);
+        const out = await t.full();
+        expect(texts(out)).toMatch(
+            /^2 items removed from your Bunpro reviews are back, because Anki still schedules them \(gp85: stage 7, due in Anki [^;]+; gp86: stage 0, due now\)\. To stop studying an item, unbridge it\.$/,
+        );
+    });
+
+    it("does nothing for a removed item that is new in Anki", async () => {
+        setup([{ gp: 87, ...removed, queue: 0, due: 1, counts: "0/0" }]);
+        const out = await t.full();
+        expect(world().bunpro).toEqual([]);
+        expect(texts(out)).toBe(
+            "Nothing to change: Bunpro matches Anki for the bridged item.",
+        );
+    });
+
+    it("reports an item with no record at all, and writes nothing", async () => {
+        setup([{ gp: 88, ...later, next: NOW + D }]);
+        world().reviews.delete(88);
+        const out = await t.full();
+        expect(world().bunpro).toEqual([]);
+        expect(texts(out)).toBe(
+            "Not synced: gp88 (not found on Bunpro; unbridge it from its page)",
+        );
+    });
+
+    it("adds a removed item back at once when its page's Remove is followed", async () => {
+        setup([{ gp: 89, ...removed, ...later }]);
+        await t.syncAfterAction([review(89).id]);
+        expect(world().bunpro).toEqual(["add 890", "set 890 7"]);
+    });
+
+    it("isn't found by a quick check unless due or new in Anki", async () => {
+        setup([{ gp: 79, ...removed, ...later }]);
+        await t.quick();
+        expect(world().bunpro).toEqual([]);
+    });
+
+    it("records Bunpro's counts, so counts that dropped aren't taken for a reset", async () => {
+        // The stub knows 10/1; Bunpro shows 0 answers once the item is added back.
+        setup([{ gp: 90, ...removed, ...later, studied: 0 }]);
+        await t.full();
+        expect(JSON.parse(stub(90).counts ?? "")).toMatchObject({
+            times_studied: 0,
+            misses: 0,
+        });
+        world().bunpro.length = 0;
+        // The add set started_studying_at, so a drop would read as a reset.
+        const out = await t.full();
+        expect(texts(out)).toBe(
+            "Nothing to change: Bunpro matches Anki for the bridged item.",
+        );
+        expect(world().bunpro).toEqual([]);
+    });
+
+    it("reports an item Bunpro doesn't show after adding it", async () => {
+        setup([{ gp: 91, ...removed, ...later }]);
+        atHydrate(2, () => {
+            world().reviews.clear();
+        });
+        const out = await t.full();
+        expect(texts(out)).toContain(
+            "gp91 (Bunpro doesn't show the item in its reviews after adding it.)",
+        );
     });
 });
 
@@ -2982,16 +3125,16 @@ describe("long notices", () => {
         );
     });
 
-    it("shortens the reset list and logs the full one", async () => {
+    it("shortens the removed list and logs the full one", async () => {
         const forgotten = { queue: 0, due: 1, streak: 6, next: NOW + 9 * D };
         setup(gps(4).map((gp) => ({ gp, ...forgotten })));
         const logged = consoleNotes();
         const out = await t.quick();
         expect(texts(out)).toBe(
-            "4 items new in Anki, so reset on Bunpro (stage 0, due now): gp90, gp91, gp92 and 1 more; all in the console.",
+            "4 items new in Anki, so removed from your Bunpro reviews (gp90, gp91, gp92 and 1 more; all in the console). They come back as Bunpro lessons.",
         );
         expect(logged()).toEqual([
-            "[bunpro-fsrs] 4 items new in Anki, so reset on Bunpro (stage 0, due now): gp90, gp91, gp92, gp93.",
+            "[bunpro-fsrs] 4 items new in Anki, so removed from your Bunpro reviews (gp90, gp91, gp92, gp93). They come back as Bunpro lessons.",
         ]);
     });
 
@@ -3000,8 +3143,7 @@ describe("long notices", () => {
         gps(4).forEach((gp) => world().reviews.delete(gp));
         const logged = consoleNotes();
         const out = await t.full();
-        const problem =
-            "(not in your Bunpro reviews any more; unbridge it from its page if you removed it)";
+        const problem = "(not found on Bunpro; unbridge it from its page)";
         expect(texts(out)).toBe(
             `Not synced: gp90 ${problem}; gp91 ${problem}; gp92 ${problem} and 1 more; all in the console`,
         );

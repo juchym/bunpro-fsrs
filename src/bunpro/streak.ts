@@ -24,19 +24,32 @@ export async function setStreak(
 }
 
 /**
- * Bunpro's own "reset" action: the review goes back to stage 0, due at once.
- * Tested 2026-12-15 (review 63066856): 200 with the SAME review id, streak 0,
- * next_review = started_studying_at = now, times_studied 0, accuracy null,
- * complete true. It's an active review, not a lesson. The response isn't read.
+ * Bunpro's own "remove from reviews" action. Tested 2026-12-21 (review
+ * 63066856): 200 with the SAME review id, streak 0, next_review null,
+ * complete false; the item shows up in Lessons again. The response isn't read.
  */
-export async function resetReview(
+export async function removeReview(
     reviewId: number,
     item: ItemRef,
 ): Promise<void> {
     await bunproRequest("PATCH", "/reviews/update_via_action_type", {
-        action_type: "reset",
+        action_type: "remove",
         deck_id: null,
         review_ids: [reviewId],
+        reviewables: [[item.type, item.id]],
+    });
+    queueChanged();
+}
+
+/**
+ * Bunpro's "add to reviews" action for an item removed from them. Tested
+ * 2026-12-21 (review 63066856): 200 with the SAME review id, streak 0,
+ * next_review = now, complete true. It takes no review id. The response isn't read.
+ */
+export async function addReview(item: ItemRef): Promise<void> {
+    await bunproRequest("PATCH", "/reviews/update_via_action_type", {
+        action_type: "add",
+        deck_id: null,
         reviewables: [[item.type, item.id]],
     });
     queueChanged();

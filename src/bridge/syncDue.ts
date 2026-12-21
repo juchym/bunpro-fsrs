@@ -13,7 +13,10 @@
  *    now). Bunpro's history (the last 24 hours and the last session) gives
  *    each answer as it was given; older ones are inferred from the counts.
  *    Each of these sources can be switched off in Experiments (storage.ts).
- * 4. New in Anki (its card was reset) → reset on Bunpro too (stage 0, due now).
+ * 4. New in Anki (its card was reset) → removed from reviews on Bunpro (it
+ *    comes back as a lesson). An item removed from reviews on Bunpro whose
+ *    card isn't new in Anki is added back (and parked, if Anki isn't due for
+ *    it): to stop studying an item, unbridge it.
  *
  * These are the events in events.ts. For each stub, this reads both sides,
  * detect.ts (pure) decides which events it has, handle.ts carries them out,
@@ -47,7 +50,7 @@
  * request for the items (shim.ts) until a quick check has run, so the session
  * loads what Anki has due.
  *
- * A change made on Bunpro's page (reset, set stage) is checked at once, for
+ * A change made on Bunpro's page (reset, remove, set stage) is checked at once, for
  * the reviews it names only, by all four rules as in a full check. That
  * doesn't count as a full check. A request found while another sync runs
  * waits for it.
@@ -67,7 +70,7 @@ import {
     strictIntervalModifier,
 } from "@/bunpro/account";
 import { fetchHistory, type HistoryEntry } from "@/bunpro/history";
-import { fetchReviewsFor, type ItemRef, itemKey } from "@/bunpro/items";
+import { fetchRecordsFor, type ItemRef, itemKey } from "@/bunpro/items";
 import {
     type AnkiLink,
     lastFullSyncAt,
@@ -86,6 +89,7 @@ import { detect } from "./detect";
 import type { Problem } from "./events";
 import { afterAnswers, flushPending } from "./forward";
 import {
+    handleAddBack,
     handleAnkiDue,
     handleAnkiNew,
     handleCounts,
@@ -281,7 +285,7 @@ async function sync(
     // Only rule 2 (full checks) needs Anki's day; without it, those stubs
     // are reported instead.
     const [reviews, today] = await Promise.all([
-        fetchReviewsFor(stubs.map((stub) => stub.item)),
+        fetchRecordsFor(stubs.map((stub) => stub.item)),
         full ? ankiDay().catch(() => null) : null,
     ]);
     // Only a full check re-parks (rules 2 and 6), which needs the modifiers.
@@ -297,7 +301,7 @@ async function sync(
         newCards.length > 0
             ? await cardsWithReviews(newCards)
             : new Set<number>();
-    const byItem = new Map(reviews.map((r) => [itemKey(r.item), r]));
+    const byItem = new Map(reviews.map((r) => [itemKey(r.review.item), r]));
     /**
      * An answer captured here is on its way to the stub, or on its way to
      * Bunpro (Bunpro may be counting it already): leave the stub to it (and
@@ -319,7 +323,8 @@ async function sync(
 
     const made: string[] = [];
     const moved: string[] = [];
-    const reset: string[] = [];
+    const removed: string[] = [];
+    const added: { name: string; where: string }[] = [];
     const problems: Problem[] = [];
     const resetOnBunpro: number[] = [];
     let inStep = 0;
@@ -331,13 +336,15 @@ async function sync(
         try {
             // First, so detect sees the counts of a send that was cut short.
             await recoverSending(stub);
-            const review = byItem.get(itemKey(item)) ?? null;
+            const found = byItem.get(itemKey(item));
+            const review = found?.review ?? null;
             // Out of its wrap-up: a later one is told again.
             if (review?.pendingMisses === 0) forgetIgnored(review.id);
 
             const plan = detect({
                 stub,
                 review,
+                removed: found?.removed ?? false,
                 dueInAnki: due.has(stub.cardId),
                 hasHistory: scheduled.has(stub.cardId),
                 now,
@@ -398,7 +405,13 @@ async function sync(
                         break;
                     case "ankiNew":
                         await handleAnkiNew(stub, item, step);
-                        reset.push(stub.name);
+                        removed.push(stub.name);
+                        break;
+                    case "addBack":
+                        added.push({
+                            name: stub.name,
+                            where: await handleAddBack(stub, item, step),
+                        });
                         break;
                     case "park":
                         moved.push(await handlePark(stub, item, step));
@@ -428,8 +441,13 @@ async function sync(
     if (counted) lastFullSyncAt.save(now);
 
     // Bunpro's review button and badge show the new due counts at once. Only
-    // rules 1 and 2 change them: an item answered elsewhere wasn't due anyway.
-    if (made.length > 0 || moved.length > 0 || reset.length > 0)
+    // rules 1, 2 and 4 change them: an item answered elsewhere wasn't due anyway.
+    if (
+        made.length > 0 ||
+        moved.length > 0 ||
+        removed.length > 0 ||
+        added.length > 0
+    )
         refreshDueCounts();
     if (made.length > 0) {
         const them = made.length === 1 ? "it" : "them";
@@ -458,16 +476,28 @@ async function sync(
                     `Moved ${plural(moved.length, "item")} on Bunpro to follow Anki (${list}).`,
             ),
         );
-    if (reset.length > 0)
+    if (added.length > 0)
         report(
             "ok",
-            reset.length === 1
-                ? `${reset[0]}: new in Anki, so it was reset on Bunpro (stage 0, due now).`
+            added.length === 1 && added[0]
+                ? `${added[0].name} was removed from your Bunpro reviews; it's back (${added[0].where}), because Anki still schedules it. To stop studying an item, unbridge it.`
                 : listed(
-                      reset,
+                      added.map(({ name, where }) => `${name}: ${where}`),
+                      "; ",
+                      (list) =>
+                          `${plural(added.length, "item")} removed from your Bunpro reviews are back, because Anki still schedules them (${list}). To stop studying an item, unbridge it.`,
+                  ),
+        );
+    if (removed.length > 0)
+        report(
+            "ok",
+            removed.length === 1
+                ? `${removed[0]} is new in Anki, so it was removed from your Bunpro reviews. It comes back as a Bunpro lesson.`
+                : listed(
+                      removed,
                       ", ",
                       (list) =>
-                          `${plural(reset.length, "item")} new in Anki, so reset on Bunpro (stage 0, due now): ${list}.`,
+                          `${plural(removed.length, "item")} new in Anki, so removed from your Bunpro reviews (${list}). They come back as Bunpro lessons.`,
                   ),
         );
     // Automatic runs report each problem once; a manual run lists them all.
@@ -497,7 +527,8 @@ async function sync(
         manual &&
         made.length === 0 &&
         moved.length === 0 &&
-        reset.length === 0 &&
+        removed.length === 0 &&
+        added.length === 0 &&
         shown.length === 0
     )
         report(
