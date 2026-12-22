@@ -111,7 +111,7 @@ export function Settings({
 const TABS: readonly (readonly [SettingsTab, string])[] = [
     ["general", "General"],
     ["experiments", "Experiments"],
-    ["notifications", "Notifications"],
+    ["notifications", "Log"],
 ];
 
 /** What Settings shows for a linked deck. */

@@ -1,4 +1,4 @@
-/** Settings → Notifications: every message the script told, newest first. */
+/** Settings → Log: every message the script told, newest first. */
 import { CircleAlert, CircleCheck, CircleX } from "lucide-preact";
 import { useEffect, useState } from "preact/hooks";
 
@@ -55,7 +55,7 @@ export function Notifications() {
         };
     }, []);
 
-    if (entries.length === 0) return <p>No notifications yet.</p>;
+    if (entries.length === 0) return <p>Nothing logged yet.</p>;
     return (
         <>
             <ul class="notifications">

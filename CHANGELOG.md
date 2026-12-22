@@ -12,9 +12,9 @@
   pages, the bridge button (icons; the button opens and closes its panel beside the status
   icon), which no longer sit on the page by themselves; a green dot on the status icon marks
   a bridged item, a red one a bridge button that failed. Settings now has General,
-  Experiments and Notifications tabs; click outside Settings, or the × in its corner, to
+  Experiments and Log tabs; click outside Settings, or the × in its corner, to
   close it. Messages are no
-  longer shown on the page: they are listed in Settings → Notifications (the last 200,
+  longer shown on the page: they are listed in Settings → Log (the last 200,
   shared by all tabs) and go to the console.
 - An item at stage 0 that Anki has due but Bunpro doesn't is made due (raised to stage 1,
   then lowered to 0). Before, it was only reported.

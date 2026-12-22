@@ -1,4 +1,4 @@
-/** The script's messages: to the console, and to Settings → Notifications. */
+/** The script's messages: to the console, and to Settings → Log. */
 import { addNotification, type LogEntry } from "@/storage";
 
 /**

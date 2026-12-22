@@ -471,10 +471,10 @@ describe("linked", () => {
 });
 
 describe("tabs", () => {
-    it("are General, Experiments and Notifications, each with Close", async () => {
+    it("are General, Experiments and Log, each with Close", async () => {
         await open();
-        expect(tabs()).toEqual(["General", "Experiments", "Notifications"]);
-        for (const name of ["General", "Experiments", "Notifications"]) {
+        expect(tabs()).toEqual(["General", "Experiments", "Log"]);
+        for (const name of ["General", "Experiments", "Log"]) {
             openTab(name);
             expect(
                 screen.getByRole("tab", { name }).getAttribute("aria-selected"),
@@ -489,13 +489,13 @@ describe("tabs", () => {
             [...row.querySelectorAll("button")].map((b) => b.textContent),
         );
 
-    it("have a buttons row on General only, and Clear on Notifications", async () => {
+    it("have a buttons row on General only, and Clear on Log", async () => {
         storage.addNotification("warn", "Hm");
         await open();
         expect(rows()).toEqual([["Unlink…", "Set up again"]]);
         openTab("Experiments");
         expect(rows()).toEqual([]);
-        openTab(/^Notifications/);
+        openTab(/^Log/);
         await button("Clear");
         expect(rows()).toEqual([]);
     });
@@ -547,8 +547,8 @@ describe("tabs", () => {
         expect(
             screen.queryByRole("button", { name: "Set up again" }),
         ).toBeNull();
-        openTab("Notifications");
-        await screen.findByText("No notifications yet.");
+        openTab("Log");
+        await screen.findByText("Nothing logged yet.");
         openTab("General");
         await button("Unlink…");
         await button("Set up again");
@@ -565,15 +565,15 @@ describe("tabs", () => {
         expect(screen.getByText(/not found on Bunpro/)).toBeTruthy();
     });
 
-    it("count the unread warnings and errors on Notifications", async () => {
+    it("count the unread warnings and errors on Log", async () => {
         storage.addNotification("ok", "Fine");
         storage.addNotification("warn", "Hm");
         storage.addNotification("error", "Oh");
         await open();
-        expect(tabs()).toEqual(["General", "Experiments", "Notifications2"]);
-        openTab(/^Notifications/);
+        expect(tabs()).toEqual(["General", "Experiments", "Log2"]);
+        openTab(/^Log/);
         await waitFor(() => {
-            expect(tabs()).toEqual(["General", "Experiments", "Notifications"]);
+            expect(tabs()).toEqual(["General", "Experiments", "Log"]);
         });
     });
 
@@ -611,7 +611,7 @@ describe("tabs", () => {
         const shown = {
             General: () => screen.getByText(/^Last synced/),
             Experiments: () => screen.getByText(/unfinished wrap-ups/),
-            Notifications: () => screen.getByText("Hm"),
+            Log: () => screen.getByText("Hm"),
         };
         for (const [name, content] of Object.entries(shown)) {
             openTab(new RegExp(`^${name}`));
@@ -628,7 +628,7 @@ describe("tabs", () => {
         await open();
         const scrolled = body();
         if (!scrolled) throw new Error("no tab body");
-        for (const name of ["Experiments", "Notifications", "General"]) {
+        for (const name of ["Experiments", "Log", "General"]) {
             scrolled.scrollTop = 50;
             openTab(new RegExp(`^${name}`));
             await waitFor(() => expect(scrolled.scrollTop).toBe(0));

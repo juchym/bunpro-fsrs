@@ -529,7 +529,7 @@ const LogEntrySchema = z.object({
 export type LogEntry = z.infer<typeof LogEntrySchema>;
 
 const LOG_KEY = "notifications";
-/** The id of the last entry seen in the Notifications tab. */
+/** The id of the last entry seen in the Log tab. */
 const LOG_READ_KEY = "notificationsReadTo";
 const LOG_KEPT = 200;
 

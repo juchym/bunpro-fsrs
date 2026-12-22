@@ -250,7 +250,7 @@ describe("the indicator's states", () => {
         expect(state()).toBe("indicator synced");
     });
 
-    it("counts unread warnings and errors, until the Notifications tab is opened", async () => {
+    it("counts unread warnings and errors, until the Log tab is opened", async () => {
         vi.spyOn(console, "info").mockImplementation(() => {});
         await start();
         const { notify } = await import("@/ui/notice");
@@ -277,7 +277,7 @@ describe("the indicator's states", () => {
         );
         await click(action(/^Settings/));
         expect(isOut()).toBe(false);
-        expect(selectedTab()).toBe("Notifications");
+        expect(selectedTab()).toBe("Log");
         expect(state()).toBe("indicator synced");
     });
 
@@ -403,15 +403,15 @@ describe("the notifications log", () => {
         setFromOtherTab("notifications", [entry]);
         await settle();
         expect(state()).toBe("indicator warning");
-        const tab = inSettings().getByRole("tab", { name: /^Notifications/ });
-        expect(tab.textContent).toBe("Notifications1");
+        const tab = inSettings().getByRole("tab", { name: /^Log/ });
+        expect(tab.textContent).toBe("Log1");
 
         setFromOtherTab("notificationsReadTo", 1);
         await settle();
         expect(state()).toBe("indicator synced");
-        expect(tab.textContent).toBe("Notifications");
+        expect(tab.textContent).toBe("Log");
 
-        await openTab(/^Notifications/);
+        await openTab(/^Log/);
         expect(inSettings().getByText("From afar")).toBeTruthy();
         setFromOtherTab("notifications", [
             entry,
@@ -430,7 +430,7 @@ describe("the notifications log", () => {
         const { notify } = await load();
         await start();
         await viaIndicator();
-        await openTab(/^Notifications/);
+        await openTab(/^Log/);
         notify("warn", "Unseen");
         await settle();
         expect(state()).toBe("indicator warning");
@@ -441,7 +441,7 @@ describe("the notifications log", () => {
     });
 });
 
-describe("the Notifications tab", () => {
+describe("the Log tab", () => {
     const load = async () => {
         vi.spyOn(console, "info").mockImplementation(() => {});
         const { notify } = await import("@/ui/notice");
@@ -485,7 +485,7 @@ describe("the Notifications tab", () => {
         fireEvent.click(inSettings().getByRole("button", { name: "Clear" }));
         await settle();
         expect(await logged()).toEqual([]);
-        expect(inSettings().getByText("No notifications yet.")).toBeTruthy();
+        expect(inSettings().getByText("Nothing logged yet.")).toBeTruthy();
         expect(
             inSettings().queryByRole("button", { name: "Clear" }),
         ).toBeNull();
