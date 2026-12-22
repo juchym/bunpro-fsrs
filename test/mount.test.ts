@@ -450,8 +450,11 @@ describe("start-up", () => {
                 }),
             }),
         );
-        await vi.waitFor(() => expect(world().bunpro).toHaveLength(1));
+        // The check has started by now: wait for it, however slow the machine.
+        const { syncsSettled } = await import("@/bridge/syncDue");
+        await syncsSettled();
         Reflect.deleteProperty(document, "readyState");
+        expect(world().bunpro).toHaveLength(1);
         expect(world().bunpro[0]).toMatch(/^set 710 /);
         const { afterAnswers } = await import("@/bridge/forward");
         await afterAnswers(async () => {});

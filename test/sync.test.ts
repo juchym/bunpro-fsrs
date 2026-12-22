@@ -1,5 +1,13 @@
 /** syncDue: Bunpro follows Anki one way, by four rules. */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+    afterEach,
+    beforeEach,
+    describe,
+    expect,
+    it,
+    type MockInstance,
+    vi,
+} from "vitest";
 
 import {
     answeredElsewhere,
@@ -3271,9 +3279,19 @@ describe("long notices", () => {
 
 describe("the debug line of each check", () => {
     const debug = vi.fn<typeof console.debug>();
+    let listening: MockInstance<typeof document.addEventListener>;
     beforeEach(() => {
         debug.mockReset();
         vi.spyOn(console, "debug").mockImplementation(debug);
+        listening = vi.spyOn(document, "addEventListener");
+    });
+    afterEach(async () => {
+        // Before the timers are cleared: a check cut off from its replies
+        // would keep the forwarding lock, and every later test would hang.
+        await t.syncsSettled();
+        for (const [type, listener] of listening.mock.calls)
+            document.removeEventListener(type, listener);
+        location.pathname = "/dashboard";
     });
 
     const lines = () =>
@@ -3300,7 +3318,10 @@ describe("the debug line of each check", () => {
         const logged = async (trigger: () => void, line: string) => {
             debug.mockClear();
             trigger();
-            await vi.waitFor(() => expect(lines()).toContain(line));
+            // Not vi.waitFor: with Date faked, each of its polls moves the
+            // clock on, and a slow check would read "queue read 1 s ago".
+            await t.syncsSettled();
+            expect(lines()).toContain(line);
         };
         const found = "1 due in Anki, 1 looked at";
         const kept = "queue kept (read 0 s ago), 0 due on Bunpro not in Anki";
