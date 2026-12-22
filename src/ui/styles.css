@@ -159,14 +159,15 @@ button.close:hover {
     padding-right: 32px;
 }
 dialog {
+    /* 540px for the content, plus padding and border. */
+    box-sizing: border-box;
     padding: 24px;
-    width: min(540px, calc(100vw - 32px));
+    width: min(590px, calc(100vw - 32px));
 }
 /* With tabs, one height for all of them: heading and tabs, the tab's content scrolling, buttons. */
 dialog[open]:has(> .tab-body) {
     display: flex;
     flex-direction: column;
-    box-sizing: border-box;
     height: min(760px, calc(100vh - 32px));
 }
 .tab-body {
@@ -450,9 +451,7 @@ label.check input {
 
 /* A segmented switch, like Bunpro's Hourly/Daily */
 .tabs {
-    display: inline-flex;
-    /* Not stretched across the dialog's column. */
-    align-self: flex-start;
+    display: flex;
     gap: 2px;
     padding: 3px;
     margin-bottom: 8px;
@@ -464,6 +463,7 @@ label.check input {
     background: none;
     padding: 4px 14px;
     color: var(--fg2);
+    flex: 1;
 }
 .tabs button[aria-selected="true"] {
     background: var(--accent);
