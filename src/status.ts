@@ -1,7 +1,7 @@
 /**
  * What the status indicator shows (ui/Indicator.tsx), gathered from the parts
- * that know it: syncing and flushing, AnkiConnect, and the notices on the page.
- * Per tab; nothing is stored.
+ * that know it: syncing and flushing, and AnkiConnect. Per tab; nothing is
+ * stored. Unread errors and warnings are in the notifications log (storage.ts).
  */
 
 export interface Status {
@@ -9,9 +9,6 @@ export interface Status {
     syncing: boolean;
     /** The last AnkiConnect request didn't reach it. */
     ankiUnreachable: boolean;
-    /** Notices shown now, by kind. */
-    errors: number;
-    warnings: number;
     /** When Anki last took a sync or an answer in this tab. */
     syncedAt: number | null;
 }
@@ -25,8 +22,6 @@ let holdTimer: ReturnType<typeof setTimeout> | undefined;
 let status: Status = {
     syncing: false,
     ankiUnreachable: false,
-    errors: 0,
-    warnings: 0,
     syncedAt: null,
 };
 const listeners = new Set<() => void>();
@@ -69,6 +64,3 @@ export function setAnkiReachable(reachable: boolean): void {
 }
 
 export const markSynced = (): void => update({ syncedAt: Date.now() });
-
-export const setNoticeCounts = (errors: number, warnings: number): void =>
-    update({ errors, warnings });

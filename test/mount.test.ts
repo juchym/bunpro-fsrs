@@ -2,10 +2,10 @@
 // @vitest-environment-options {"url": "https://bunpro.jp/dashboard"}
 /**
  * Living in Bunpro's page: the script's start-up, the Settings dialog, the
- * panels on item and deck pages, and shadow roots (notices and the status
- * indicator: indicator.test.ts).
+ * bridge buttons of item and deck pages, and shadow roots (the status indicator,
+ * its actions and the notifications log: indicator.test.ts).
  */
-import { cleanup, within } from "@testing-library/preact";
+import { cleanup, fireEvent, within } from "@testing-library/preact";
 import {
     afterEach,
     beforeAll,
@@ -146,16 +146,73 @@ describe("the Settings dialog", () => {
         ).toBeTruthy();
         (
             await inside("bunpro-fsrs-settings").findByRole("button", {
-                name: "Cancel",
+                name: "Close",
             })
         ).click();
         expect(document.getElementById("bunpro-fsrs-settings")).toBeNull();
         openSettings();
         expect(document.getElementById("bunpro-fsrs-settings")).not.toBeNull();
     });
+
+    /** Opens Settings as a box from 100 to 300 each way, and returns it. */
+    const openBoxed = async () => {
+        const { openSettings } = await import("@/ui/dialog");
+        openSettings();
+        const dialog = document
+            .getElementById("bunpro-fsrs-settings")
+            ?.shadowRoot?.querySelector("dialog");
+        if (!dialog) throw new Error("no dialog");
+        vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue({
+            left: 100,
+            top: 100,
+            right: 300,
+            bottom: 300,
+        } as DOMRect);
+        return dialog;
+    };
+    const shown = () =>
+        document.getElementById("bunpro-fsrs-settings") !== null;
+    /** A press on one spot and the click a browser then sends to another. */
+    const pressAndClick = (
+        from: [Element, number, number],
+        to: [Element, number, number],
+    ) => {
+        const [down, downX, downY] = from;
+        fireEvent.pointerDown(down, { clientX: downX, clientY: downY });
+        const [up, upX, upY] = to;
+        fireEvent.click(up, { clientX: upX, clientY: upY });
+    };
+
+    it.each([
+        ["left of", 50, 200],
+        ["right of", 350, 200],
+        ["above", 200, 50],
+        ["below", 200, 350],
+    ])("closes on a click %s it", async (_, x, y) => {
+        const dialog = await openBoxed();
+        pressAndClick([dialog, x, y], [dialog, x, y]);
+        expect(shown()).toBe(false);
+    });
+
+    it("stays open on a press or a release inside it", async () => {
+        const dialog = await openBoxed();
+        const heading = await inside("bunpro-fsrs-settings").findByText(
+            "Bunpro FSRS",
+        );
+        // Its padding: the dialog is the target, the point inside its box.
+        pressAndClick([dialog, 110, 110], [dialog, 110, 110]);
+        pressAndClick([heading, 200, 120], [heading, 200, 120]);
+        // Text selected and released outside: the click goes to the dialog.
+        pressAndClick([heading, 200, 120], [dialog, 50, 50]);
+        pressAndClick([dialog, 110, 110], [dialog, 50, 50]);
+        pressAndClick([dialog, 50, 50], [dialog, 110, 110]);
+        // A click that the keyboard sends has no coordinates.
+        pressAndClick([dialog, 50, 50], [heading, 0, 0]);
+        expect(shown()).toBe(true);
+    });
 });
 
-describe("panels on item and deck pages", () => {
+describe("bridge buttons on item and deck pages", () => {
     it("follow the path: item, same item, deck, elsewhere", async () => {
         vi.useFakeTimers({ toFake: ["Date", "setInterval"], now: NOW });
         setup([{ gp: 1, next: null }]);
@@ -168,45 +225,48 @@ describe("panels on item and deck pages", () => {
         world().bunproDecks["N5"] = { title: "JLPT N5", units: [] };
         (await import("@/storage")).saveLink(LINK, { quiet: true });
         history.pushState(null, "", "/grammar_points/s1");
-        const { watchItemPages } = await import("@/ui/bridgeMount");
-        watchItemPages();
-        const panel = () => inside("bunpro-fsrs-bridge");
+        const { mountIndicator } = await import("@/ui/indicatorMount");
+        mountIndicator();
+        const panel = () => inside("bunpro-fsrs-status");
         expect(
             await panel().findByRole("button", { name: "In Anki ✓" }),
         ).toBeTruthy();
-        const host = document.getElementById("bunpro-fsrs-bridge");
+        const host = document.getElementById("bunpro-fsrs-status");
 
         history.pushState(null, "", "/grammar_points/s1/discussion");
         vi.advanceTimersByTime(500);
-        expect(document.getElementById("bunpro-fsrs-bridge")).toBe(host);
+        expect(document.getElementById("bunpro-fsrs-status")).toBe(host);
 
         history.pushState(null, "", "/decks/N5/jlpt-n5");
         vi.advanceTimersByTime(500);
         expect(
             await panel().findByRole("button", { name: "Bridge deck to Anki" }),
         ).toBeTruthy();
-        expect(document.getElementById("bunpro-fsrs-bridge")).toBe(host);
+        expect(document.getElementById("bunpro-fsrs-status")).toBe(host);
 
-        history.pushState(null, "", "/decks/my_decks");
-        vi.advanceTimersByTime(500);
-        expect(document.getElementById("bunpro-fsrs-bridge")).toBeNull();
-
-        history.pushState(null, "", "/dashboard");
-        vi.advanceTimersByTime(500);
-        expect(document.getElementById("bunpro-fsrs-bridge")).toBeNull();
+        for (const path of ["/decks/my_decks", "/dashboard"]) {
+            history.pushState(null, "", path);
+            vi.advanceTimersByTime(500);
+            await vi.waitFor(() =>
+                expect(
+                    panel().queryByRole("button", { name: /Bridge|In Anki/ }),
+                ).toBeNull(),
+            );
+        }
+        expect(document.getElementById("bunpro-fsrs-status")).toBe(host);
     });
 
     it("wait for the page's body", async () => {
         history.pushState(null, "", "/vocabs/ginkou");
         const restore = withoutBody();
-        const { watchItemPages } = await import("@/ui/bridgeMount");
-        watchItemPages();
-        expect(document.getElementById("bunpro-fsrs-bridge")).toBeNull();
+        const { mountIndicator } = await import("@/ui/indicatorMount");
+        mountIndicator();
+        expect(document.getElementById("bunpro-fsrs-status")).toBeNull();
         restore();
         document.dispatchEvent(new Event("DOMContentLoaded"));
         expect(
-            await inside("bunpro-fsrs-bridge").findByRole("button", {
-                name: "Set up Bunpro FSRS",
+            await inside("bunpro-fsrs-status").findByRole("button", {
+                name: "Settings",
             }),
         ).toBeTruthy();
     });
@@ -236,7 +296,7 @@ describe("start-up", () => {
         expect(world().notices).toEqual([]); // automatic: quiet when unlinked
     });
 
-    it("mounts the status indicator, and its click syncs now", async () => {
+    it("mounts the status indicator, whose actions open Settings", async () => {
         vi.useFakeTimers({
             toFake: ["Date", "setTimeout", "setInterval"],
             now: NOW,
@@ -249,11 +309,12 @@ describe("start-up", () => {
             "Not linked to Anki: open Settings",
         );
         indicator?.click();
+        inside("bunpro-fsrs-status")
+            .getByRole("button", { name: "Settings" })
+            .click();
         await vi.advanceTimersByTimeAsync(0);
-        expect(world().notices).toContainEqual({
-            kind: "warn",
-            text: "Not linked to Anki yet: open Settings to set up.",
-        });
+        expect(document.getElementById("bunpro-fsrs-settings")).not.toBeNull();
+        expect(world().notices).toEqual([]);
     });
 
     /**

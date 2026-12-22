@@ -1,5 +1,5 @@
 /** Tampermonkey's API (`$`), in memory: storage, and requests to the fakes. */
-import { anki, bunpro, LostReply, world } from "./world";
+import { anki, bunpro, LostReply, type ValueListener, world } from "./world";
 
 const ANKI = "http://127.0.0.1:8765";
 const BUNPRO = "https://api.bunpro.jp/api/frontend";
@@ -12,7 +12,32 @@ export function GM_getValue<T>(key: string, fallback?: T): T {
 }
 
 export function GM_setValue(key: string, value: unknown): void {
+    change(key, value, false);
+}
+
+/** A save made by another bunpro.jp tab. */
+export function setFromOtherTab(key: string, value: unknown): void {
+    change(key, value, true);
+}
+
+function change(key: string, value: unknown, remote: boolean): void {
+    const old = world().gm.get(key);
     world().gm.set(key, structuredClone(value));
+    for (const [name, listener] of [...world().gmListeners.values()])
+        if (name === key) listener(key, old, structuredClone(value), remote);
+}
+
+export function GM_addValueChangeListener(
+    key: string,
+    listener: ValueListener,
+): number {
+    const id = world().gmListenerIds++;
+    world().gmListeners.set(id, [key, listener]);
+    return id;
+}
+
+export function GM_removeValueChangeListener(id: number): void {
+    world().gmListeners.delete(id);
 }
 
 export function GM_deleteValue(key: string): void {

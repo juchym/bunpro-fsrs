@@ -3,7 +3,13 @@
  * in-flight markers are in IndexedDB: queueDb.ts). Anki stays the source of truth.
  */
 import * as z from "@/schema";
-import { GM_deleteValue, GM_getValue, GM_setValue } from "$";
+import {
+    GM_addValueChangeListener,
+    GM_deleteValue,
+    GM_getValue,
+    GM_removeValueChangeListener,
+    GM_setValue,
+} from "$";
 
 import type { ReviewState } from "@/bunpro/items";
 import { REVIEWABLE_TYPES } from "@/bunpro/reviews";
@@ -503,3 +509,81 @@ export const ignoredWrapups = stored(
     z.array(z.object({ reviewId: z.number(), misses: z.number() })),
     [],
 );
+
+/**
+ * Calls `onChange` whenever one of `keys` is saved, by this tab or another;
+ * returns the unsubscribe.
+ */
+function onSaved(keys: readonly string[], onChange: () => void) {
+    const ids = keys.map((key) => GM_addValueChangeListener(key, onChange));
+    return () => ids.forEach((id) => GM_removeValueChangeListener(id));
+}
+
+const LogEntrySchema = z.object({
+    id: z.number(),
+    /** ms since epoch. */
+    at: z.number(),
+    kind: z.enum(["ok", "warn", "error"]),
+    text: z.string(),
+});
+export type LogEntry = z.infer<typeof LogEntrySchema>;
+
+const LOG_KEY = "notifications";
+/** The id of the last entry seen in the Notifications tab. */
+const LOG_READ_KEY = "notificationsReadTo";
+const LOG_KEPT = 200;
+
+/** The script's messages, newest last. */
+export const notificationLog = stored<LogEntry[]>(
+    LOG_KEY,
+    z.array(LogEntrySchema),
+    [],
+);
+const logReadTo = stored(LOG_READ_KEY, z.number(), 0);
+
+export function addNotification(kind: LogEntry["kind"], text: string): void {
+    const entries = notificationLog.load();
+    // Above what was read, even after a Clear: else the entry would count as read.
+    const id = Math.max(entries.at(-1)?.id ?? 0, logReadTo.load()) + 1;
+    const entry = { id, at: Date.now(), kind, text };
+    notificationLog.save([...entries, entry].slice(-LOG_KEPT));
+}
+
+/** How many errors and warnings haven't been seen yet; "ok" ones never count. */
+export function unreadCounts(): { errors: number; warnings: number } {
+    const readTo = logReadTo.load();
+    const unread = notificationLog.load().filter((entry) => entry.id > readTo);
+    return {
+        errors: unread.filter((entry) => entry.kind === "error").length,
+        warnings: unread.filter((entry) => entry.kind === "warn").length,
+    };
+}
+
+export function markNotificationsRead(): void {
+    const last = notificationLog.load().at(-1)?.id ?? 0;
+    // Saved only when it moves: a save calls the listeners, which may call this.
+    if (last > logReadTo.load()) logReadTo.save(last);
+}
+
+export const onNotificationsChanged = (onChange: () => void) =>
+    onSaved([LOG_KEY, LOG_READ_KEY], onChange);
+
+/** Where the status indicator was dropped: offsets from a window corner's edges. */
+const IndicatorPositionSchema = z.object({
+    corner: z.enum(["top-left", "top-right", "bottom-left", "bottom-right"]),
+    x: z.number(),
+    y: z.number(),
+});
+export type IndicatorPosition = z.infer<typeof IndicatorPositionSchema>;
+
+const POSITION_KEY = "indicatorPosition";
+
+/** null: the default place, which the stylesheet gives. */
+export const indicatorPosition = stored<IndicatorPosition | null>(
+    POSITION_KEY,
+    z.nullable(IndicatorPositionSchema),
+    null,
+);
+
+export const onIndicatorMoved = (onChange: () => void) =>
+    onSaved([POSITION_KEY], onChange);

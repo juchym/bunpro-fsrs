@@ -8,8 +8,17 @@ import {
     waitFor,
 } from "@testing-library/preact";
 import { h } from "preact";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+    afterEach,
+    beforeAll,
+    beforeEach,
+    describe,
+    expect,
+    it,
+    vi,
+} from "vitest";
 
+import { setFromOtherTab } from "./fakes/gm";
 import { resetWorld, review, setup, world } from "./fakes/world";
 
 const NOW = new Date(2026, 11, 13, 10, 0).getTime();
@@ -25,6 +34,11 @@ const LINK = {
 
 let storage: typeof import("@/storage");
 let closed = 0;
+
+// The icon library is large: the first load, in a busy run, is slow.
+beforeAll(async () => {
+    await import("@/ui/Settings");
+}, 60_000);
 
 beforeEach(async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: NOW });
@@ -52,6 +66,9 @@ const click = async (name: string | RegExp) => {
     fireEvent.click(await button(name));
 };
 const text = () => document.body.textContent;
+const openTab = (name: string | RegExp) =>
+    fireEvent.click(screen.getByRole("tab", { name }));
+const tabs = () => screen.queryAllByRole("tab").map((tab) => tab.textContent);
 const field = (label: string) =>
     screen.getByLabelText<HTMLInputElement & HTMLSelectElement>(label);
 const type = (label: string, value: string) =>
@@ -160,7 +177,8 @@ describe("Create new", () => {
         expect(
             await screen.findByText(/AnkiConnect denied this script access/),
         ).toBeTruthy();
-        await click("Cancel");
+        expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+        await click("Close");
         expect(closed).toBe(1);
     });
 
@@ -301,7 +319,8 @@ describe("Link existing", () => {
         expect(
             await screen.findByText(/AnkiConnect denied this script access/),
         ).toBeTruthy();
-        await click("Cancel");
+        expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+        await click("Close");
         expect(closed).toBe(1);
     });
 });
@@ -362,6 +381,7 @@ describe("linked", () => {
 
     it("shows the experiments, all on, and saves a toggle", async () => {
         await open();
+        openTab("Experiments");
         const labels = [
             "Recover answers from unfinished wrap-ups (exact times of misses are lost)",
             "Recover answers from the last session (exact times and repeated misses are lost)",
@@ -447,6 +467,183 @@ describe("linked", () => {
         let finished = false as boolean;
         void running.then(() => (finished = true));
         while (!finished) await vi.advanceTimersByTimeAsync(1);
+    });
+});
+
+describe("tabs", () => {
+    it("are General, Experiments and Notifications, each with Close", async () => {
+        await open();
+        expect(tabs()).toEqual(["General", "Experiments", "Notifications"]);
+        for (const name of ["General", "Experiments", "Notifications"]) {
+            openTab(name);
+            expect(
+                screen.getByRole("tab", { name }).getAttribute("aria-selected"),
+            ).toBe("true");
+            fireEvent.click(screen.getByRole("button", { name: "Close" }));
+        }
+        expect(closed).toBe(3);
+    });
+
+    const rows = () =>
+        [...document.querySelectorAll(".buttons")].map((row) =>
+            [...row.querySelectorAll("button")].map((b) => b.textContent),
+        );
+
+    it("have a buttons row on General only, and Clear on Notifications", async () => {
+        storage.addNotification("warn", "Hm");
+        await open();
+        expect(rows()).toEqual([["Unlink…", "Set up again"]]);
+        openTab("Experiments");
+        expect(rows()).toEqual([]);
+        openTab(/^Notifications/);
+        await button("Clear");
+        expect(rows()).toEqual([]);
+    });
+
+    it("have the × while setting up again, beside the step's Cancel", async () => {
+        await open();
+        await click("Set up again");
+        await button("Cancel");
+        await click("Close");
+        expect(closed).toBe(1);
+    });
+
+    it("keep each step's Cancel while setting up again", async () => {
+        await open();
+        const back = async (name: string) => {
+            await click(name);
+            await button("Set up again");
+            await click("Set up again");
+        };
+        world().permission = "denied";
+        await click("Set up again");
+        await screen.findByText(/denied this script access/);
+        await back("Cancel");
+        await screen.findByText(/denied this script access/);
+        world().permission = "granted";
+        await click("Try again");
+        await button("Create");
+        fireEvent.click(screen.getByRole("tab", { name: "Link existing" }));
+        await button("Check");
+        await back("Cancel");
+        await button("Create");
+        type("Note type name", "Stub 2");
+        world().before.createModel = () => {
+            throw new Error("name taken");
+        };
+        await create();
+        await screen.findByText(/name taken/);
+        await back("Cancel");
+        await button("Create");
+        await click("Close");
+        // The dialog's ×: it closes all of Settings.
+        expect(closed).toBe(1);
+    });
+
+    it("keep the link's buttons on General", async () => {
+        await open();
+        openTab("Experiments");
+        expect(screen.queryByRole("button", { name: "Unlink…" })).toBeNull();
+        expect(
+            screen.queryByRole("button", { name: "Set up again" }),
+        ).toBeNull();
+        openTab("Notifications");
+        await screen.findByText("No notifications yet.");
+        openTab("General");
+        await button("Unlink…");
+        await button("Set up again");
+    });
+
+    it("keep what Sync now reported while another tab is looked at", async () => {
+        setup([{ gp: 1, next: null }]);
+        world().reviews.delete(1);
+        await open();
+        await click("Sync now");
+        await screen.findByText(/not found on Bunpro/);
+        openTab("Experiments");
+        openTab("General");
+        expect(screen.getByText(/not found on Bunpro/)).toBeTruthy();
+    });
+
+    it("count the unread warnings and errors on Notifications", async () => {
+        storage.addNotification("ok", "Fine");
+        storage.addNotification("warn", "Hm");
+        storage.addNotification("error", "Oh");
+        await open();
+        expect(tabs()).toEqual(["General", "Experiments", "Notifications2"]);
+        openTab(/^Notifications/);
+        await waitFor(() => {
+            expect(tabs()).toEqual(["General", "Experiments", "Notifications"]);
+        });
+    });
+
+    it("offer to reset the icon's position only while it has been moved", async () => {
+        const reset = () =>
+            screen.queryByRole("button", { name: "Reset icon position" });
+        await open();
+        expect(reset()).toBeNull();
+        // Another tab drags it.
+        setFromOtherTab("indicatorPosition", {
+            corner: "top-left",
+            x: 1,
+            y: 2,
+        });
+        await click("Reset icon position");
+        expect(storage.indicatorPosition.load()).toBeNull();
+        await waitFor(() => {
+            expect(reset()).toBeNull();
+        });
+    });
+
+    it("aren't shown while setting up", async () => {
+        await open(null);
+        await button("Create");
+        expect(tabs()).toEqual(["Create new", "Link existing"]);
+    });
+
+    // The stylesheet gives a dialog with a .tab-body one height, scrolling that part.
+    const body = () => document.querySelector(".tab-body");
+
+    it("show each one's content in the body that scrolls, with the buttons outside it", async () => {
+        storage.addNotification("warn", "Hm");
+        await open();
+        const first = body();
+        const shown = {
+            General: () => screen.getByText(/^Last synced/),
+            Experiments: () => screen.getByText(/unfinished wrap-ups/),
+            Notifications: () => screen.getByText("Hm"),
+        };
+        for (const [name, content] of Object.entries(shown)) {
+            openTab(new RegExp(`^${name}`));
+            expect(body()).toBe(first);
+            expect(first?.contains(content())).toBe(true);
+            const close = screen.getByRole("button", { name: "Close" });
+            expect(close.title).toBe("Close");
+            expect(close.closest(".buttons")).toBeNull();
+            expect(close.parentElement).toBe(first?.parentElement);
+        }
+    });
+
+    it("start each one at its top", async () => {
+        await open();
+        const scrolled = body();
+        if (!scrolled) throw new Error("no tab body");
+        for (const name of ["Experiments", "Notifications", "General"]) {
+            scrolled.scrollTop = 50;
+            openTab(new RegExp(`^${name}`));
+            await waitFor(() => expect(scrolled.scrollTop).toBe(0));
+        }
+    });
+
+    it("leave setting up and unlinking at their natural height", async () => {
+        await open();
+        await click("Unlink…");
+        await button("Unlink, keep stubs");
+        expect(body()).toBeNull();
+        await click("Cancel");
+        await click("Set up again");
+        await button("Create");
+        expect(body()).toBeNull();
     });
 });
 

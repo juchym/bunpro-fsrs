@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import {
     type AnkiState,
@@ -23,17 +23,27 @@ import {
     type AutoBridge,
     clearLink,
     type Experiments,
+    indicatorPosition,
     loadAutoBridge,
     loadExperiments,
     loadLink,
+    onIndicatorMoved,
     saveAutoBridge,
     saveExperiments,
     saveLink,
     stageRule,
 } from "@/storage";
 
-import { Buttons, CLOSE_ANKI, Failed, Problems } from "./kit";
+import {
+    Buttons,
+    CLOSE_ANKI,
+    CloseButton,
+    Failed,
+    Problems,
+    useUnread,
+} from "./kit";
 import { LinkExisting } from "./LinkExisting";
+import { Notifications } from "./Notifications";
 import { plural } from "@/util";
 
 const DEFAULTS = {
@@ -46,7 +56,15 @@ const DEFAULTS = {
 const retentionOf = (preset: Preset) =>
     Math.round(preset.desiredRetention * 100) / 100;
 
-export function Settings({ onClose }: { onClose: () => void }) {
+export type SettingsTab = "general" | "experiments" | "notifications";
+
+export function Settings({
+    onClose,
+    tab = "general",
+}: {
+    onClose: () => void;
+    tab?: SettingsTab;
+}) {
     const [link, setLink] = useState<AnkiLink | null>(loadLink);
     const [settingUp, setSettingUp] = useState(link === null);
     const [unlinking, setUnlinking] = useState(false);
@@ -61,7 +79,8 @@ export function Settings({ onClose }: { onClose: () => void }) {
                         setLink(created);
                         setSettingUp(false);
                     }}
-                    onCancel={link ? () => setSettingUp(false) : onClose}
+                    // With no link there is no step to go back from: × closes.
+                    onCancel={link ? () => setSettingUp(false) : undefined}
                 />
             ) : link && unlinking ? (
                 <Unlink
@@ -75,26 +94,80 @@ export function Settings({ onClose }: { onClose: () => void }) {
                 />
             ) : (
                 link && (
-                    <>
-                        <LinkInfo link={link} />
-                        <SyncCheck />
-                        <Caveats />
-                        <AutoBridgeSettings />
-                        <StageRuleSettings />
-                        <ExperimentSettings />
-                        <Buttons>
-                            <button onClick={() => setUnlinking(true)}>
-                                Unlink…
-                            </button>
-                            <button onClick={() => setSettingUp(true)}>
-                                Set up again
-                            </button>
-                            <button class="primary" onClick={onClose}>
-                                Close
-                            </button>
-                        </Buttons>
-                    </>
+                    <Tabs
+                        link={link}
+                        initial={tab}
+                        onUnlink={() => setUnlinking(true)}
+                        onSetUp={() => setSettingUp(true)}
+                    />
                 )
+            )}
+            {/* Last, so opening the dialog doesn't focus it. */}
+            <CloseButton onClick={onClose} />
+        </>
+    );
+}
+
+const TABS: readonly (readonly [SettingsTab, string])[] = [
+    ["general", "General"],
+    ["experiments", "Experiments"],
+    ["notifications", "Notifications"],
+];
+
+/** What Settings shows for a linked deck. */
+function Tabs({
+    link,
+    initial,
+    onUnlink,
+    onSetUp,
+}: {
+    link: AnkiLink;
+    initial: SettingsTab;
+    onUnlink: () => void;
+    onSetUp: () => void;
+}) {
+    const [tab, setTab] = useState(initial);
+    const unread = useUnread();
+    const count = unread.errors + unread.warnings;
+    const bodyRef = useRef<HTMLDivElement>(null);
+    // The tabs share one scrolling box: each starts at its top.
+    useLayoutEffect(() => bodyRef.current?.scrollTo(0, 0), [tab]);
+    return (
+        <>
+            <div class="tabs" role="tablist">
+                {TABS.map(([name, label]) => (
+                    <button
+                        key={name}
+                        role="tab"
+                        aria-selected={tab === name}
+                        onClick={() => setTab(name)}
+                    >
+                        {label}
+                        {name === "notifications" && count > 0 && (
+                            <span class="count">{count}</span>
+                        )}
+                    </button>
+                ))}
+            </div>
+            {/* Scrolls, so the dialog keeps one height and the buttons stay in view. */}
+            <div class="tab-body" ref={bodyRef}>
+                {/* Only hidden, so Sync now's reports survive a look at another tab. */}
+                <div hidden={tab !== "general"}>
+                    <LinkInfo link={link} />
+                    <SyncCheck />
+                    <Caveats />
+                    <AutoBridgeSettings />
+                    <StageRuleSettings />
+                    <ResetIconPosition />
+                </div>
+                {tab === "experiments" && <ExperimentSettings />}
+                {tab === "notifications" && <Notifications />}
+            </div>
+            {tab === "general" && (
+                <Buttons>
+                    <button onClick={onUnlink}>Unlink…</button>
+                    <button onClick={onSetUp}>Set up again</button>
+                </Buttons>
             )}
         </>
     );
@@ -169,7 +242,7 @@ function Unlink({
 
 interface SetupProps {
     onDone: (link: AnkiLink) => void;
-    onCancel: () => void;
+    onCancel?: (() => void) | undefined;
 }
 
 function Setup(props: SetupProps) {
@@ -297,6 +370,24 @@ function StageRuleSettings() {
     );
 }
 
+/** Puts a dragged status icon back in its corner; only offered while it's moved. */
+function ResetIconPosition() {
+    const [position, setPosition] = useState(indicatorPosition.load);
+    useEffect(
+        () => onIndicatorMoved(() => setPosition(indicatorPosition.load())),
+        [],
+    );
+    return (
+        position && (
+            <p>
+                <button onClick={() => indicatorPosition.save(null)}>
+                    Reset icon position
+                </button>
+            </p>
+        )
+    );
+}
+
 const EXPERIMENTS: readonly (readonly [keyof Experiments, string])[] = [
     [
         "wrapups",
@@ -326,7 +417,6 @@ function ExperimentSettings() {
     };
     return (
         <div class="auto-bridge">
-            <p>Experiments</p>
             {EXPERIMENTS.map(([key, label]) => (
                 <label class="check" key={key}>
                     <input
@@ -487,7 +577,9 @@ function CreateNew({ onDone, onCancel }: SetupProps) {
                     <>
                         <p class="error">{phase.message}</p>
                         <Buttons>
-                            <button onClick={onCancel}>Close</button>
+                            {onCancel && (
+                                <button onClick={onCancel}>Cancel</button>
+                            )}
                             <button class="primary" onClick={check}>
                                 Start over
                             </button>
@@ -595,9 +687,11 @@ function CreateNew({ onDone, onCancel }: SetupProps) {
             <Problems items={problems} />
 
             <Buttons>
-                <button type="button" onClick={onCancel}>
-                    Cancel
-                </button>
+                {onCancel && (
+                    <button type="button" onClick={onCancel}>
+                        Cancel
+                    </button>
+                )}
                 <button type="submit" class="primary">
                     Create
                 </button>

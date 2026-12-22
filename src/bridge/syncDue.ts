@@ -175,7 +175,7 @@ async function syncOnce(options: SyncOptions): Promise<SyncReport[]> {
     const report = (kind: SyncReport["kind"], text: string) => {
         reports.push({ kind, text });
         // A manual run is shown whole: the user asked for it.
-        if (!options.quiet) notify(kind, text, { show: !!options.manual });
+        if (!options.quiet) notify(kind, text);
     };
     const link = loadLink();
     if (!link) {

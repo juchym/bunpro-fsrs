@@ -94,6 +94,13 @@ export const STUB_TYPE_FIELDS = [
     "BridgeState",
 ];
 
+export type ValueListener = (
+    key: string,
+    oldValue: unknown,
+    newValue: unknown,
+    remote: boolean,
+) => void;
+
 export interface World {
     gm: Map<string, unknown>;
     /** Tampermonkey menu commands, by name. */
@@ -105,6 +112,9 @@ export interface World {
     /** Anki writes, e.g. "answer 100 3", "counts 101 6/0". */
     anki: string[];
     notices: { kind: string; text: string }[];
+    /** Value-change listeners by id: the key and the callback. */
+    gmListeners: Map<number, [string, ValueListener]>;
+    gmListenerIds: number;
     refreshes: number;
     userId: number;
     /** The account's SRS interval modifiers, as /user gives them (absent: not sent). */
@@ -293,6 +303,8 @@ export function resetWorld(): World {
         bunpro: [],
         anki: [],
         notices: [],
+        gmListeners: new Map(),
+        gmListenerIds: 1,
         refreshes: 0,
         userId: 1,
         modifiers: { grammar: 1, vocab: 1 },

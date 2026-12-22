@@ -1,4 +1,5 @@
 /** The "Bridge to Anki" button on Bunpro item pages. */
+import { Link, LinkBroken, LinkOff } from "lucide-preact";
 import {
     useCallback,
     useEffect,
@@ -32,13 +33,19 @@ import { accountMismatch, intervalModifier } from "@/bunpro/account";
 import { MASTER_STAGE } from "@/bunpro/stages";
 import { loadLink, onLinkChanged, stageRule } from "@/storage";
 
-import { openSettings } from "./dialog";
-import { CLOSE_ANKI, Failed, Panel } from "./kit";
+import {
+    CLOSE_ANKI,
+    Failed,
+    Panel,
+    RowButton,
+    type RowProps,
+    useMark,
+} from "./kit";
 
 type State =
     | { kind: "loading" }
     | { kind: "unlinked" }
-    | { kind: "error"; message: string }
+    | { kind: "error"; message: string; open: boolean }
     | { kind: "not-in-reviews"; item: Item }
     | {
           kind: "bridged";
@@ -113,8 +120,41 @@ function keepView(current: State, fresh: State): State {
     return fresh;
 }
 
-export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
+/** The same state with its panel put away. */
+function closePanel(state: State): State {
+    if (state.kind === "bridged" && state.view !== "button")
+        return { ...state, view: "button" };
+    if (state.kind === "ready" && state.confirming)
+        return { ...state, confirming: false };
+    if (state.kind === "error" && state.open) return { ...state, open: false };
+    return state;
+}
+
+export function Bridge({
+    type,
+    slug,
+    rowOpen = true,
+    onMark,
+}: {
+    type: ReviewableType;
+    slug: string;
+} & RowProps) {
     const [state, setState] = useState<State>({ kind: "loading" });
+    useMark(
+        state.kind === "bridged" || state.kind === "error" ? state.kind : null,
+        onMark,
+    );
+    // A ref: requests that end later open their panel only on a row still out.
+    const rowOpenRef = useRef(rowOpen);
+    useLayoutEffect(() => {
+        rowOpenRef.current = rowOpen;
+        if (!rowOpen) setState(closePanel);
+    }, [rowOpen]);
+    const fail = useCallback(
+        (message: string) =>
+            setState({ kind: "error", message, open: rowOpenRef.current }),
+        [],
+    );
 
     const read = useCallback(
         (was: ReviewState | null, keep = false) => {
@@ -134,7 +174,7 @@ export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
                 // 150–250 ms through Tampermonkey.
                 const mismatch = await accountMismatch(link);
                 if (mismatch) {
-                    setState({ kind: "error", message: mismatch });
+                    fail(mismatch);
                     return;
                 }
                 const presetP = readLinkedPreset(link);
@@ -176,14 +216,12 @@ export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
                     review,
                     plan,
                     deckName,
-                    confirming: was !== null,
+                    confirming: was !== null && rowOpenRef.current,
                     changed: was && { streak: was.streak },
                 });
-            })().catch((error: unknown) =>
-                setState({ kind: "error", message: String(error) }),
-            );
+            })().catch((error: unknown) => fail(String(error)));
         },
-        [type, slug],
+        [type, slug, fail],
     );
     const load = useCallback(() => read(null), [read]);
     useEffect(load, [load]);
@@ -220,76 +258,106 @@ export function Bridge({ type, slug }: { type: ReviewableType; slug: string }) {
                 }
                 return createStub(link, s).then(() => load());
             })
-            .catch((error: unknown) =>
-                setState({ kind: "error", message: String(error) }),
-            );
+            .catch((error: unknown) => fail(String(error)));
     };
 
     const unbridge = (stub: Stub) => {
         setState({ kind: "unbridging" });
         deleteStubs([stub]).then(
             () => load(),
-            (error: unknown) =>
-                setState({ kind: "error", message: String(error) }),
+            (error: unknown) => fail(String(error)),
         );
     };
 
+    const close = () => setState(closePanel);
     switch (state.kind) {
         case "loading":
-            return <button disabled>Bunpro FSRS…</button>;
+            return <RowButton icon={Link} label="Bunpro FSRS…" disabled />;
         case "unlinked":
-            return <button onClick={openSettings}>Set up Bunpro FSRS</button>;
+            // The row's Settings button and the indicator say so.
+            return null;
         case "error":
             return (
-                <Panel>
-                    <Failed message={state.message} onRetry={load} />
-                </Panel>
+                <>
+                    <RowButton
+                        icon={LinkBroken}
+                        label="Bridge error"
+                        title={state.message}
+                        onClick={() =>
+                            setState({ ...state, open: !state.open })
+                        }
+                    />
+                    {state.open && (
+                        <Panel onClose={close}>
+                            <Failed message={state.message} onRetry={load} />
+                        </Panel>
+                    )}
+                </>
             );
         case "not-in-reviews":
             return (
-                <button disabled title="Add it to your Bunpro reviews first">
-                    Not in your reviews
-                </button>
+                <RowButton
+                    icon={LinkBroken}
+                    label="Not in your reviews"
+                    title="Not in your reviews: add it on Bunpro first"
+                    disabled
+                />
             );
         case "bridged": {
             const show = (view: typeof state.view) =>
                 setState({ ...state, view });
-            if (state.view === "button")
-                return <button onClick={() => show("stats")}>In Anki ✓</button>;
-            if (state.view === "stats")
-                return (
-                    <Stats
-                        state={state}
-                        onClose={() => show("button")}
-                        onUnbridge={() => show("unbridge")}
-                    />
-                );
             return (
-                <ConfirmUnbridge
-                    state={state}
-                    onCancel={() => show("button")}
-                    onUnbridge={() => unbridge(state.stub)}
-                />
+                <>
+                    <RowButton
+                        icon={LinkOff}
+                        label="In Anki ✓"
+                        onClick={() =>
+                            show(state.view === "button" ? "stats" : "button")
+                        }
+                    />
+                    {state.view === "stats" && (
+                        <Stats
+                            state={state}
+                            onClose={close}
+                            onUnbridge={() => show("unbridge")}
+                        />
+                    )}
+                    {state.view === "unbridge" && (
+                        <ConfirmUnbridge
+                            state={state}
+                            onCancel={close}
+                            onUnbridge={() => unbridge(state.stub)}
+                        />
+                    )}
+                </>
             );
         }
         case "creating":
-            return <button disabled>Creating stub…</button>;
+            return <RowButton icon={Link} label="Creating stub…" disabled />;
         case "unbridging":
-            return <button disabled>Deleting stub…</button>;
+            return <RowButton icon={LinkOff} label="Deleting stub…" disabled />;
         case "ready":
-            return state.confirming ? (
-                <Confirm
-                    state={state}
-                    onCancel={() => setState({ ...state, confirming: false })}
-                    onCreate={() => create(state)}
-                />
-            ) : (
-                <button
-                    class="primary"
-                    onClick={() => setState({ ...state, confirming: true })}
-                >
-                    Bridge to Anki
-                </button>
+            return (
+                <>
+                    <RowButton
+                        icon={Link}
+                        label="Bridge to Anki"
+                        class="primary"
+                        onClick={() =>
+                            setState({
+                                ...state,
+                                confirming: !state.confirming,
+                            })
+                        }
+                    />
+                    {state.confirming && (
+                        <Confirm
+                            state={state}
+                            onCancel={close}
+                            onCreate={() => create(state)}
+                        />
+                    )}
+                </>
             );
     }
 }
@@ -346,12 +414,8 @@ function Stats({
     return (
         <Panel
             title={`${item.title} in Anki`}
-            buttons={
-                <>
-                    <button onClick={onUnbridge}>Unbridge…</button>
-                    <button onClick={onClose}>Close</button>
-                </>
-            }
+            onClose={onClose}
+            buttons={<button onClick={onUnbridge}>Unbridge…</button>}
         >
             <table>
                 <tbody>

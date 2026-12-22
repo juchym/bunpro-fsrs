@@ -25,7 +25,7 @@ export function LinkExisting({
     onCancel,
 }: {
     onDone: (link: AnkiLink) => void;
-    onCancel: () => void;
+    onCancel?: (() => void) | undefined;
 }) {
     const [phase, setPhase] = useState<Phase>({ kind: "loading" });
     const [decks, setDecks] = useState<DeckOption[]>([]);
@@ -108,7 +108,7 @@ export function LinkExisting({
                     </select>
                     {phase.error && <p class="error">{phase.error}</p>}
                     <Buttons>
-                        <button onClick={onCancel}>Cancel</button>
+                        {onCancel && <button onClick={onCancel}>Cancel</button>}
                         <button
                             class="primary"
                             disabled={deckId === null}

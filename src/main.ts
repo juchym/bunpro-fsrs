@@ -21,7 +21,6 @@ import {
 } from "./bunpro/answers";
 import { watchLessonMisses } from "./bunpro/lessonMisses";
 import { loadExperiments, queueChanged } from "./storage";
-import { watchItemPages } from "./ui/bridgeMount";
 import { openSettings } from "./ui/dialog";
 import { mountIndicator } from "./ui/indicatorMount";
 
@@ -53,11 +52,13 @@ function start() {
         await new Promise((resolve) => setTimeout(resolve, 0));
         await syncsSettled();
     });
-    GM_registerMenuCommand("Settings", openSettings);
-    const syncNow = () => void syncDue({ manual: true });
-    GM_registerMenuCommand("Sync with Anki now", syncNow);
-    mountIndicator(syncNow);
-    watchItemPages();
+    // Not passed as is: Tampermonkey gives a command's callback an event.
+    GM_registerMenuCommand("Settings", () => openSettings());
+    GM_registerMenuCommand(
+        "Sync with Anki now",
+        () => void syncDue({ manual: true }),
+    );
+    mountIndicator();
     // After the page's own start-up requests. Each sync first sends answers
     // still waiting from earlier pages.
     const later = () => setTimeout(() => watchSyncDue(), 1500);

@@ -2,7 +2,8 @@
  * "Bridge deck to Anki" on Bunpro deck pages: stubs for the deck's started
  * items, once; or unbridge the deck (delete its items' stubs).
  */
-import { useEffect, useState } from "preact/hooks";
+import { Link, LinkBroken, LinkOff, type LucideIcon } from "lucide-preact";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import {
     ankiDay,
@@ -21,7 +22,14 @@ import { fetchReviewsFor, itemKey } from "@/bunpro/items";
 import { loadLink, onLinkChanged, stageRule } from "@/storage";
 
 import { openSettings } from "./dialog";
-import { CLOSE_ANKI, Failed, Panel } from "./kit";
+import {
+    CLOSE_ANKI,
+    Failed,
+    Panel,
+    RowButton,
+    type RowProps,
+    useMark,
+} from "./kit";
 import { plural } from "@/util";
 
 interface Summary {
@@ -38,20 +46,42 @@ interface Summary {
 type State =
     | { kind: "idle" }
     | { kind: "checking"; step: string }
-    | { kind: "error"; message: string }
-    | { kind: "summary"; summary: Summary }
+    | { kind: "error"; message: string; open: boolean }
+    | { kind: "summary"; summary: Summary; open: boolean }
     | { kind: "bridging"; done: number; total: number }
     | {
           kind: "finished";
           deck: DeckInfo;
           text: string;
           failed?: BulkResult["failed"];
+          open: boolean;
       }
-    | { kind: "confirm-unbridge"; summary: Summary }
+    | { kind: "confirm-unbridge"; summary: Summary; open: boolean }
     | { kind: "unbridging"; total: number };
 
-export function DeckBridge({ code }: { code: string }) {
+/** An open panel put away: an error stays for Try again, the rest starts over. */
+function closePanel(state: State): State {
+    if (!("open" in state) || !state.open) return state;
+    return state.kind === "error"
+        ? { ...state, open: false }
+        : { kind: "idle" };
+}
+
+export function DeckBridge({
+    code,
+    rowOpen = true,
+    onMark,
+}: { code: string } & RowProps) {
     const [state, setState] = useState<State>({ kind: "idle" });
+    useMark(state.kind === "error" ? "error" : null, onMark);
+    // A ref: requests that end later open their panel only on a row still out.
+    const rowOpenRef = useRef(rowOpen);
+    useLayoutEffect(() => {
+        rowOpenRef.current = rowOpen;
+        if (!rowOpen) setState(closePanel);
+    }, [rowOpen]);
+    const fail = (message: string) =>
+        setState({ kind: "error", message, open: rowOpenRef.current });
     // A new link (Settings) makes any summary stale: start over.
     useEffect(() => onLinkChanged(() => setState({ kind: "idle" })), []);
 
@@ -65,7 +95,7 @@ export function DeckBridge({ code }: { code: string }) {
         (async () => {
             const mismatch = await accountMismatch(link);
             if (mismatch) {
-                setState({ kind: "error", message: mismatch });
+                fail(mismatch);
                 return;
             }
             const presetP = readLinkedPreset(link);
@@ -122,6 +152,7 @@ export function DeckBridge({ code }: { code: string }) {
             }
             setState({
                 kind: "summary",
+                open: rowOpenRef.current,
                 summary: {
                     deck,
                     deckName,
@@ -132,9 +163,7 @@ export function DeckBridge({ code }: { code: string }) {
                     mastered: entries.filter((e) => e.plan.mastered).length,
                 },
             });
-        })().catch((error: unknown) =>
-            setState({ kind: "error", message: String(error) }),
-        );
+        })().catch((error: unknown) => fail(String(error)));
     };
 
     const bridge = (summary: Summary) => {
@@ -154,9 +183,9 @@ export function DeckBridge({ code }: { code: string }) {
                     deck: summary.deck,
                     text: `Bridged ${plural(created, "item")}.`,
                     failed,
+                    open: rowOpenRef.current,
                 }),
-            (error: unknown) =>
-                setState({ kind: "error", message: String(error) }),
+            (error: unknown) => fail(String(error)),
         );
     };
 
@@ -168,129 +197,161 @@ export function DeckBridge({ code }: { code: string }) {
                     kind: "finished",
                     deck: summary.deck,
                     text: `Unbridged ${plural(summary.stubs.length, "item")}.`,
+                    open: rowOpenRef.current,
                 }),
-            (error: unknown) =>
-                setState({ kind: "error", message: String(error) }),
+            (error: unknown) => fail(String(error)),
         );
     };
 
+    const close = () => setState(closePanel);
     switch (state.kind) {
         case "idle":
-            return (
-                <button onClick={check}>
-                    {loadLink() ? "Bridge deck to Anki" : "Set up Bunpro FSRS"}
-                </button>
-            );
+            // Unlinked, the row's Settings button and the indicator say so.
+            return loadLink() ? (
+                <RowButton
+                    icon={Link}
+                    label="Bridge deck to Anki"
+                    onClick={check}
+                />
+            ) : null;
         case "checking":
-            return <button disabled>{state.step}</button>;
-        case "error":
+            return <Progress icon={Link} text={state.step} />;
+        case "unbridging":
             return (
-                <Panel>
-                    <Failed
-                        message={state.message}
-                        onRetry={check}
-                        onCancel={() => setState({ kind: "idle" })}
-                        cancel="Close"
-                    />
-                </Panel>
-            );
-        case "summary":
-            return (
-                <SummaryPanel
-                    summary={state.summary}
-                    onCancel={() => setState({ kind: "idle" })}
-                    onBridge={() => bridge(state.summary)}
-                    onUnbridge={() =>
-                        setState({
-                            kind: "confirm-unbridge",
-                            summary: state.summary,
-                        })
-                    }
+                <Progress
+                    icon={LinkOff}
+                    text={`Deleting ${state.total} stubs…`}
                 />
             );
-        case "confirm-unbridge": {
-            const { summary } = state;
-            const n = summary.stubs.length;
-            return (
-                <Panel
-                    title={`Unbridge ${summary.deck.title}`}
-                    buttons={
-                        <>
-                            <button
-                                onClick={() =>
-                                    setState({ kind: "summary", summary })
-                                }
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                class="danger"
-                                onClick={() => unbridge(summary)}
-                            >
-                                Delete {plural(n, "stub")}
-                            </button>
-                        </>
-                    }
-                >
-                    <p>
-                        Deletes {plural(n, "stub")} and{" "}
-                        {n === 1 ? "its" : "their"} review history. Bunpro
-                        schedules the items itself again; mastered ones stay
-                        mastered.
-                    </p>
-                    <p class="hint">
-                        Items that are also in other decks are unbridged too.{" "}
-                        {CLOSE_ANKI}
-                    </p>
-                </Panel>
-            );
-        }
-        case "unbridging":
-            return <button disabled>Deleting {state.total} stubs…</button>;
         case "bridging":
             return (
-                <button disabled>
-                    Bridging {state.done} of {state.total}…
-                </button>
+                <Progress
+                    icon={Link}
+                    text={`Bridging ${state.done} of ${state.total}…`}
+                />
             );
-        case "finished":
+        case "error":
+        case "summary":
+        case "confirm-unbridge":
+        case "finished": {
+            const failed = state.kind === "error";
             return (
-                <Panel
-                    title={state.deck.title}
-                    buttons={
-                        <button onClick={() => setState({ kind: "idle" })}>
-                            Close
-                        </button>
-                    }
-                >
-                    <p>{state.text}</p>
-                    {state.failed && state.failed.length > 0 && (
-                        <details>
-                            <summary class="error">
-                                {state.failed.length} failed
-                            </summary>
-                            <ul>
-                                {state.failed.map((f, i) => (
-                                    <li key={i}>
-                                        {f.title}: {f.reason}
-                                    </li>
-                                ))}
-                            </ul>
-                        </details>
-                    )}
-                </Panel>
+                <>
+                    <RowButton
+                        icon={failed ? LinkBroken : Link}
+                        label={failed ? "Bridge error" : "Bridge deck to Anki"}
+                        title={failed ? state.message : undefined}
+                        onClick={() =>
+                            setState(
+                                state.open
+                                    ? closePanel(state)
+                                    : { ...state, open: true },
+                            )
+                        }
+                    />
+                    {state.open && panel(state)}
+                </>
             );
+        }
     }
+
+    function panel(state: Extract<State, { open: boolean }>) {
+        switch (state.kind) {
+            case "error":
+                return (
+                    <Panel onClose={close}>
+                        <Failed message={state.message} onRetry={check} />
+                    </Panel>
+                );
+            case "summary":
+                return (
+                    <SummaryPanel
+                        summary={state.summary}
+                        onClose={close}
+                        onBridge={() => bridge(state.summary)}
+                        onUnbridge={() =>
+                            setState({ ...state, kind: "confirm-unbridge" })
+                        }
+                    />
+                );
+            case "confirm-unbridge": {
+                const { summary } = state;
+                const n = summary.stubs.length;
+                return (
+                    <Panel
+                        title={`Unbridge ${summary.deck.title}`}
+                        buttons={
+                            <>
+                                <button
+                                    onClick={() =>
+                                        setState({ ...state, kind: "summary" })
+                                    }
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    class="danger"
+                                    onClick={() => unbridge(summary)}
+                                >
+                                    Delete {plural(n, "stub")}
+                                </button>
+                            </>
+                        }
+                    >
+                        <p>
+                            Deletes {plural(n, "stub")} and{" "}
+                            {n === 1 ? "its" : "their"} review history. Bunpro
+                            schedules the items itself again; mastered ones stay
+                            mastered.
+                        </p>
+                        <p class="hint">
+                            Items that are also in other decks are unbridged
+                            too. {CLOSE_ANKI}
+                        </p>
+                    </Panel>
+                );
+            }
+            case "finished":
+                return (
+                    <Panel title={state.deck.title} onClose={close}>
+                        <p>{state.text}</p>
+                        {state.failed && state.failed.length > 0 && (
+                            <details>
+                                <summary class="error">
+                                    {state.failed.length} failed
+                                </summary>
+                                <ul>
+                                    {state.failed.map((f, i) => (
+                                        <li key={i}>
+                                            {f.title}: {f.reason}
+                                        </li>
+                                    ))}
+                                </ul>
+                            </details>
+                        )}
+                    </Panel>
+                );
+        }
+    }
+}
+
+/** A disabled row button that shows its words too: the count matters. */
+function Progress({ icon, text }: { icon: LucideIcon; text: string }) {
+    return (
+        <RowButton icon={icon} label={text} disabled>
+            <span>{text}</span>
+        </RowButton>
+    );
 }
 
 function SummaryPanel({
     summary: s,
-    onCancel,
+    onClose,
     onBridge,
     onUnbridge,
 }: {
     summary: Summary;
-    onCancel: () => void;
+    onClose: () => void;
     onBridge: () => void;
     onUnbridge: () => void;
 }) {
@@ -298,9 +359,9 @@ function SummaryPanel({
     return (
         <Panel
             title={`Bridge ${s.deck.title} to Anki`}
+            onClose={onClose}
             buttons={
                 <>
-                    <button onClick={onCancel}>Cancel</button>
                     {s.stubs.length > 0 && (
                         <button onClick={onUnbridge}>Unbridge…</button>
                     )}

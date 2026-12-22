@@ -1,26 +1,61 @@
 /**
- * Puts the status indicator in the corner of every Bunpro page. Bunpro's page
- * is only read, never changed: the indicator lives in the script's own host.
+ * Puts the status indicator on every Bunpro page, with the bridge button of
+ * item and deck pages behind it. Bunpro's page is only read, never changed:
+ * it all lives in the script's own host. Bunpro routes client-side, so the URL
+ * is watched rather than page loads.
  */
 import { render } from "preact";
 
+import { parseItemPath } from "@/bunpro/items";
 import { pageBody } from "@/util";
 
-import { corner } from "./corner";
-import { Indicator } from "./Indicator";
-import { onPathChange } from "./page";
+import { Bridge } from "./Bridge";
+import { DeckBridge } from "./DeckBridge";
+import { Indicator, type Page } from "./Indicator";
+import { mountShadow, onPathChange } from "./page";
 
-/** Mounts the indicator once; `sync` runs when it is clicked. */
-export function mountIndicator(sync: () => void): void {
-    /** The slot the indicator was last rendered into. */
-    let rendered: HTMLElement | null = null;
+/** `/decks/{code}/{slug}`; `/decks/my_decks` and `/decks/explore` have no slug. */
+const DECK_PATH = /^\/decks\/([^/?#]+)\/[^/?#]+/;
+
+function pageAt(path: string): Page {
+    const item = parseItemPath(path);
+    // The keys remount the bridge button and its panel on another item or deck.
+    if (item) {
+        const key = `${item.type}:${item.slug}`;
+        return {
+            key,
+            bridge: (row) => (
+                <Bridge key={key} type={item.type} slug={item.slug} {...row} />
+            ),
+        };
+    }
+    const deck = DECK_PATH.exec(path)?.[1];
+    if (!deck) return { key: path };
+    const key = `deck:${deck}`;
+    return {
+        key,
+        bridge: (row) => <DeckBridge key={key} code={deck} {...row} />,
+    };
+}
+
+/** Mounts the indicator once. */
+export function mountIndicator(): void {
+    /** Where the indicator was last rendered. */
+    let slot: HTMLElement | null = null;
+
+    function draw(into: HTMLElement): void {
+        render(<Indicator page={pageAt(location.pathname)} />, into);
+    }
 
     // Renders the indicator if it isn't there (Bunpro may have dropped the host).
-    function place(): void {
-        const { slot } = corner();
-        if (rendered === slot) return;
-        render(<Indicator onSync={sync} />, slot);
-        rendered = slot;
+    function place(): HTMLElement {
+        if (slot?.isConnected) return slot;
+        // Unmounted, so the old one stops listening.
+        if (slot) render(null, slot);
+        slot = document.createElement("div");
+        mountShadow("bunpro-fsrs-status", slot);
+        draw(slot);
+        return slot;
     }
 
     // At most one check a frame, however many changes the page makes.
@@ -35,7 +70,7 @@ export function mountIndicator(sync: () => void): void {
 
     const start = () => {
         place();
-        onPathChange(place);
+        onPathChange(() => draw(place()));
         // Bunpro's React may replace the page, and our host with it.
         new MutationObserver(placeSoon).observe(document.body, {
             childList: true,

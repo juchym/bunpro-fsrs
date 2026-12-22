@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"url": "https://bunpro.jp/dashboard"}
 /**
- * The status indicator and the notices above it: one corner on every Bunpro
- * page, and what it shows for what the script is doing.
+ * The status indicator on every Bunpro page (what it shows, dragging it, the
+ * actions its click slides out) and the notifications log behind it, shown in
+ * Settings.
  */
-import { cleanup } from "@testing-library/preact";
+import { cleanup, fireEvent, within } from "@testing-library/preact";
 import { render } from "preact";
 import {
     afterEach,
@@ -16,9 +17,10 @@ import {
     vi,
 } from "vitest";
 
-import { D, resetWorld, setup, world } from "./fakes/world";
+import { setFromOtherTab } from "./fakes/gm";
+import { D, resetWorld, review, setup, world } from "./fakes/world";
 
-// The real notices (the other tests mock them and read what was told).
+// The real notify (the other tests mock it and read what was told).
 vi.unmock("@/ui/notice");
 
 const NOW = new Date(2026, 11, 13, 14, 2).getTime();
@@ -77,8 +79,10 @@ beforeEach(() => {
 });
 afterEach(() => {
     // Unmounted like a page leaving, so the indicator lets go of what it listens to.
-    const slot = host()?.shadowRoot?.querySelector(".corner")?.lastElementChild;
+    const slot = host()?.shadowRoot?.lastElementChild;
     if (slot) render(null, slot);
+    const dialog = settings()?.querySelector("dialog");
+    if (dialog) render(null, dialog);
     for (const [target, type, listener] of listening.splice(0))
         target.removeEventListener(type, listener);
     for (const observer of observers.splice(0)) observer.disconnect();
@@ -94,7 +98,7 @@ afterEach(() => {
 const host = () => document.getElementById("bunpro-fsrs-status");
 const root = () => {
     const shadow = host()?.shadowRoot;
-    if (!shadow) throw new Error("no corner");
+    if (!shadow) throw new Error("no indicator host");
     return shadow;
 };
 const button = () => {
@@ -105,19 +109,54 @@ const button = () => {
 /** What the indicator says, which the state decides. */
 const label = () => button().getAttribute("aria-label");
 const state = () => button().className;
-const noticeTexts = () =>
-    [...root().querySelectorAll(".notice")].map(
-        (n) => `${n.className}: ${n.querySelector(".text")?.textContent}`,
-    );
-const click = (selector: string, index = 0) =>
-    root().querySelectorAll<HTMLElement>(selector)[index]?.click();
+const settings = () =>
+    document.getElementById("bunpro-fsrs-settings")?.shadowRoot;
+const inSettings = () => {
+    const shadow = settings();
+    if (!shadow) throw new Error("Settings isn't open");
+    const dialog = shadow.querySelector("dialog");
+    if (!dialog) throw new Error("no dialog");
+    return within(dialog);
+};
+const selectedTab = () =>
+    settings()?.querySelector('[aria-selected="true"]')?.textContent;
+const openTab = async (name: RegExp) => {
+    fireEvent.click(inSettings().getByRole("tab", { name }));
+    await settle();
+};
+const logged = async () =>
+    (await import("@/storage")).notificationLog
+        .load()
+        .map((e) => `${e.kind}: ${e.text}`);
 const settle = () => vi.advanceTimersByTimeAsync(0);
+const actions = () => {
+    const found = root().querySelector<HTMLElement>(".actions");
+    if (!found) throw new Error("no actions");
+    return found;
+};
+const isOut = () => actions().classList.contains("open");
+const action = (name: string | RegExp) =>
+    within(actions()).getByRole<HTMLButtonElement>("button", { name });
+/** The row's own buttons, not a panel's. */
+const actionNames = () =>
+    [...actions().querySelectorAll(":scope > button")].map((b) =>
+        b.getAttribute("aria-label"),
+    );
+const click = async (element: HTMLElement) => {
+    element.click();
+    await settle();
+};
+/** Slides the actions out and picks Settings. */
+const viaIndicator = async () => {
+    await click(button());
+    await click(action(/^Settings/));
+};
 
-async function start(sync: () => void = () => {}, linked = true) {
+async function start(linked = true) {
     const storage = await import("@/storage");
     if (linked) storage.saveLink(LINK, { quiet: true });
     const { mountIndicator } = await import("@/ui/indicatorMount");
-    mountIndicator(sync);
+    mountIndicator();
     await settle();
     return { storage };
 }
@@ -156,7 +195,7 @@ describe("the indicator's states", () => {
     });
 
     it("is disconnected, with its own words, when not linked", async () => {
-        const { storage } = await start(() => {}, false);
+        const { storage } = await start(false);
         expect(state()).toBe("indicator disconnected");
         expect(label()).toBe("Not linked to Anki: open Settings");
         storage.saveLink(LINK);
@@ -211,28 +250,34 @@ describe("the indicator's states", () => {
         expect(state()).toBe("indicator synced");
     });
 
-    it("counts the warnings and errors shown, and follows them being dismissed", async () => {
+    it("counts unread warnings and errors, until the Notifications tab is opened", async () => {
         vi.spyOn(console, "info").mockImplementation(() => {});
         await start();
         const { notify } = await import("@/ui/notice");
+        notify("ok", "Moved 1 item");
+        await settle();
+        expect(state()).toBe("indicator synced");
+
         notify("warn", "Not synced: gp1");
-        notify("warn", "Not synced: gp2");
         await settle();
         expect(state()).toBe("indicator warning");
-        expect(label()).toBe("2 warnings");
+        expect(label()).toBe("1 unread warning: open Settings");
 
+        notify("warn", "Not synced: gp2");
         notify("error", "Couldn't sync: Anki");
         await settle();
         expect(state()).toBe("indicator error");
-        expect(label()).toBe("1 error, 2 warnings");
+        expect(label()).toBe(
+            "1 unread error, 2 unread warnings: open Settings",
+        );
 
-        click(".close", 2);
-        await settle();
-        expect(state()).toBe("indicator warning");
-        expect(label()).toBe("2 warnings");
-
-        click(".dismiss-all");
-        await settle();
+        await click(button());
+        expect(action("Settings").querySelector(".count")?.textContent).toBe(
+            "3",
+        );
+        await click(action(/^Settings/));
+        expect(isOut()).toBe(false);
+        expect(selectedTab()).toBe("Notifications");
         expect(state()).toBe("indicator synced");
     });
 
@@ -255,13 +300,6 @@ describe("the indicator's states", () => {
         expect(state()).toBe("indicator syncing");
         finish();
         await run;
-    });
-
-    it("runs a manual sync when clicked", async () => {
-        const sync = vi.fn();
-        await start(sync);
-        button().click();
-        expect(sync).toHaveBeenCalledTimes(1);
     });
 
     it("is mounted once, and again if Bunpro's page took it away", async () => {
@@ -291,7 +329,7 @@ describe("the indicator's states", () => {
         body.remove();
         (await import("@/storage")).saveLink(LINK, { quiet: true });
         const { mountIndicator } = await import("@/ui/indicatorMount");
-        mountIndicator(() => {});
+        mountIndicator();
         expect(host()).toBeNull();
         document.documentElement.append(body);
         document.dispatchEvent(new Event("DOMContentLoaded"));
@@ -300,74 +338,725 @@ describe("the indicator's states", () => {
     });
 });
 
-describe("the notices above the indicator", () => {
+describe("the notifications log", () => {
     const load = async () => {
         const info = vi.spyOn(console, "info").mockImplementation(() => {});
         const { notify } = await import("@/ui/notice");
         return { notify, info };
     };
 
-    it("show warnings and errors, and leave the rest to the console", async () => {
+    it("keeps each message with its time and kind, and shows nothing on the page", async () => {
         const { notify, info } = await load();
         notify("ok", "Moved 1 item");
-        expect(info).toHaveBeenCalledWith("[bunpro-fsrs] Moved 1 item");
-        expect(host()).toBeNull();
         notify("warn", "Anki is closed");
         notify("error", "Couldn't sync");
-        expect(info).toHaveBeenCalledWith("[bunpro-fsrs] Anki is closed");
-        expect(noticeTexts()).toEqual([
-            "notice warn: Anki is closed",
-            "notice error: Couldn't sync",
+        for (const text of ["Moved 1 item", "Anki is closed", "Couldn't sync"])
+            expect(info).toHaveBeenCalledWith(`[bunpro-fsrs] ${text}`);
+        const { notificationLog } = await import("@/storage");
+        expect(notificationLog.load()).toEqual([
+            { id: 1, at: NOW, kind: "ok", text: "Moved 1 item" },
+            { id: 2, at: NOW, kind: "warn", text: "Anki is closed" },
+            { id: 3, at: NOW, kind: "error", text: "Couldn't sync" },
         ]);
+        expect(document.body.children).toHaveLength(0);
     });
 
-    it("show an ok one the user asked for", async () => {
+    it("logs before the page has a body", async () => {
         const { notify } = await load();
-        notify("ok", "No bridged items to sync.", { show: true });
-        expect(noticeTexts()).toEqual(["notice ok: No bridged items to sync."]);
-    });
-
-    it("stay until closed, with Dismiss all from two on", async () => {
-        const { notify } = await load();
-        notify("warn", "One");
-        expect(root().querySelector(".dismiss-all")).toBeNull();
-        notify("warn", "One");
-        notify("error", "Three");
-        expect(root().querySelectorAll(".dismiss-all")).toHaveLength(1);
-        vi.advanceTimersByTime(60_000);
-        expect(noticeTexts()).toHaveLength(3);
-        const close = root().querySelector(".close");
-        expect(close?.getAttribute("aria-label")).toBe("Dismiss");
-
-        click(".close", 0);
-        click(".close", 0);
-        expect(root().querySelector(".dismiss-all")).toBeNull();
-        expect(noticeTexts()).toEqual(["notice error: Three"]);
-        notify("warn", "Four");
-        click(".dismiss-all");
-        expect(noticeTexts()).toEqual([]);
-    });
-
-    it("sit in the same column as the indicator, above it", async () => {
-        const { notify } = await load();
-        await start();
-        notify("warn", "Above");
-        const column = root().querySelector(".corner");
-        expect([...(column?.children ?? [])].map((c) => c.className)).toEqual([
-            "notices",
-            "",
-        ]);
-        expect(column?.children[1]?.querySelector(".indicator")).not.toBeNull();
-    });
-
-    it("only log before the page has a body", async () => {
-        const { notify, info } = await load();
         const body = document.body;
         body.remove();
         notify("warn", "Early");
         document.documentElement.append(body);
-        expect(info).toHaveBeenCalledWith("[bunpro-fsrs] Early");
-        expect(host()).toBeNull();
+        expect(await logged()).toEqual(["warn: Early"]);
+    });
+
+    it("keeps the last 200", async () => {
+        const { notify } = await load();
+        for (let i = 1; i <= 201; i++) notify("ok", `n${i}`);
+        const texts = await logged();
+        expect(texts).toHaveLength(200);
+        expect([texts[0], texts.at(-1)]).toEqual(["ok: n2", "ok: n201"]);
+    });
+
+    it("loads as empty if what is stored doesn't fit", async () => {
+        world().gm.set("notifications", [{ id: 1, at: NOW, kind: "loud" }]);
+        const { notify } = await load();
+        expect(await logged()).toEqual([]);
+        notify("warn", "Fresh");
+        expect(await logged()).toEqual(["warn: Fresh"]);
+    });
+
+    it("counts one logged after a Clear as unread", async () => {
+        const { notify } = await load();
+        const storage = await import("@/storage");
+        notify("warn", "One");
+        storage.markNotificationsRead();
+        storage.notificationLog.save([]);
+        notify("error", "Two");
+        expect(storage.unreadCounts()).toEqual({ errors: 1, warnings: 0 });
+    });
+
+    it("is followed when another tab logs or marks it read", async () => {
+        await start();
+        await viaIndicator();
+        const entry = { id: 1, at: NOW, kind: "warn", text: "From afar" };
+        setFromOtherTab("notifications", [entry]);
+        await settle();
+        expect(state()).toBe("indicator warning");
+        const tab = inSettings().getByRole("tab", { name: /^Notifications/ });
+        expect(tab.textContent).toBe("Notifications1");
+
+        setFromOtherTab("notificationsReadTo", 1);
+        await settle();
+        expect(state()).toBe("indicator synced");
+        expect(tab.textContent).toBe("Notifications");
+
+        await openTab(/^Notifications/);
+        expect(inSettings().getByText("From afar")).toBeTruthy();
+        setFromOtherTab("notifications", [
+            entry,
+            { id: 2, at: NOW, kind: "error", text: "And another" },
+        ]);
+        await settle();
+        expect(inSettings().getByText("And another")).toBeTruthy();
+        // Seen, as the tab is open on a visible page.
+        expect(state()).toBe("indicator synced");
+    });
+
+    it("isn't read by a tab left open in a background page", async () => {
+        const hidden = vi
+            .spyOn(document, "visibilityState", "get")
+            .mockReturnValue("hidden");
+        const { notify } = await load();
+        await start();
+        await viaIndicator();
+        await openTab(/^Notifications/);
+        notify("warn", "Unseen");
+        await settle();
+        expect(state()).toBe("indicator warning");
+        hidden.mockReturnValue("visible");
+        document.dispatchEvent(new Event("visibilitychange"));
+        await settle();
+        expect(state()).toBe("indicator synced");
+    });
+});
+
+describe("the Notifications tab", () => {
+    const load = async () => {
+        vi.spyOn(console, "info").mockImplementation(() => {});
+        const { notify } = await import("@/ui/notice");
+        return notify;
+    };
+
+    it("lists the newest first, with the date of those not from today", async () => {
+        const notify = await load();
+        vi.setSystemTime(NOW - D);
+        notify("error", "Yesterday's");
+        vi.setSystemTime(NOW);
+        notify("warn", "Today's");
+        notify("ok", "Latest");
+        await start();
+        await viaIndicator();
+        const rows = [...(settings()?.querySelectorAll("li") ?? [])];
+        const time = (at: number) =>
+            new Date(at).toLocaleTimeString(undefined, { timeStyle: "short" });
+        const date = new Date(NOW - D).toLocaleDateString(undefined, {
+            dateStyle: "short",
+        });
+        expect(
+            rows.map((row) => [
+                row.querySelector("time")?.textContent,
+                row.querySelector(".kind")?.getAttribute("aria-label"),
+                row.querySelector(".kind")?.className,
+                row.querySelector(".text")?.textContent,
+            ]),
+        ).toEqual([
+            [time(NOW), "OK", "kind ok", "Latest"],
+            [time(NOW), "Warning", "kind warn", "Today's"],
+            [`${date} ${time(NOW - D)}`, "Error", "kind error", "Yesterday's"],
+        ]);
+    });
+
+    it("is emptied by Clear", async () => {
+        const notify = await load();
+        notify("warn", "Gone soon");
+        await start();
+        await viaIndicator();
+        fireEvent.click(inSettings().getByRole("button", { name: "Clear" }));
+        await settle();
+        expect(await logged()).toEqual([]);
+        expect(inSettings().getByText("No notifications yet.")).toBeTruthy();
+        expect(
+            inSettings().queryByRole("button", { name: "Clear" }),
+        ).toBeNull();
+    });
+});
+
+describe("clicking the indicator", () => {
+    it("then Settings, opens it on General, and syncs nothing", async () => {
+        vi.spyOn(console, "info").mockImplementation(() => {});
+        await start();
+        const { notify } = await import("@/ui/notice");
+        notify("ok", "Fine");
+        await settle();
+        await click(button());
+        expect(settings()).toBeUndefined();
+        expect(action("Settings").getAttribute("title")).toBe("Settings");
+        expect(action("Settings").textContent).toBe("");
+        expect(action("Settings").querySelector(".lucide-settings")).not.toBe(
+            null,
+        );
+        await click(action("Settings"));
+        expect(selectedTab()).toBe("General");
+        const { syncRunning } = await import("@/bridge/syncDue");
+        expect(syncRunning()).toBe(false);
+        expect(world().anki).toEqual([]);
+        expect(world().bunpro).toEqual([]);
+    });
+});
+
+/** The window, without scrollbars. */
+let size = { width: 800, height: 600 };
+/** Starts the indicator in a window of 800 × 600, where it is drawn at `at`. */
+async function startDraggable(at = { left: 24, top: 534 }) {
+    size = { width: 800, height: 600 };
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockImplementation(
+        () => size.width,
+    );
+    vi.spyOn(
+        document.documentElement,
+        "clientHeight",
+        "get",
+    ).mockImplementation(() => size.height);
+    const started = await start();
+    const capture = vi.fn();
+    button().setPointerCapture = capture;
+    vi.spyOn(button(), "getBoundingClientRect").mockReturnValue(at as DOMRect);
+    return { ...started, capture };
+}
+const pointer = async (
+    type: "pointerDown" | "pointerMove" | "pointerUp" | "pointerCancel",
+    x: number,
+    y: number,
+    button_ = 0,
+) => {
+    fireEvent[type](button(), {
+        clientX: x,
+        clientY: y,
+        button: button_,
+        pointerId: 1,
+    });
+    await settle();
+};
+/** A press 10px inside the indicator, released at the pointer's new spot. */
+const drag = async (x: number, y: number) => {
+    await pointer("pointerDown", 34, 544);
+    await pointer("pointerMove", x, y);
+    await pointer("pointerUp", x, y);
+    // What a browser sends after it.
+    button().click();
+    await settle();
+};
+const placed = () => {
+    const { left, right, top, bottom } = button().style;
+    return { left, right, top, bottom };
+};
+const saved = () => world().gm.get("indicatorPosition");
+
+describe("dragging the indicator", () => {
+    it("takes a press that moves under 5px as a click", async () => {
+        await startDraggable();
+        await pointer("pointerMove", 100, 100); // not pressed
+        await drag(36, 544);
+        expect(isOut()).toBe(true);
+        expect(saved()).toBeUndefined();
+        expect(placed()).toEqual({ left: "", right: "", top: "", bottom: "" });
+    });
+
+    it("follows the pointer, inside the window", async () => {
+        const { capture } = await startDraggable();
+        await pointer("pointerDown", 34, 544);
+        await pointer("pointerMove", 210, 310);
+        expect(placed()).toEqual({
+            left: "200px",
+            right: "auto",
+            top: "300px",
+            bottom: "auto",
+        });
+        await pointer("pointerMove", 2000, -50);
+        expect(placed()).toMatchObject({ left: "758px", top: "0px" });
+        expect(capture).toHaveBeenCalledWith(1);
+        await pointer("pointerCancel", 2000, -50);
+        expect(saved()).toBeUndefined();
+        expect(placed()).toMatchObject({ left: "", top: "" });
+    });
+
+    it.each([
+        [110, 110, "top-left", 100, 100, { left: "100px", top: "100px" }],
+        [710, 110, "top-right", 58, 100, { right: "58px", top: "100px" }],
+        [110, 510, "bottom-left", 100, 58, { left: "100px", bottom: "58px" }],
+        [710, 510, "bottom-right", 58, 58, { right: "58px", bottom: "58px" }],
+    ])(
+        "saves the nearest corner when dropped at %i, %i, without showing the actions",
+        async (toX, toY, corner, x, y, style) => {
+            await startDraggable();
+            await drag(toX, toY);
+            expect(isOut()).toBe(false);
+            expect(saved()).toEqual({ corner, x, y });
+            expect(placed()).toEqual({
+                left: "auto",
+                right: "auto",
+                top: "auto",
+                bottom: "auto",
+                ...style,
+            });
+        },
+    );
+
+    it("shows the actions on a key or a new press after a drag", async () => {
+        await startDraggable();
+        await pointer("pointerDown", 34, 544);
+        await pointer("pointerMove", 200, 200);
+        await pointer("pointerUp", 200, 200);
+        // Enter on a button: a keydown, then a click.
+        fireEvent.keyDown(button(), { key: "Enter" });
+        await click(button());
+        expect(isOut()).toBe(true);
+    });
+
+    it("leaves the right button alone", async () => {
+        await startDraggable();
+        await pointer("pointerDown", 34, 544, 2);
+        await pointer("pointerMove", 200, 200, 2);
+        await pointer("pointerUp", 200, 200, 2);
+        expect(saved()).toBeUndefined();
+    });
+
+    it("is drawn inside a smaller window, and back at its spot in a larger one", async () => {
+        const position = { corner: "top-left", x: 700, y: 500 };
+        world().gm.set("indicatorPosition", position);
+        await startDraggable();
+        expect(placed()).toMatchObject({ left: "700px", top: "500px" });
+        size = { width: 400, height: 300 };
+        window.dispatchEvent(new Event("resize"));
+        await settle();
+        expect(placed()).toMatchObject({ left: "358px", top: "258px" });
+        expect(saved()).toEqual(position);
+        size = { width: 800, height: 600 };
+        window.dispatchEvent(new Event("resize"));
+        await settle();
+        expect(placed()).toMatchObject({ left: "700px", top: "500px" });
+    });
+
+    it("is drawn inside the window from the start", async () => {
+        world().gm.set("indicatorPosition", {
+            corner: "bottom-right",
+            x: 5000,
+            y: -20,
+        });
+        await startDraggable();
+        expect(placed()).toMatchObject({ right: "758px", bottom: "0px" });
+    });
+
+    it("moves when another tab moves it", async () => {
+        await startDraggable();
+        setFromOtherTab("indicatorPosition", {
+            corner: "top-right",
+            x: 30,
+            y: 40,
+        });
+        await settle();
+        expect(placed()).toMatchObject({ right: "30px", top: "40px" });
+    });
+
+    it("goes back to its default place when reset in Settings, here or in another tab", async () => {
+        const position = { corner: "top-right", x: 30, y: 40 };
+        world().gm.set("indicatorPosition", position);
+        await startDraggable();
+        await viaIndicator();
+        fireEvent.click(
+            inSettings().getByRole("button", { name: "Reset icon position" }),
+        );
+        await settle();
+        expect(saved()).toBeNull();
+        expect(placed()).toEqual({ left: "", right: "", top: "", bottom: "" });
+
+        setFromOtherTab("indicatorPosition", position);
+        await settle();
+        expect(placed()).toMatchObject({ right: "30px", top: "40px" });
+        setFromOtherTab("indicatorPosition", null);
+        await settle();
+        expect(placed()).toEqual({ left: "", right: "", top: "", bottom: "" });
+    });
+
+    it("is at its default place if what is stored doesn't fit", async () => {
+        world().gm.set("indicatorPosition", { corner: "middle", x: 1, y: 1 });
+        await startDraggable();
+        expect(placed()).toEqual({ left: "", right: "", top: "", bottom: "" });
+    });
+});
+
+/** Starts on `path`, linked, with a bridged item `s1` and deck N5 on Bunpro. */
+async function startOn(path: string, { stubbed = true } = {}) {
+    seed(path, stubbed);
+    return start();
+}
+function seed(path: string, stubbed = true) {
+    setup([{ gp: 1, next: null }]);
+    if (!stubbed) world().stubs.clear();
+    world().items.push({
+        type: "GrammarPoint",
+        id: 1,
+        title: "gp1",
+        slug: "s1",
+    });
+    world().bunproDecks["N5"] = { title: "JLPT N5", units: [] };
+    history.replaceState(null, "", path);
+}
+const ITEM = "/grammar_points/s1";
+const waitForAction = (name: string) => vi.waitFor(() => action(name));
+const badge = () => root().querySelector(".badge");
+const panel = () => actions().querySelector(".panel");
+/** Opens the row and the bridged item's panel. */
+const openPanel = async () => {
+    await waitForAction("In Anki ✓");
+    await click(button());
+    await click(action("In Anki ✓"));
+    expect(panel()).not.toBeNull();
+};
+const go = async (path: string) => {
+    history.pushState(null, "", path);
+    await vi.advanceTimersByTimeAsync(500);
+};
+const clickPage = () => click(document.body);
+const escape = async () => {
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await settle();
+};
+
+describe("the actions beside the indicator", () => {
+    it("are only Settings on a page with no item or deck", async () => {
+        await start();
+        expect(isOut()).toBe(false);
+        expect(button().getAttribute("aria-expanded")).toBe("false");
+        await click(button());
+        expect(isOut()).toBe(true);
+        expect(button().getAttribute("aria-expanded")).toBe("true");
+        expect(actionNames()).toEqual(["Settings"]);
+        expect(badge()).toBeNull();
+    });
+
+    it("have the bridge button on an item page, and a badge once bridged", async () => {
+        await startOn(ITEM);
+        await waitForAction("In Anki ✓");
+        await vi.waitFor(() => expect(badge()).not.toBeNull());
+        expect(isOut()).toBe(false);
+        await click(button());
+        expect(actionNames()).toEqual(["Settings", "In Anki ✓"]);
+    });
+
+    it("have no badge for an item that isn't bridged", async () => {
+        await startOn(ITEM, { stubbed: false });
+        await waitForAction("Bridge to Anki");
+        await vi.advanceTimersByTimeAsync(100);
+        expect(badge()).toBeNull();
+    });
+
+    it("have the deck's button on a deck page, and no badge", async () => {
+        await startOn("/decks/N5/jlpt-n5");
+        await click(button());
+        expect(actionNames()).toEqual(["Settings", "Bridge deck to Anki"]);
+        expect(badge()).toBeNull();
+    });
+
+    it("go on another click, and hovering does nothing", async () => {
+        await start();
+        fireEvent.pointerOver(button());
+        fireEvent.pointerEnter(button());
+        await settle();
+        expect(isOut()).toBe(false);
+        await click(button());
+        fireEvent.pointerLeave(button());
+        await settle();
+        expect(isOut()).toBe(true);
+        await click(button());
+        expect(isOut()).toBe(false);
+    });
+
+    it("go on a click outside, not one among them", async () => {
+        await startOn(ITEM, { stubbed: false });
+        await waitForAction("Bridge to Anki");
+        await click(button());
+        await click(actions());
+        expect(isOut()).toBe(true);
+        await clickPage();
+        expect(isOut()).toBe(false);
+    });
+
+    it("go on Escape, with the focus back on the indicator", async () => {
+        await start();
+        await click(button());
+        fireEvent.keyDown(document.body, { key: "a" });
+        await settle();
+        expect(isOut()).toBe(true);
+        action("Settings").focus();
+        await escape();
+        expect(isOut()).toBe(false);
+        expect(root().activeElement).toBe(button());
+    });
+
+    it("come out on Enter, the next in line after the indicator", async () => {
+        await startOn(ITEM);
+        await waitForAction("In Anki ✓");
+        button().focus();
+        // Enter on a button: a keydown, then a click.
+        fireEvent.keyDown(button(), { key: "Enter" });
+        await click(button());
+        expect(button().getAttribute("aria-expanded")).toBe("true");
+        expect([...root().querySelectorAll("button")]).toEqual([
+            button(),
+            action("Settings"),
+            action("In Anki ✓"),
+        ]);
+    });
+
+    it("stay while a panel is open, and after it closes", async () => {
+        await startOn(ITEM);
+        await waitForAction("In Anki ✓");
+        await click(button());
+        await click(action("In Anki ✓"));
+        expect(panel()?.textContent).toContain("gp1 in Anki");
+        await clickPage();
+        expect(isOut()).toBe(true);
+        await click(action("Close"));
+        expect(panel()).toBeNull();
+        expect(isOut()).toBe(true);
+        await clickPage();
+        expect(isOut()).toBe(false);
+    });
+
+    it("close the panel on a click on its button, which stays", async () => {
+        await startOn(ITEM);
+        await openPanel();
+        expect(actionNames()).toEqual(["Settings", "In Anki ✓"]);
+        await click(action("In Anki ✓"));
+        expect(panel()).toBeNull();
+        expect(isOut()).toBe(true);
+        expect(actionNames()).toEqual(["Settings", "In Anki ✓"]);
+    });
+
+    it.each([
+        ["Escape", escape],
+        ["another click on the indicator", () => click(button())],
+        ["choosing Settings", () => click(action("Settings"))],
+    ])("take the panel with them on %s", async (_, put) => {
+        await startOn(ITEM);
+        await openPanel();
+        await put();
+        expect(isOut()).toBe(false);
+        expect(panel()).toBeNull();
+        await click(button());
+        expect(panel()).toBeNull();
+        expect(actionNames()).toEqual(["Settings", "In Anki ✓"]);
+    });
+
+    it("take the panel with them when the indicator is dragged", async () => {
+        seed(ITEM);
+        await startDraggable();
+        await openPanel();
+        await pointer("pointerDown", 34, 544);
+        await pointer("pointerMove", 44, 544);
+        expect(isOut()).toBe(false);
+        expect(panel()).toBeNull();
+        await pointer("pointerUp", 44, 544);
+        // The click after a drag is none: the next press is one.
+        fireEvent.keyDown(button(), { key: "Enter" });
+        await click(button());
+        expect(isOut()).toBe(true);
+        expect(panel()).toBeNull();
+    });
+
+    it("don't open a panel on a row put away before its answer came", async () => {
+        await startOn("/decks/N5/jlpt-n5");
+        await click(button());
+        action("Bridge deck to Anki").click();
+        await escape();
+        await vi.waitFor(() =>
+            expect(action("Bridge deck to Anki").hasAttribute("disabled")).toBe(
+                false,
+            ),
+        );
+        expect(panel()).toBeNull();
+        await click(button());
+        expect(panel()).toBeNull();
+        // What arrived is kept for the button.
+        await click(action("Bridge deck to Anki"));
+        expect(panel()?.textContent).toContain("Bridge JLPT N5 to Anki");
+    });
+
+    it("show a change found on creating only on a row still out", async () => {
+        await startOn(ITEM, { stubbed: false });
+        await waitForAction("Bridge to Anki");
+        await click(button());
+        await click(action("Bridge to Anki"));
+        review(1).streak = 7;
+        action("Create stub").click();
+        await escape();
+        await waitForAction("Bridge to Anki");
+        await click(button());
+        expect(panel()).toBeNull();
+        await click(action("Bridge to Anki"));
+        expect(panel()?.textContent).toContain("Changed on Bunpro");
+    });
+
+    it("show a red dot for an item that failed to load, until Try again succeeds", async () => {
+        world().failPaths.set("/reviews/hydrate_reviewables", 503);
+        await startOn(ITEM);
+        await vi.waitFor(() =>
+            expect(badge()?.getAttribute("class")).toBe("badge error"),
+        );
+        expect(isOut()).toBe(false);
+        await click(button());
+        expect(panel()).toBeNull();
+        const failed = action("Bridge error");
+        expect(failed.title).toContain("503");
+        expect(failed.querySelector(".lucide-link-broken")).not.toBeNull();
+        await click(failed);
+        expect(panel()?.textContent).toContain("503");
+        await click(action("Close"));
+        expect(panel()).toBeNull();
+        expect(badge()?.getAttribute("class")).toBe("badge error");
+
+        await click(action("Bridge error"));
+        world().failPaths.clear();
+        await click(action("Try again"));
+        await vi.waitFor(() =>
+            expect(badge()?.getAttribute("class")).toBe("badge bridged"),
+        );
+    });
+
+    it("show a red dot for a deck that failed, until it succeeds or the page changes", async () => {
+        world().failPaths.set("/decks/N5", 500);
+        await startOn("/decks/N5/jlpt-n5");
+        await click(button());
+        expect(badge()).toBeNull();
+        await click(action("Bridge deck to Anki"));
+        await vi.waitFor(() =>
+            expect(badge()?.getAttribute("class")).toBe("badge error"),
+        );
+        expect(panel()?.textContent).toContain("500");
+        await click(action("Close"));
+        expect(panel()).toBeNull();
+        expect(badge()).not.toBeNull();
+
+        world().failPaths.clear();
+        await click(action("Bridge error"));
+        await click(action("Try again"));
+        await vi.waitFor(() =>
+            expect(panel()?.textContent).toContain("Nothing to bridge"),
+        );
+        await vi.waitFor(() => expect(badge()).toBeNull());
+
+        world().failPaths.set("/decks/N5", 500);
+        await click(action("Close"));
+        await click(action("Bridge deck to Anki"));
+        await vi.waitFor(() => expect(badge()).not.toBeNull());
+        await go("/dashboard");
+        await vi.waitFor(() => expect(badge()).toBeNull());
+    });
+
+    it.each([ITEM, "/decks/N5/jlpt-n5"])(
+        "have no bridge button on %s while not linked",
+        async (path) => {
+            seed(path);
+            await start(false);
+            await vi.advanceTimersByTimeAsync(100);
+            await click(button());
+            expect(actionNames()).toEqual(["Settings"]);
+            expect(badge()).toBeNull();
+        },
+    );
+
+    it("put the panel beside the page, changing nothing of the page's", async () => {
+        const { article } = addHint();
+        const before = article.outerHTML;
+        await startOn(ITEM);
+        await openPanel();
+        expect(article.outerHTML).toBe(before);
+    });
+
+    it("lose the badge on unbridging", async () => {
+        await startOn(ITEM);
+        await waitForAction("In Anki ✓");
+        await click(button());
+        await click(action("In Anki ✓"));
+        await click(action("Unbridge…"));
+        await click(action("Delete stub"));
+        await waitForAction("Bridge to Anki");
+        await vi.waitFor(() => expect(badge()).toBeNull());
+    });
+
+    it("follow the page: another one puts them away, closes the panel and changes the button", async () => {
+        await startOn(ITEM);
+        await waitForAction("In Anki ✓");
+        await click(button());
+        await click(action("In Anki ✓"));
+        await go("/decks/N5/jlpt-n5");
+        expect(isOut()).toBe(false);
+        expect(panel()).toBeNull();
+        expect(actionNames()).toEqual(["Settings", "Bridge deck to Anki"]);
+        await vi.waitFor(() => expect(badge()).toBeNull());
+
+        await click(button());
+        await go("/decks/my_decks");
+        expect(isOut()).toBe(false);
+        expect(actionNames()).toEqual(["Settings"]);
+
+        await click(button());
+        await go("/dashboard");
+        expect(isOut()).toBe(false);
+    });
+
+    it("hide while the indicator is dragged", async () => {
+        await startDraggable();
+        await click(button());
+        await pointer("pointerDown", 34, 544);
+        await pointer("pointerMove", 44, 544);
+        expect(isOut()).toBe(false);
+        await pointer("pointerUp", 44, 544);
+        await click(button());
+        expect(isOut()).toBe(false);
+    });
+
+    it.each([
+        ["top-left", { left: "80px", top: "40px" }, "712px", "502px"],
+        ["top-right", { right: "80px", top: "40px" }, "712px", "502px"],
+        ["bottom-left", { left: "80px", bottom: "40px" }, "712px", "502px"],
+        ["bottom-right", { right: "80px", bottom: "40px" }, "712px", "502px"],
+    ])(
+        "are placed toward the page from the %s corner",
+        async (corner, style, maxWidth, room) => {
+            world().gm.set("indicatorPosition", { corner, x: 30, y: 40 });
+            await startDraggable();
+            expect(actions().className).toBe(
+                `actions ${corner.replace("-", " ")}`,
+            );
+            expect(actions().style).toMatchObject({
+                left: "auto",
+                right: "auto",
+                top: "auto",
+                bottom: "auto",
+                ...style,
+                maxWidth,
+            });
+            expect(actions().style.getPropertyValue("--room")).toBe(room);
+        },
+    );
+
+    it("are left to the stylesheet by the indicator's default place", async () => {
+        await start();
+        expect(actions().className).toBe("actions bottom left");
+        expect(actions().getAttribute("style")).toBeNull();
     });
 });
 
@@ -403,7 +1092,7 @@ describe("syncing's reports", () => {
         await flush;
     });
 
-    it("keep an automatic run's ok reports to the console", async () => {
+    it("log an automatic run's ok reports, and show nothing on the page", async () => {
         const { syncDue } = await sync();
         const reports = await syncDue();
         expect(reports.map((r) => r.kind)).toEqual(["ok"]);
@@ -413,20 +1102,20 @@ describe("syncing's reports", () => {
         expect(host()).toBeNull();
     });
 
-    it("show all of a manual run's reports", async () => {
+    it("log all of a manual run's reports", async () => {
         const { syncDue } = await sync();
         await syncDue({ manual: true });
-        expect(noticeTexts()).toEqual([
-            expect.stringMatching(/^notice ok: Made 1 item due/),
+        expect(await logged()).toEqual([
+            expect.stringMatching(/^ok: Made 1 item due/),
         ]);
     });
 
-    it("show a failed manual run as an error", async () => {
+    it("log a failed manual run as an error", async () => {
         const { syncDue } = await sync();
         world().ankiDown = true;
         await syncDue({ manual: true });
-        expect(noticeTexts()).toEqual([
-            "notice error: Couldn't sync: Can't reach AnkiConnect. Is Anki running with AnkiConnect installed?",
+        expect(await logged()).toEqual([
+            "error: Couldn't sync: Can't reach AnkiConnect. Is Anki running with AnkiConnect installed?",
         ]);
     });
 });
@@ -435,7 +1124,7 @@ describe("its place", () => {
     it("stays in the corner, even with Bunpro's hint button on the page", async () => {
         addHint();
         await start();
-        const { style } = root().querySelector(".corner") as HTMLElement;
+        const { style } = button();
         expect([style.left, style.bottom]).toEqual(["", ""]);
     });
 

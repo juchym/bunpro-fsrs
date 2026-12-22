@@ -27,10 +27,17 @@ const NOW = new Date(2026, 11, 13, 10, 0).getTime();
 
 beforeEach(async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    // Only watched: it still schedules, and what it returned is cleared below.
+    vi.spyOn(globalThis, "setTimeout");
     resetWorld();
     t = await load();
 });
 afterEach(() => {
+    // Some timers outlast their test (refreshDueCounts sends again 5.5 s on):
+    // fired during a later one, they would count in its world.
+    // Node also clears a timer by its number, which types the spy's results.
+    for (const { value } of vi.mocked(setTimeout).mock.results)
+        clearTimeout(Number(value));
     vi.useRealTimers();
     vi.restoreAllMocks();
 });

@@ -1,18 +1,88 @@
 /** Small pieces the panels and Settings share. */
+import { type LucideIcon, X } from "lucide-preact";
 import type { ComponentChildren } from "preact";
+import { useEffect, useState } from "preact/hooks";
 
-/** A floating panel by the bridge button: a title, content, then buttons. */
+import { onNotificationsChanged, unreadCounts } from "@/storage";
+
+/** The unread errors and warnings, kept current with every tab's. */
+export function useUnread() {
+    const [unread, setUnread] = useState(unreadCounts);
+    useEffect(() => {
+        const refresh = () => setUnread(unreadCounts());
+        const stop = onNotificationsChanged(refresh);
+        // One may have been logged between the first render and now.
+        refresh();
+        return stop;
+    }, []);
+    return unread;
+}
+
+/** What the indicator's dot says of the page's item or deck. */
+export type Mark = "bridged" | "error";
+
+/** What the indicator's row and its bridge button tell each other. */
+export interface RowProps {
+    /** A panel is only open while the row is out. */
+    rowOpen?: boolean;
+    onMark?: (mark: Mark | null) => void;
+}
+
+/** Puts `mark` on the indicator, and takes it back when it goes or the page is left. */
+export function useMark(mark: Mark | null, onMark: RowProps["onMark"]) {
+    useEffect(() => {
+        if (!mark) return;
+        onMark?.(mark);
+        return () => onMark?.(null);
+    }, [mark, onMark]);
+}
+
+/** A button of the indicator's row: an icon, its words for hover and screen readers. */
+export function RowButton({
+    icon: Icon,
+    label,
+    title = label,
+    children,
+    ...props
+}: {
+    icon: LucideIcon;
+    label: string;
+    title?: string | undefined;
+    class?: string;
+    disabled?: boolean;
+    onClick?: () => void;
+    children?: ComponentChildren;
+}) {
+    return (
+        <button aria-label={label} title={title} {...props}>
+            <Icon size={24} />
+            {children}
+        </button>
+    );
+}
+
+/** The × in the top corner of Settings and the panels. */
+export const CloseButton = ({ onClick }: { onClick: () => void }) => (
+    <button class="close" aria-label="Close" title="Close" onClick={onClick}>
+        <X size={20} />
+    </button>
+);
+
+/** A bridge button's panel, beside the indicator: a title, content, then buttons. */
 export function Panel({
     title,
     children,
     buttons,
+    onClose,
 }: {
     title?: string;
     children?: ComponentChildren;
     buttons?: ComponentChildren;
+    onClose?: () => void;
 }) {
     return (
         <div class="panel">
+            {onClose && <CloseButton onClick={onClose} />}
             {title && <h3>{title}</h3>}
             {children}
             {buttons !== undefined && <Buttons>{buttons}</Buttons>}
@@ -24,23 +94,21 @@ export const Buttons = ({ children }: { children: ComponentChildren }) => (
     <div class="buttons">{children}</div>
 );
 
-/** An error with Try again, and Cancel (or another way out) if given. */
+/** An error with Try again, and Cancel if given. */
 export function Failed({
     message,
     onRetry,
     onCancel,
-    cancel = "Cancel",
 }: {
     message: string;
     onRetry: () => void;
-    onCancel?: () => void;
-    cancel?: string;
+    onCancel?: (() => void) | undefined;
 }) {
     return (
         <>
             <p class="error">{message}</p>
             <Buttons>
-                {onCancel && <button onClick={onCancel}>{cancel}</button>}
+                {onCancel && <button onClick={onCancel}>Cancel</button>}
                 <button class="primary" onClick={onRetry}>
                     Try again
                 </button>

@@ -2,7 +2,15 @@
 /** The panel on item pages: bridging one item, its stats, unbridging it. */
 import { cleanup, fireEvent, render, screen } from "@testing-library/preact";
 import { h } from "preact";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+    afterEach,
+    beforeAll,
+    beforeEach,
+    describe,
+    expect,
+    it,
+    vi,
+} from "vitest";
 
 import {
     DAY0,
@@ -33,6 +41,11 @@ vi.mock("@/ui/dialog", () => ({
 }));
 
 let storage: typeof import("@/storage");
+
+// The icon library is large: the first load, in a busy run, is slow.
+beforeAll(async () => {
+    await import("@/ui/Bridge");
+}, 60_000);
 
 beforeEach(async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: NOW });
@@ -71,17 +84,23 @@ const click = async (name: string | RegExp) => {
     fireEvent.click(await button(name));
 };
 const text = () => document.body.textContent;
+/** The row button's icon, words and whether it can be clicked. */
+const shownButton = () => {
+    const b = screen.getAllByRole<HTMLButtonElement>("button").at(0);
+    return [
+        /lucide-(link[a-z-]*)/.exec(
+            b?.querySelector("svg")?.getAttribute("class") ?? "",
+        )?.[1],
+        b?.getAttribute("aria-label"),
+        b?.title,
+        b?.disabled,
+    ];
+};
 
 describe("before setup", () => {
-    it("offers to set up", async () => {
+    it("has no button, until linked", async () => {
         await show(1, { linked: false });
-        await click("Set up Bunpro FSRS");
-        expect(settings.opened).toBe(1);
-    });
-
-    it("shows the panel again once linked", async () => {
-        await show(1, { linked: false });
-        await button("Set up Bunpro FSRS");
+        expect(screen.queryByRole("button")).toBeNull();
         storage.saveLink(LINK);
         await button("In Anki ✓");
     });
@@ -90,7 +109,19 @@ describe("before setup", () => {
 describe("a bridged item", () => {
     it("shows Bunpro's and Anki's schedule", async () => {
         await show(1);
-        expect(screen.getByRole("button").textContent).toBe("Bunpro FSRS…");
+        expect(shownButton()).toEqual([
+            "link",
+            "Bunpro FSRS…",
+            "Bunpro FSRS…",
+            true,
+        ]);
+        await button("In Anki ✓");
+        expect(shownButton()).toEqual([
+            "link-off",
+            "In Anki ✓",
+            "In Anki ✓",
+            false,
+        ]);
         await click("In Anki ✓");
         expect(text()).toContain("gp1 in Anki");
         expect(text()).toContain("stage 5, next review");
@@ -100,7 +131,11 @@ describe("a bridged item", () => {
         expect(text()).toContain("10 reps, 1 lapses");
         expect(text()).not.toContain("estimates");
         await click("Close");
-        await button("In Anki ✓");
+        expect(text()).not.toContain("gp1 in Anki");
+        await click("In Anki ✓");
+        expect(text()).toContain("gp1 in Anki");
+        await click("In Anki ✓");
+        expect(text()).not.toContain("gp1 in Anki");
     });
 
     it("shows the FSRS estimate and recall with parameters", async () => {
@@ -219,7 +254,18 @@ describe("an item to bridge", () => {
 
     it("shows the plan, then creates the stub", async () => {
         await show(1, { stubbed: false });
+        await button("Bridge to Anki");
+        expect(shownButton()).toEqual([
+            "link",
+            "Bridge to Anki",
+            "Bridge to Anki",
+            false,
+        ]);
         await click("Bridge to Anki");
+        await click("Bridge to Anki");
+        expect(text()).not.toContain("Bridge gp1 to Anki");
+        await click("Bridge to Anki");
+        expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
         expect(text()).toContain("Bridge gp1 to Anki");
         expect(text()).toContain("interval 4 d, due in 2 d");
         expect(text()).toContain("ease 2.5 (preset has no FSRS-6 parameters)");
@@ -263,13 +309,18 @@ describe("an item to bridge", () => {
         await click("Bridge to Anki");
         world().gm.delete("ankiLink"); // unlinked in another tab
         await click("Create stub");
-        await button("Set up Bunpro FSRS");
+        await vi.waitFor(() => expect(screen.queryByRole("button")).toBeNull());
     });
 
     it("can't bridge an item that isn't in your reviews", async () => {
         await show(1, { stubbed: false, reviewed: false });
-        const b = await button("Not in your reviews");
-        expect((b as HTMLButtonElement).disabled).toBe(true);
+        await button("Not in your reviews");
+        expect(shownButton()).toEqual([
+            "link-broken",
+            "Not in your reviews",
+            "Not in your reviews: add it on Bunpro first",
+            true,
+        ]);
     });
 });
 
@@ -405,24 +456,34 @@ describe("an item changed on Bunpro's page", () => {
         await click("Bridge to Anki");
         // The page's read starts a reload; the user confirms before it ends.
         atHydrate(1, () => fireEvent.click(screen.getByText("Create stub")));
-        let shown = "";
+        let shown: unknown[] = [];
         world().before.addNote = () => {
-            shown = text();
+            shown = shownButton();
         };
         read([review(1).id]);
         await button("In Anki ✓");
-        expect(shown).toBe("Creating stub…");
+        expect(shown).toEqual([
+            "link",
+            "Creating stub…",
+            "Creating stub…",
+            true,
+        ]);
         expect(world().stubs.size).toBe(1);
 
         await click("In Anki ✓");
         await click("Unbridge…");
         atHydrate(1, () => fireEvent.click(screen.getByText("Delete stub")));
         world().before.deleteNotes = () => {
-            shown = text();
+            shown = shownButton();
         };
         read([review(1).id]);
         await button("Bridge to Anki");
-        expect(shown).toBe("Deleting stub…");
+        expect(shown).toEqual([
+            "link-off",
+            "Deleting stub…",
+            "Deleting stub…",
+            true,
+        ]);
     });
 
     it("ignores changes to other items, and while it isn't showing the item", async () => {

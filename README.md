@@ -21,20 +21,23 @@ Open the latest `bunpro-fsrs.user.js` from
 1. **Set up** (Tampermonkey menu → _Settings_, with Anki running). _Create new_ makes a
    deck, a preset cloned from one of yours, and the stub note type. _Link existing_
    links a deck you set up before. Close Anki's Browser and editor windows first.
-2. **Bridge items.** On a grammar or vocab page, _Bridge to Anki_ (bottom left) creates
-   the item's stub from its Bunpro state. On a deck page, _Bridge deck to Anki_ does
-   this for every item of the deck you've started. In Settings you can also bridge new
-   lessons automatically, per item type.
+2. **Bridge items.** On a grammar or vocab page, click the status icon, then _Bridge to
+   Anki_: it creates the item's stub from its Bunpro state. On a deck page, _Bridge deck
+   to Anki_ (behind the icon too) does this for every item of the deck you've started. In
+   Settings you can also bridge new lessons automatically, per item type.
 3. **Review on bunpro.jp as usual.** Each answer goes to the item's stub, FSRS picks the
    next date, and the script moves the Bunpro item so it comes back on that date.
 
 **Where the script's messages appear.** A small status icon sits in the bottom-left corner
 of every Bunpro page: syncing (spinning), synced (with the time of the last sync when you
-hover it), disconnected (Anki can't be reached, or no deck is linked), a warning or an
-error. Click it to sync now. Warnings and errors are also shown as notices above it, until
-you close them. Everything else (what was moved, each answer's new date) goes only to the
-browser console; a manual sync (the icon, or the menu's _Sync with Anki now_) shows all of
-its messages.
+hover it), disconnected (Anki can't be reached, or no deck is linked), or unread warnings
+or errors. Drag it anywhere (its place is kept). Click it for _Settings_ and, on item and
+deck pages, the bridge button (both are icons, named on hover): a link to bridge an item
+or a deck, a crossed-out link for a bridged item, a broken link for one not in your
+reviews or after an error. A click on it opens or closes its panel. A green dot on the
+status icon marks a bridged item, a red one a bridge button that failed. All messages
+(what was moved, each answer's new date, warnings and errors) are listed in _Settings →
+Notifications_, which marks them read, and go to the browser console too.
 
 While a bunpro.jp tab is open (in the background too), the script keeps Bunpro in step with Anki, one way:
 

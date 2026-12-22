@@ -2,7 +2,15 @@
 /** The panel on deck pages: bridging a deck's started items, or unbridging the deck. */
 import { cleanup, fireEvent, render, screen } from "@testing-library/preact";
 import { h } from "preact";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+    afterEach,
+    beforeAll,
+    beforeEach,
+    describe,
+    expect,
+    it,
+    vi,
+} from "vitest";
 
 import { resetWorld, review, setup, world } from "./fakes/world";
 
@@ -24,6 +32,11 @@ vi.mock("@/ui/dialog", () => ({
 }));
 
 let storage: typeof import("@/storage");
+
+// The icon library is large: the first load, in a busy run, is slow.
+beforeAll(async () => {
+    await import("@/ui/DeckBridge");
+}, 60_000);
 
 beforeEach(async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: NOW });
@@ -71,15 +84,34 @@ const click = async (name: string | RegExp) => {
     fireEvent.click(await button(name));
 };
 const text = () => document.body.textContent;
+/** The row button: its icon, label, words and whether it can be clicked. */
+const shownButton = () => {
+    const b = screen.getAllByRole<HTMLButtonElement>("button").at(0);
+    return [
+        /lucide-(link[a-z-]*)/.exec(
+            b?.querySelector("svg")?.getAttribute("class") ?? "",
+        )?.[1],
+        b?.getAttribute("aria-label"),
+        b?.textContent,
+        b?.disabled,
+    ];
+};
 /** The summary table's rows, "Items 4". */
 const rows = () =>
     [...document.querySelectorAll("tr")].map((r) => r.textContent);
 
 describe("before setup", () => {
-    it("offers to set up", async () => {
+    it("has no button, until linked", async () => {
         await show({ linked: false });
-        await click("Set up Bunpro FSRS");
-        expect(settings.opened).toBe(1);
+        expect(screen.queryByRole("button")).toBeNull();
+        storage.saveLink(LINK);
+        await button("Bridge deck to Anki");
+        expect(shownButton()).toEqual([
+            "link",
+            "Bridge deck to Anki",
+            "",
+            false,
+        ]);
     });
 });
 
@@ -103,7 +135,8 @@ describe("bridging a deck", () => {
         expect(text()).not.toContain("failed");
         expect(world().stubs.size).toBe(3);
         await click("Close");
-        await button("Bridge deck to Anki");
+        expect(screen.getAllByRole("button")).toHaveLength(1);
+        expect(text()).not.toContain("Bridged 2 items.");
     });
 
     it("plans each stub's interval with its type's SRS interval modifier", async () => {
@@ -139,8 +172,42 @@ describe("bridging a deck", () => {
         await click("Bridge deck to Anki");
         const nothing = await button("Nothing to bridge");
         expect((nothing as HTMLButtonElement).disabled).toBe(true);
-        await click("Cancel");
-        await button("Bridge deck to Anki");
+        expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+        await click("Close");
+        expect(screen.getAllByRole("button")).toHaveLength(1);
+    });
+
+    it("closes the panel on a click on its button, and checks again on the next", async () => {
+        await show();
+        await click("Bridge deck to Anki");
+        await button("Bridge 2 items");
+        await click("Bridge deck to Anki");
+        expect(screen.getAllByRole("button")).toHaveLength(1);
+        await click("Bridge deck to Anki");
+        expect(shownButton()).toEqual([
+            "link",
+            "Reading the deck…",
+            "Reading the deck…",
+            true,
+        ]);
+        await button("Bridge 2 items");
+    });
+
+    it("shows the count beside the icon while bridging", async () => {
+        await show();
+        let shown: unknown[] = [];
+        world().before.addNote = () => {
+            shown = shownButton();
+        };
+        await click("Bridge deck to Anki");
+        await click("Bridge 2 items");
+        await screen.findByText("Bridged 2 items.");
+        expect(shown).toEqual([
+            "link",
+            expect.stringMatching(/^Bridging \d of 2…$/),
+            expect.stringMatching(/^Bridging \d of 2…$/),
+            true,
+        ]);
     });
 
     it("shows a failed bridge, and asks to set up if unlinked meanwhile", async () => {
@@ -155,9 +222,16 @@ describe("bridging a deck", () => {
         world().gm.delete("ankiLink"); // unlinked in another tab
         await click("Bridge 2 items");
         expect(settings.opened).toBe(1);
-        await click("Cancel");
-        await click("Set up Bunpro FSRS");
-        expect(settings.opened).toBe(2);
+        await click("Close");
+        await vi.waitFor(() => expect(screen.queryByRole("button")).toBeNull());
+    });
+
+    it("opens Settings if unlinked since the button showed", async () => {
+        await show();
+        await button("Bridge deck to Anki");
+        world().gm.delete("ankiLink"); // unlinked in another tab
+        await click("Bridge deck to Anki");
+        expect(settings.opened).toBe(1);
     });
 
     it("starts over when the link changes", async () => {
@@ -165,7 +239,9 @@ describe("bridging a deck", () => {
         await click("Bridge deck to Anki");
         await button("Bridge 2 items");
         storage.saveLink(LINK);
-        await button("Bridge deck to Anki");
+        await vi.waitFor(() =>
+            expect(screen.getAllByRole("button")).toHaveLength(1),
+        );
     });
 });
 
@@ -178,8 +254,18 @@ describe("unbridging a deck", () => {
         expect(text()).toContain("Deletes 2 stubs and their review history.");
         await click("Cancel");
         await click("Unbridge…");
+        let shown: unknown[] = [];
+        world().before.deleteNotes = () => {
+            shown = shownButton();
+        };
         await click("Delete 2 stubs");
         await screen.findByText("Unbridged 2 items.");
+        expect(shown).toEqual([
+            "link-off",
+            "Deleting 2 stubs…",
+            "Deleting 2 stubs…",
+            true,
+        ]);
         expect(world().stubs.size).toBe(0);
     });
 
@@ -210,7 +296,14 @@ describe("failures", () => {
         await click("Bridge deck to Anki");
         expect(await screen.findByText(/500/)).toBeTruthy();
         await click("Close");
-        await click("Bridge deck to Anki");
+        expect(screen.queryByText(/500/)).toBeNull();
+        expect(shownButton()).toEqual([
+            "link-broken",
+            "Bridge error",
+            "",
+            false,
+        ]);
+        await click("Bridge error");
         expect(await screen.findByText(/500/)).toBeTruthy();
         world().failPaths.clear();
         await click("Try again");

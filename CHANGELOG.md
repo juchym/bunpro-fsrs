@@ -3,10 +3,15 @@
 ## Unreleased
 
 - A status icon in the bottom-left corner shows whether the script is syncing, synced,
-  can't reach Anki (or isn't linked), or has warnings or errors; click it to sync now.
-  Only warnings and errors are shown as notices above it now; the rest goes to the
-  console, except what a manual sync reports. The bridge panel moved to the right of the
-  icon.
+  can't reach Anki (or isn't linked), or has unread warnings or errors. Drag it anywhere
+  (Settings can reset its position); click it to slide out Settings and, on item and deck
+  pages, the bridge button (icons; the button opens and closes its panel beside the status
+  icon), which no longer sit on the page by themselves; a green dot on the status icon marks
+  a bridged item, a red one a bridge button that failed. Settings now has General,
+  Experiments and Notifications tabs; click outside Settings, or the × in its corner, to
+  close it. Messages are no
+  longer shown on the page: they are listed in Settings → Notifications (the last 200,
+  shared by all tabs) and go to the console.
 - An item at stage 0 that Anki has due but Bunpro doesn't is made due (raised to stage 1,
   then lowered to 0). Before, it was only reported.
 - An item whose card is new in Anki (reset there) is now removed from your Bunpro reviews, and
