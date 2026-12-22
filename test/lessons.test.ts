@@ -230,8 +230,8 @@ describe("bridging a new lesson", () => {
         await answer(102, true);
         expect(world().notices.map((n) => n.kind)).toEqual([
             "ok",
-            "warn",
-            "warn",
+            "error",
+            "error",
         ]);
         expect(world().notices.map((n) => n.text)).toEqual([
             "gp102: new lesson bridged.",

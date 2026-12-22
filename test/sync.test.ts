@@ -1423,10 +1423,10 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                     };
                 };
                 await t.full();
-                // Only the toast of the following is a warning.
+                // Only the notice of the following is a warning.
                 expect(world().notices.map((n) => n.kind)).toEqual([
                     "ok",
-                    "warn",
+                    "error",
                 ]);
                 expect(notices()[0]).not.toContain("follow");
                 expect(notices()[1]).toContain("couldn't follow it on Bunpro");
@@ -2511,6 +2511,20 @@ describe("problems", () => {
         const out = await t.full();
         expect(review(43).streak).toBe(4);
         expect(texts(out)).toMatch(/gp42 \(/);
+        expect(out.map((r) => r.kind)).toEqual(["ok", "error"]);
+    });
+
+    it("reports a failed step as an error, apart from the problems it leaves", async () => {
+        const newer = '{"v":2,"times_studied":10}';
+        setup([
+            { gp: 42, isDue: true, next: NOW + D },
+            { gp: 46, isDue: true, next: NOW + D, rawCounts: newer },
+        ]);
+        world().failSet.add(420);
+        const out = await t.full();
+        expect(out.map((r) => r.kind)).toEqual(["error", "warn"]);
+        expect(out[0]?.text).toMatch(/^Not synced: gp42 \(/);
+        expect(out[1]?.text).toMatch(/^Not synced: gp46 \(/);
     });
 
     it("stops with a clear warning when the note type has no BridgeState field", async () => {
@@ -2571,6 +2585,7 @@ describe("problems", () => {
         world().ankiDown = true;
         const out = await t.full();
         expect(texts(out)).toContain("Couldn't sync: Can't reach AnkiConnect");
+        expect(out.map((r) => r.kind)).toEqual(["error"]);
     });
 
     it("reports a manual sync that can't read the waiting answers", async () => {

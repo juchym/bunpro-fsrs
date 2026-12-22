@@ -393,7 +393,7 @@ function SyncCheck() {
             </p>
             <p class="hint">Runs every minute while a Bunpro tab is open.</p>
             {reports.map((r, i) => (
-                <p key={i} class={r.kind === "warn" ? "error" : "hint"}>
+                <p key={i} class={r.kind === "ok" ? "hint" : "error"}>
                     {r.text}
                 </p>
             ))}

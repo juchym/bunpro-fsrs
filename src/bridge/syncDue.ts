@@ -81,6 +81,7 @@ import {
     reportedProblems,
     stageRule,
 } from "@/storage";
+import { markSynced, tracked } from "@/status";
 import { notify } from "@/ui/notice";
 import { onPathChange } from "@/ui/page";
 import { refreshDueCounts } from "@/bunpro/answers";
@@ -114,7 +115,7 @@ const FULL_EVERY_MS = 60 * 60 * 1000;
 let current: Promise<void> | null = null;
 
 export interface SyncReport {
-    kind: "ok" | "warn";
+    kind: "ok" | "warn" | "error";
     text: string;
 }
 
@@ -149,7 +150,7 @@ interface SyncOptions {
 /**
  * Automatic runs report only what they changed (and each problem once). A
  * manual run (menu, Settings) is always a full check and always reports.
- * `quiet` returns the reports without toasts (Settings shows them inline).
+ * `quiet` returns the reports without notices (Settings shows them inline).
  * `full` makes an automatic run a full check; `only` limits it to the stubs
  * of these review IDs. `beforeSession` is a quick check for the start of a
  * review session. All three wait for a running sync instead of skipping.
@@ -159,7 +160,7 @@ export async function syncDue(
 ): Promise<SyncReport[]> {
     calls++;
     try {
-        return await syncOnce(options);
+        return await tracked(() => syncOnce(options));
     } finally {
         if (--calls === 0) {
             const waiting = idle;
@@ -173,7 +174,8 @@ async function syncOnce(options: SyncOptions): Promise<SyncReport[]> {
     const reports: SyncReport[] = [];
     const report = (kind: SyncReport["kind"], text: string) => {
         reports.push({ kind, text });
-        if (!options.quiet) notify(kind, text);
+        // A manual run is shown whole: the user asked for it.
+        if (!options.quiet) notify(kind, text, { show: !!options.manual });
     };
     const link = loadLink();
     if (!link) {
@@ -209,11 +211,12 @@ async function syncOnce(options: SyncOptions): Promise<SyncReport[]> {
     current = mine;
     try {
         await run;
+        markSynced();
     } catch (error) {
         // Anki not running or Bunpro unreachable: Bunpro keeps its own schedule meanwhile.
         console.warn("[bunpro-fsrs] sync skipped:", error);
         if (options.manual)
-            report("warn", `Couldn't sync: ${messageOf(error)}`);
+            report("error", `Couldn't sync: ${messageOf(error)}`);
     } finally {
         if (current === mine) current = null;
     }
@@ -505,15 +508,25 @@ async function sync(
     const shown = manual
         ? problems
         : problems.filter((p) => !warned.has(p.key));
-    if (shown.length > 0)
-        report(
-            "warn",
-            listed(
-                shown.map((p) => p.text),
-                "; ",
-                (list) => `Not synced: ${list}`,
-            ),
-        );
+    // A step that threw is an error; the other problems are states Anki or
+    // Bunpro is in, which the script leaves.
+    const notSynced = (kind: SyncReport["kind"], those: Problem[]) => {
+        if (those.length > 0)
+            report(
+                kind,
+                listed(
+                    those.map((p) => p.text),
+                    "; ",
+                    (list) => `Not synced: ${list}`,
+                ),
+            );
+    };
+    const failed = shown.filter((p) => p.key.endsWith(":error"));
+    notSynced("error", failed);
+    notSynced(
+        "warn",
+        shown.filter((p) => !failed.includes(p)),
+    );
     // Only the current problems: a fixed one is reported again if it recurs.
     // A check of some reviews only knows theirs (keys start with the review
     // ID; NO_FIELD has none and stays): the others are kept as they were.

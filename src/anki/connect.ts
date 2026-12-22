@@ -6,6 +6,7 @@
  *   (e.g. `collection.get` → scheduler).
  */
 import { type JsonResponse, NetworkError, requestJson } from "@/http";
+import { setAnkiReachable } from "@/status";
 
 const ANKI_URL = "http://127.0.0.1:8765";
 
@@ -19,12 +20,14 @@ async function post(path: string, body: unknown): Promise<unknown> {
         res = await requestJson({ method: "POST", url: ANKI_URL + path, body });
     } catch (error) {
         if (error instanceof NetworkError) {
+            setAnkiReachable(false);
             throw new AnkiError(
                 "Can't reach AnkiConnect. Is Anki running with AnkiConnect installed?",
             );
         }
         throw error;
     }
+    setAnkiReachable(true);
     if (res.status === 403) {
         throw new AnkiError(
             "AnkiConnect refused the request. Accept its permission prompt in Anki, or add this origin to webCorsOriginList in AnkiConnect's config.",

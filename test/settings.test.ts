@@ -421,6 +421,16 @@ describe("linked", () => {
         await screen.findByText(/Last synced: 2 min ago/);
     });
 
+    it("shows a failed sync in the error colour", async () => {
+        vi.useFakeTimers({ toFake: ["Date", "setInterval"], now: NOW });
+        setup([{ gp: 1, next: NOW + 86400e3, isDue: true }]);
+        world().failSet.add(10);
+        await open();
+        await click("Sync now");
+        const failed = await screen.findByText(/Not synced: gp1 \(/);
+        expect(failed.className).toBe("error");
+    });
+
     it("shows a sync another tab is running", async () => {
         // Replies wait for the clock, so the sync stays running.
         vi.useFakeTimers({ toFake: ["Date", "setTimeout"], now: NOW });

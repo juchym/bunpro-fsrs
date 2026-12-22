@@ -57,6 +57,18 @@ describe("forwarding", () => {
         expect(notices()).toBe(`gp60: Good → review, 10 d · Bunpro stage 7`);
     });
 
+    it("records when Anki last took an answer, for the status indicator", async () => {
+        const { getStatus } = await import("@/status");
+        setup([due(60), due(64)]);
+        world().refuse.add(6400);
+        t.forwardAnswer({ reviewId: 640, correct: true, at: NOW, token: "t" });
+        await t.settled();
+        expect(getStatus().syncedAt).toBeNull();
+        t.forwardAnswer({ reviewId: 600, correct: true, at: NOW, token: "u" });
+        await t.settled();
+        expect(getStatus().syncedAt).toBe(NOW);
+    });
+
     it("parks a review card at the stage of its interval, whenever Anki wants it", async () => {
         setup([due(93)]);
         // Anki's interval grows to 40 d while its due day stays 10 d out.
@@ -589,7 +601,7 @@ describe("when something fails", () => {
         expect(world().bunpro).toEqual([]);
         expect(world().notices).toEqual([
             {
-                kind: "warn",
+                kind: "error",
                 text: "gp94: Good sent to Anki, but couldn't follow it on Bunpro: AnkiError: AnkiConnect cards.get: no such card",
             },
         ]);
@@ -618,7 +630,7 @@ describe("unusual cases", () => {
         Object.defineProperty(globalThis, "indexedDB", { value: undefined });
         t.forwardAnswer({ reviewId: 810, correct: true, at: NOW, token: "t" });
         await t.settled().catch(() => undefined);
-        expect(world().notices.map((n) => n.kind)).toEqual(["warn"]);
+        expect(world().notices.map((n) => n.kind)).toEqual(["error"]);
         expect(notices()).toMatch(
             /^Can't store answers in this browser's storage \(IndexedDB\): /,
         );

@@ -118,7 +118,7 @@ export async function followAnki(
             bunpro = ` · Bunpro stage ${stage}`;
         } catch (error) {
             notify(
-                "warn",
+                "error",
                 `${stub.name}: couldn't move it on Bunpro: ${String(error)}`,
             );
         }

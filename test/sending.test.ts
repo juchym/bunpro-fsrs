@@ -106,7 +106,7 @@ describe("a send that is cut short", () => {
         expect(await marker(1200)).toBeNull();
         // The first try's warning; the retry finds the answer taken, and
         // follows it as a send that went through would.
-        expect(world().notices.map((n) => n.kind)).toEqual(["warn", "ok"]);
+        expect(world().notices.map((n) => n.kind)).toEqual(["error", "ok"]);
         expect(notices()).toMatch(
             /^Answer not sent to Anki yet: .* \| gp12: Good → review, 10 d · Bunpro stage /,
         );
@@ -182,7 +182,7 @@ describe("a send that is cut short", () => {
         await t.settled();
         expect(world().notices).toEqual([
             {
-                kind: "warn",
+                kind: "error",
                 text: "gp24: Good sent to Anki, but couldn't follow it on Bunpro: AnkiError: AnkiConnect cards.get: no such card",
             },
         ]);

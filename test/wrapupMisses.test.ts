@@ -159,7 +159,7 @@ describe("misses given elsewhere, still in wrap-up", () => {
                 text: "gp74: Recovered 1 miss still in wrap-up from a review started on another device; its exact time unknown. Sent 1 answer not yet in Anki (Again).",
             },
             {
-                kind: "warn",
+                kind: "error",
                 text: "gp74: Again sent to Anki, but couldn't follow it on Bunpro: AnkiError: AnkiConnect cards.get: no such card",
             },
         ]);

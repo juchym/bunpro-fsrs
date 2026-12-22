@@ -2,10 +2,19 @@
 // @vitest-environment-options {"url": "https://bunpro.jp/dashboard"}
 /**
  * Living in Bunpro's page: the script's start-up, the Settings dialog, the
- * panels on item and deck pages, notices, and shadow roots.
+ * panels on item and deck pages, and shadow roots (notices and the status
+ * indicator: indicator.test.ts).
  */
 import { cleanup, within } from "@testing-library/preact";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+    afterEach,
+    beforeAll,
+    beforeEach,
+    describe,
+    expect,
+    it,
+    vi,
+} from "vitest";
 
 import { DAY0, resetWorld, setup, world } from "./fakes/world";
 
@@ -30,6 +39,11 @@ const listening: [string, EventListenerOrEventListenerObject][] = [];
 const started: { clear: () => void }[] = [];
 const realSetTimeout = globalThis.setTimeout;
 const realSetInterval = globalThis.setInterval;
+
+// The icon library is large: the first load, in a busy run, is slow.
+beforeAll(async () => {
+    await import("@/ui/Indicator");
+}, 60_000);
 
 beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"], now: NOW });
@@ -112,90 +126,6 @@ describe("shadow roots", () => {
         expect(heard).toEqual(["a", "b"]);
         vi.advanceTimersByTime(1000);
         expect(heard).toHaveLength(2);
-    });
-});
-
-describe("notices", () => {
-    const load = async () => {
-        const info = vi.spyOn(console, "info").mockImplementation(() => {});
-        const { notify } =
-            await vi.importActual<typeof import("@/ui/notice")>("@/ui/notice");
-        return { notify, info };
-    };
-    const root = () =>
-        document.getElementById("bunpro-fsrs-notices")?.shadowRoot;
-    const shown = () =>
-        [...(root()?.querySelectorAll(".notice") ?? [])].map(
-            (n) => `${n.className}: ${n.querySelector(".text")?.textContent}`,
-        );
-    const click = (selector: string, index = 0) =>
-        root()?.querySelectorAll<HTMLElement>(selector)[index]?.click();
-
-    it("show in the corner and stay until closed", async () => {
-        vi.useFakeTimers({ toFake: ["Date", "setTimeout"], now: NOW });
-        const { notify, info } = await load();
-        notify("ok", "Synced");
-        notify("warn", "Anki is closed");
-        expect(info).toHaveBeenCalledWith("[bunpro-fsrs] Synced");
-        expect(shown()).toEqual([
-            "notice ok: Synced",
-            "notice warn: Anki is closed",
-        ]);
-        vi.advanceTimersByTime(60_000);
-        expect(shown()).toHaveLength(2);
-        const close = root()?.querySelector(".close");
-        expect(close?.getAttribute("aria-label")).toBe("Dismiss");
-        expect(close?.getAttribute("title")).toBe("Dismiss");
-
-        click(".close");
-        expect(shown()).toEqual(["notice warn: Anki is closed"]);
-        click(".close");
-        expect(shown()).toEqual([]);
-
-        // Bunpro replaced the page: a new corner.
-        document.getElementById("bunpro-fsrs-notices")?.remove();
-        notify("ok", "Again");
-        expect(shown()).toEqual(["notice ok: Again"]);
-    });
-
-    it("show a notice that reads like one still up", async () => {
-        const { notify } = await load();
-        notify("ok", "Synced");
-        notify("ok", "Synced");
-        expect(shown()).toEqual(["notice ok: Synced", "notice ok: Synced"]);
-        click(".close");
-        expect(shown()).toEqual(["notice ok: Synced"]);
-    });
-
-    it("offer Dismiss all from two notices on", async () => {
-        const { notify } = await load();
-        notify("ok", "One");
-        expect(root()?.querySelector(".dismiss-all")).toBeNull();
-        notify("ok", "Two");
-        notify("warn", "Three");
-        expect(root()?.querySelectorAll(".dismiss-all")).toHaveLength(1);
-
-        click(".close", 0);
-        expect(root()?.querySelector(".dismiss-all")).not.toBeNull();
-        click(".close", 0);
-        expect(root()?.querySelector(".dismiss-all")).toBeNull();
-        expect(shown()).toEqual(["notice warn: Three"]);
-
-        notify("ok", "Four");
-        click(".dismiss-all");
-        expect(shown()).toEqual([]);
-        expect(root()?.querySelector(".dismiss-all")).toBeNull();
-    });
-
-    it("only log before the page has a body", async () => {
-        const info = vi.spyOn(console, "info").mockImplementation(() => {});
-        const { notify } =
-            await vi.importActual<typeof import("@/ui/notice")>("@/ui/notice");
-        const restore = withoutBody();
-        notify("ok", "Early");
-        restore();
-        expect(info).toHaveBeenCalledWith("[bunpro-fsrs] Early");
-        expect(document.getElementById("bunpro-fsrs-notices")).toBeNull();
     });
 });
 
@@ -304,6 +234,26 @@ describe("start-up", () => {
         world().notices.length = 0;
         await vi.advanceTimersByTimeAsync(1500);
         expect(world().notices).toEqual([]); // automatic: quiet when unlinked
+    });
+
+    it("mounts the status indicator, and its click syncs now", async () => {
+        vi.useFakeTimers({
+            toFake: ["Date", "setTimeout", "setInterval"],
+            now: NOW,
+        });
+        await import("@/main");
+        const corner = document.getElementById("bunpro-fsrs-status");
+        const indicator =
+            corner?.shadowRoot?.querySelector<HTMLElement>(".indicator");
+        expect(indicator?.getAttribute("aria-label")).toBe(
+            "Not linked to Anki: open Settings",
+        );
+        indicator?.click();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(world().notices).toContainEqual({
+            kind: "warn",
+            text: "Not linked to Anki yet: open Settings to set up.",
+        });
     });
 
     /**

@@ -9,6 +9,11 @@ export function mountShadow(id: string, child: HTMLElement) {
     const host = document.createElement("div");
     host.id = id;
     host.style.colorScheme = bunproIsDark() ? "dark" : "light";
+    // Its own stacking context, above Bunpro's: our z-indexes never mix with
+    // Bunpro's. Isolation alone would put it at Bunpro's z-index 0 layer.
+    host.style.position = "relative";
+    host.style.zIndex = "2147483000";
+    host.style.isolation = "isolate";
     const style = document.createElement("style");
     style.textContent = CSS;
     host.attachShadow({ mode: "open" }).append(style, child);

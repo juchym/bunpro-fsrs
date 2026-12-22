@@ -102,7 +102,7 @@ export async function bridgeLesson(
         return review;
     } catch (error) {
         notify(
-            "warn",
+            "error",
             `${item.title}: couldn't bridge the new lesson (${String(error)}). Bridge it from its page.`,
         );
         return null;

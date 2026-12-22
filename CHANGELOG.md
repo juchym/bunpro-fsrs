@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A status icon in the bottom-left corner shows whether the script is syncing, synced,
+  can't reach Anki (or isn't linked), or has warnings or errors; click it to sync now.
+  Only warnings and errors are shown as notices above it now; the rest goes to the
+  console, except what a manual sync reports. The bridge panel moved to the right of the
+  icon.
 - An item at stage 0 that Anki has due but Bunpro doesn't is made due (raised to stage 1,
   then lowered to 0). Before, it was only reported.
 - An item whose card is new in Anki (reset there) is now removed from your Bunpro reviews, and

@@ -26,8 +26,15 @@ Open the latest `bunpro-fsrs.user.js` from
    this for every item of the deck you've started. In Settings you can also bridge new
    lessons automatically, per item type.
 3. **Review on bunpro.jp as usual.** Each answer goes to the item's stub, FSRS picks the
-   next date, and the script moves the Bunpro item so it comes back on that date. A
-   notice in the bottom-left corner shows what happened.
+   next date, and the script moves the Bunpro item so it comes back on that date.
+
+**Where the script's messages appear.** A small status icon sits in the bottom-left corner
+of every Bunpro page: syncing (spinning), synced (with the time of the last sync when you
+hover it), disconnected (Anki can't be reached, or no deck is linked), a warning or an
+error. Click it to sync now. Warnings and errors are also shown as notices above it, until
+you close them. Everything else (what was moved, each answer's new date) goes only to the
+browser console; a manual sync (the icon, or the menu's _Sync with Anki now_) shows all of
+its messages.
 
 While a bunpro.jp tab is open (in the background too), the script keeps Bunpro in step with Anki, one way:
 

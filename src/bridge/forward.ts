@@ -32,6 +32,7 @@ import type { BunproAnswer } from "@/bunpro/answers";
 import type { ReviewState } from "@/bunpro/items";
 
 import { QueueStorageError } from "@/queueDb";
+import { markSynced, tracked } from "@/status";
 
 import { bridgeLesson, lessonAnswers, takeLesson } from "./autoBridge";
 import type { Answer } from "./events";
@@ -85,7 +86,7 @@ export function enqueue(task: () => Promise<unknown>): void {
             () => undefined,
             (error: unknown) => {
                 if (error instanceof QueueStorageError)
-                    notify("warn", error.message);
+                    notify("error", error.message);
                 else console.error(error);
             },
         );
@@ -129,7 +130,7 @@ export function forwardAnswer(answer: BunproAnswer): void {
     const stored = saveAnswersAndEndFlight(answers, answer.token).then(
         () => true,
         (error: unknown) => {
-            notify("warn", messageOf(error));
+            notify("error", messageOf(error));
             return false;
         },
     );
@@ -158,20 +159,22 @@ interface Run {
  * answers. A problem for every answer (Anki unreachable, another Bunpro
  * account) ends the flush. Call it under the lock (afterAnswers).
  */
-export async function flushPending(): Promise<void> {
-    // A tab still running an older script version may have written the old list.
-    await adoptLegacyAnswers();
-    // One run per review: answers of several reviews may be interleaved in the
-    // queue (found at the same moment), but each review's source is told and
-    // followed once.
-    const runs = new Map<number, Run>();
-    try {
-        await sendWaiting(runs);
-    } finally {
-        // A run cut off (held, stopped or failed) still tells the answers Anki
-        // took; its source is told when its last answer is finally sent.
-        for (const run of runs.values()) tellLines(run);
-    }
+export function flushPending(): Promise<void> {
+    return tracked(async () => {
+        // A tab still running an older script version may have written the old list.
+        await adoptLegacyAnswers();
+        // One run per review: answers of several reviews may be interleaved in the
+        // queue (found at the same moment), but each review's source is told and
+        // followed once.
+        const runs = new Map<number, Run>();
+        try {
+            await sendWaiting(runs);
+        } finally {
+            // A run cut off (held, stopped or failed) still tells the answers Anki
+            // took; its source is told when its last answer is finally sent.
+            for (const run of runs.values()) tellLines(run);
+        }
+    });
 }
 
 /** Sends the waiting answers, a run for each review in `runs`. */
@@ -293,6 +296,7 @@ async function forward(
             }
         }
         ankiProblemTold = false;
+        markSynced();
         warned.delete(answerKey(stored));
         if (stored.wrapup) run.wrapup = stored.wrapup;
         const sent = sentLabel(run, label);
@@ -306,7 +310,7 @@ async function forward(
         if (!ankiProblemTold) {
             ankiProblemTold = true;
             notify(
-                "warn",
+                "error",
                 error instanceof AnkiError
                     ? `Answer not sent to Anki yet: ${error.message} It will be retried.`
                     : `Answer not sent to Anki yet: ${String(error)}`,
@@ -348,7 +352,7 @@ async function lineOf(
 /** Tells the answers of the run that haven't been told, once each. */
 function tellLines(run: Run): void {
     for (const { text, failed } of run.lines.splice(0))
-        notify(failed ? "warn" : "ok", text);
+        notify(failed ? "error" : "ok", text);
 }
 
 /**
@@ -405,7 +409,7 @@ async function tell(
 
 /** Tells how the Bunpro item followed Anki: a notice of its own. */
 function tellFollowed(stub: Stub, followed: string, failed: boolean): void {
-    notify(failed ? "warn" : "ok", `${stub.name}: ${followed}`);
+    notify(failed ? "error" : "ok", `${stub.name}: ${followed}`);
 }
 
 type Applied =

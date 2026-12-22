@@ -23,6 +23,7 @@ import { watchLessonMisses } from "./bunpro/lessonMisses";
 import { loadExperiments, queueChanged } from "./storage";
 import { watchItemPages } from "./ui/bridgeMount";
 import { openSettings } from "./ui/dialog";
+import { mountIndicator } from "./ui/indicatorMount";
 
 function start() {
     watchLessons(rememberLessons);
@@ -53,10 +54,9 @@ function start() {
         await syncsSettled();
     });
     GM_registerMenuCommand("Settings", openSettings);
-    GM_registerMenuCommand(
-        "Sync with Anki now",
-        () => void syncDue({ manual: true }),
-    );
+    const syncNow = () => void syncDue({ manual: true });
+    GM_registerMenuCommand("Sync with Anki now", syncNow);
+    mountIndicator(syncNow);
     watchItemPages();
     // After the page's own start-up requests. Each sync first sends answers
     // still waiting from earlier pages.
