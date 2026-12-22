@@ -20,6 +20,8 @@ import {
     world,
 } from "./fakes/world";
 
+import { checkLine } from "@/bridge/checkLine";
+
 import { load, texts } from "./load";
 
 let t: Awaited<ReturnType<typeof load>>;
@@ -3242,5 +3244,178 @@ describe("long notices", () => {
         expect(texts(out)).toContain("gp92");
         expect(texts(out)).not.toMatch(/ and \d+ more/);
         expect(info).not.toHaveBeenCalled();
+    });
+});
+
+describe("the debug line of each check", () => {
+    const debug = vi.fn<typeof console.debug>();
+    beforeEach(() => {
+        debug.mockReset();
+        vi.spyOn(console, "debug").mockImplementation(debug);
+    });
+
+    const lines = () =>
+        debug.mock.calls
+            .map(([text]) => String(text))
+            .filter((text) => text.startsWith("[bunpro-fsrs] check "));
+    /** An item due in both, and the hourly full check just run. */
+    const inStep = (gp: number) => {
+        setup([{ gp, isDue: true, next: NOW - H }]);
+        world().gm.set("syncLastFull", Date.now());
+    };
+
+    it("names what started an automatic run: load, timer, path, visible", async () => {
+        inStep(600);
+        const timers: { ms: number; run: () => void }[] = [];
+        vi.spyOn(globalThis, "setInterval").mockImplementation(((
+            run: () => void,
+            ms: number,
+        ) => {
+            timers.push({ run, ms });
+            return 0;
+        }) as typeof setInterval);
+        const timer = (ms: number) => timers.find((x) => x.ms === ms)?.run();
+        const logged = async (trigger: () => void, line: string) => {
+            debug.mockClear();
+            trigger();
+            await vi.waitFor(() => expect(lines()).toContain(line));
+        };
+        const found = "1 due in Anki, 1 looked at";
+        const kept = "queue kept (read 0 s ago), 0 due on Bunpro not in Anki";
+
+        await logged(
+            () => t.watchSyncDue(),
+            `[bunpro-fsrs] check load quick: ${found}; queue read, 0 due on Bunpro not in Anki`,
+        );
+        expect(lines()).toHaveLength(1);
+        await logged(
+            () => timer(60e3),
+            `[bunpro-fsrs] check timer quick: ${found}; ${kept}`,
+        );
+        expect(lines()).toHaveLength(1);
+        await logged(() => {
+            location.pathname = "/reviews";
+            timer(500);
+        }, `[bunpro-fsrs] check path quick: ${found}; ${kept}`);
+        await logged(
+            () => document.dispatchEvent(new Event("visibilitychange")),
+            `[bunpro-fsrs] check visible quick: ${found}; ${kept}`,
+        );
+    });
+
+    it("says a check was skipped, besides the running check's own line", async () => {
+        inStep(601);
+        let second: Promise<unknown> | undefined;
+        world().onHydrate = () => {
+            second ??= t.syncDue({ quiet: true });
+        };
+        await t.full();
+        await second;
+        expect(lines()).toEqual([
+            "[bunpro-fsrs] check auto: skipped, a check is running",
+            "[bunpro-fsrs] check manual full: 1 due in Anki, 1 looked at",
+        ]);
+    });
+
+    it("gives a failed check's error, which is still warned about", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        inStep(602);
+        world().before.findCards = () => {
+            throw new Error("busy");
+        };
+        await t.syncDue({ quiet: true, beforeSession: true });
+        expect(lines()).toEqual([
+            expect.stringMatching(
+                /^\[bunpro-fsrs\] check session quick: failed: .*busy/,
+            ),
+        ]);
+        expect(warn).toHaveBeenCalledWith(
+            "[bunpro-fsrs] sync skipped:",
+            expect.any(Error),
+        );
+    });
+
+    it("says when not linked", async () => {
+        await t.clearLink();
+        await t.syncDue({ quiet: true });
+        expect(lines()).toEqual(["[bunpro-fsrs] check auto: not linked"]);
+    });
+
+    it("says when paused for an account mismatch, manual or not", async () => {
+        inStep(603);
+        world().userId = 2;
+        await t.syncDue({ quiet: true });
+        await t.full();
+        expect(lines()).toEqual([
+            "[bunpro-fsrs] check auto: paused, account mismatch",
+            "[bunpro-fsrs] check manual: paused, account mismatch",
+        ]);
+    });
+
+    it("counts the items only Bunpro has due, with one line for them too", async () => {
+        setup([{ gp: 604, due: DAY0 + 3, next: NOW - H }]);
+        world().gm.set("syncLastFull", Date.now());
+        await t.syncDue({ quiet: true });
+        expect(world().bunpro).toEqual([expect.stringMatching(/^set 6040 /)]);
+        expect(lines()).toEqual([
+            "[bunpro-fsrs] check auto quick: 0 due in Anki, 0 looked at; queue read, 1 due on Bunpro not in Anki",
+        ]);
+    });
+
+    it("names the hourly full check", async () => {
+        setup([{ gp: 605, isDue: true, next: NOW - H }]);
+        world().gm.set("syncLastFull", NOW - 2 * H);
+        await t.syncDue({ quiet: true });
+        expect(lines()).toEqual([
+            "[bunpro-fsrs] check auto full: 1 due in Anki, 1 looked at",
+        ]);
+    });
+
+    it("names a check after a change on Bunpro's page", async () => {
+        inStep(606);
+        await t.syncAfterAction([review(606).id]);
+        await t.syncAfterAction(null);
+        expect(lines()).toEqual([
+            "[bunpro-fsrs] check action only 1: 1 due in Anki, 1 looked at",
+            "[bunpro-fsrs] check full full: 1 due in Anki, 1 looked at",
+        ]);
+    });
+});
+
+describe("checkLine", () => {
+    const line = (facts: Omit<Parameters<typeof checkLine>[0], "trigger">) =>
+        checkLine({ trigger: "timer", ...facts });
+
+    it("gives what ended a check early, over what it had seen", () => {
+        expect(line({ ended: "not linked" })).toBe(
+            "[bunpro-fsrs] check timer: not linked",
+        );
+        expect(
+            line({
+                kind: "quick",
+                ended: "failed: boom",
+                looked: { due: 1, cards: 2 },
+            }),
+        ).toBe("[bunpro-fsrs] check timer quick: failed: boom");
+    });
+
+    it("gives what a check looked at, and the queue if it watched it", () => {
+        const looked = { due: 3, cards: 41 };
+        expect(line({ kind: "full", looked })).toBe(
+            "[bunpro-fsrs] check timer full: 3 due in Anki, 41 looked at",
+        );
+        expect(
+            line({
+                kind: "quick",
+                looked,
+                queue: { source: "read (unchanged)", idle: 2 },
+            }),
+        ).toBe(
+            "[bunpro-fsrs] check timer quick: 3 due in Anki, 41 looked at; queue read (unchanged), 2 due on Bunpro not in Anki",
+        );
+    });
+
+    it("says a check failed when it left nothing else", () => {
+        expect(line({})).toBe("[bunpro-fsrs] check timer: failed");
     });
 });

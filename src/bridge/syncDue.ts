@@ -50,6 +50,9 @@
  * request for the items (shim.ts) until a quick check has run, so the session
  * loads what Anki has due.
  *
+ * Every call of syncDue writes one debug line (checkLine.ts), so a late move
+ * can be traced: a check that changes nothing says nothing else.
+ *
  * A change made on Bunpro's page (reset, remove, set stage) is checked at once, for
  * the reviews it names only, by all four rules as in a full check. That
  * doesn't count as a full check. A request found while another sync runs
@@ -86,6 +89,7 @@ import { notify } from "@/ui/notice";
 import { onPathChange } from "@/ui/page";
 import { refreshDueCounts } from "@/bunpro/answers";
 
+import { checkLine, type CheckFacts } from "./checkLine";
 import { detect } from "./detect";
 import type { Problem } from "./events";
 import { afterAnswers, flushPending } from "./forward";
@@ -145,6 +149,17 @@ interface SyncOptions {
     full?: boolean;
     only?: number[];
     beforeSession?: boolean;
+    /** What started an automatic run, for its debug line. */
+    trigger?: "load" | "path" | "visible" | "timer";
+}
+
+/** The debug line's name for a call that doesn't say what started it. */
+function triggerOf(options: SyncOptions): string {
+    if (options.trigger) return options.trigger;
+    if (options.manual) return "manual";
+    if (options.beforeSession) return "session";
+    if (options.only) return "action";
+    return options.full ? "full" : "auto";
 }
 
 /**
@@ -159,9 +174,11 @@ export async function syncDue(
     options: SyncOptions = {},
 ): Promise<SyncReport[]> {
     calls++;
+    const facts: CheckFacts = { trigger: triggerOf(options) };
     try {
-        return await tracked(() => syncOnce(options));
+        return await tracked(() => syncOnce(options, facts));
     } finally {
+        console.debug(checkLine(facts));
         if (--calls === 0) {
             const waiting = idle;
             idle = [];
@@ -170,7 +187,10 @@ export async function syncDue(
     }
 }
 
-async function syncOnce(options: SyncOptions): Promise<SyncReport[]> {
+async function syncOnce(
+    options: SyncOptions,
+    facts: CheckFacts,
+): Promise<SyncReport[]> {
     const reports: SyncReport[] = [];
     const report = (kind: SyncReport["kind"], text: string) => {
         reports.push({ kind, text });
@@ -179,6 +199,7 @@ async function syncOnce(options: SyncOptions): Promise<SyncReport[]> {
     };
     const link = loadLink();
     if (!link) {
+        facts.ended = "not linked";
         if (options.manual)
             report("warn", "Not linked to Anki yet: open Settings to set up.");
         return reports;
@@ -190,20 +211,24 @@ async function syncOnce(options: SyncOptions): Promise<SyncReport[]> {
             !options.full &&
             !options.only &&
             !options.beforeSession
-        )
+        ) {
+            facts.ended = "skipped, a check is running";
             return reports;
+        }
         await current;
     }
     if (options.manual) {
         const mismatch = await accountMismatch(link);
         if (mismatch) {
+            facts.ended = "paused, account mismatch";
             report("warn", mismatch);
             return reports;
         }
     } else if (await pausedForAccount(link, (text) => report("warn", text))) {
+        facts.ended = "paused, account mismatch";
         return reports;
     }
-    const run = afterAnswers(() => sync(link, options, report));
+    const run = afterAnswers(() => sync(link, options, report, facts));
     const mine = run.then(
         () => undefined,
         () => undefined,
@@ -215,6 +240,7 @@ async function syncOnce(options: SyncOptions): Promise<SyncReport[]> {
     } catch (error) {
         // Anki not running or Bunpro unreachable: Bunpro keeps its own schedule meanwhile.
         console.warn("[bunpro-fsrs] sync skipped:", error);
+        facts.ended = `failed: ${messageOf(error)}`;
         if (options.manual)
             report("error", `Couldn't sync: ${messageOf(error)}`);
     } finally {
@@ -233,6 +259,8 @@ async function sync(
         recheck?: boolean;
     },
     report: (kind: SyncReport["kind"], text: string) => void,
+    /** Filled for the debug line; a nested check has none of its own. */
+    facts: Partial<CheckFacts> = {},
 ): Promise<void> {
     const now = Date.now();
     const manual = !!options.manual;
@@ -244,8 +272,9 @@ async function sync(
         !!options.full ||
         only !== undefined ||
         now - lastFullSyncAt.load() > FULL_EVERY_MS;
+    facts.kind = only ? `only ${only.length}` : full ? "full" : "quick";
     if (!full)
-        await watchQueue(link, now, (only) =>
+        facts.queue = await watchQueue(link, now, (only) =>
             sync(link, { ...options, only }, report),
         );
     const counted = full && only === undefined;
@@ -261,6 +290,7 @@ async function sync(
               ? noteType
               : `${noteType} (is:due OR is:new)`,
     });
+    facts.looked = { due: due.size, cards: cards.length };
     // Recorded once Anki answered: a run cut short by a page load doesn't count.
     lastSyncRunAt.save(now);
     if (cards.length === 0) {
@@ -598,11 +628,12 @@ export const syncAfterAction = (reviewIds: number[] | null): Promise<unknown> =>
  * Bunpro is asked only about stubs due in Anki.
  */
 export function watchSyncDue(): void {
-    const run = () => void syncDue();
-    run();
-    onPathChange(run);
-    setInterval(run, POLL_MS);
+    const run = (trigger: NonNullable<SyncOptions["trigger"]>) =>
+        void syncDue({ trigger });
+    run("load");
+    onPathChange(() => run("path"));
+    setInterval(() => run("timer"), POLL_MS);
     document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "visible") run();
+        if (document.visibilityState === "visible") run("visible");
     });
 }

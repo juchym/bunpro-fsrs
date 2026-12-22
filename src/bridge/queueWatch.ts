@@ -42,6 +42,18 @@ function report(problem: string | null): void {
     reported = problem;
 }
 
+/** What one look at the queue saw, for the check's debug line. */
+export interface QueueSeen {
+    /** How the queue was got this time, or the kept copy's age. */
+    source:
+        | "read"
+        | "read (unchanged)"
+        | "read failed"
+        | `kept (read ${number} s ago)`;
+    /** Items due on Bunpro by the kept copy that Anki doesn't have due. */
+    idle: number;
+}
+
 /**
  * Reads the queue if no tab did in the last minute, then has `check` run the
  * stubs of the items due on Bunpro by the kept copy that Anki doesn't have due.
@@ -54,20 +66,25 @@ export async function watchQueue(
     link: AnkiLink,
     now: number,
     check: (reviewIds: number[]) => Promise<void>,
-): Promise<void> {
+): Promise<QueueSeen> {
     let entries = queueCache.load().entries;
-    if (now - lastQueueReadAt.load() >= READ_EVERY_MS) {
+    const age = now - lastQueueReadAt.load();
+    let source: QueueSeen["source"] = `kept (read ${Math.round(age / 1000)} s ago)`;
+    if (age >= READ_EVERY_MS) {
         lastQueueReadAt.save(now);
         try {
-            entries = await readReviewQueue();
+            const queue = await readReviewQueue();
+            entries = queue.entries;
+            source = queue.unchanged ? "read (unchanged)" : "read";
             report(null);
         } catch (error) {
+            source = "read failed";
             report(`couldn't read Bunpro's review queue: ${messageOf(error)}`);
         }
     }
     const only = await idleReviewIds(link, dueItems(entries, now));
-    if (only.length === 0) return;
-    await check(only);
+    if (only.length > 0) await check(only);
+    return { source, idle: only.length };
 }
 
 const dueItems = (entries: QueueEntry[], now: number): ItemRef[] =>

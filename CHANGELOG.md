@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Each sync check now writes one debug line to the browser console (what started it, what
+  kind it was and what it found), to diagnose late moves.
 - A status icon in the bottom-left corner shows whether the script is syncing, synced,
   can't reach Anki (or isn't linked), or has unread warnings or errors. Drag it anywhere
   (Settings can reset its position); click it to slide out Settings and, on item and deck

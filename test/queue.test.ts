@@ -405,3 +405,28 @@ describe("reading the queue", () => {
         expect(world().bunpro).toEqual([expect.stringMatching(/^set 4840 /)]);
     });
 });
+
+describe("the debug line's queue", () => {
+    it("says whether the queue was read, unchanged, kept or unreadable", async () => {
+        const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        setup([parked(499)]);
+        afterFull();
+        const queueOf = async () => {
+            debug.mockClear();
+            await minute();
+            const line = debug.mock.calls
+                .map(([text]) => String(text))
+                .find((text) => text.startsWith("[bunpro-fsrs] check "));
+            return /queue (.*), 0 due/.exec(line ?? "")?.[1];
+        };
+        expect(await queueOf()).toBe("read");
+        later(10e3);
+        expect(await queueOf()).toBe("kept (read 10 s ago)");
+        later(MINUTE);
+        expect(await queueOf()).toBe("read (unchanged)");
+        later(MINUTE);
+        world().failPaths.set("/user_stats/review_queue", 404);
+        expect(await queueOf()).toBe("read failed");
+    });
+});

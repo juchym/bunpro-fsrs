@@ -35,16 +35,19 @@ export interface QueueEntry {
 
 /**
  * The queue, from Bunpro if it changed since the copy kept with its ETag (see
- * `queueCache`), else that copy. A new one is kept at once. An empty copy has
- * no ETag, so Bunpro always answers 200 to it.
+ * `queueCache`), else that copy (`unchanged`). A new one is kept at once. An
+ * empty copy has no ETag, so Bunpro always answers 200 to it.
  */
-export async function readReviewQueue(): Promise<QueueEntry[]> {
+export async function readReviewQueue(): Promise<{
+    entries: QueueEntry[];
+    unchanged: boolean;
+}> {
     const cached = queueCache.load();
     const reply = await bunproRequestIfChanged(
         "/user_stats/review_queue",
         cached.etag,
     );
-    if (!reply) return cached.entries;
+    if (!reply) return { entries: cached.entries, unchanged: true };
     const parsed = Queue.safeParse(reply.body);
     if (!parsed.success)
         throw new Error("its reply doesn't have the format we know");
@@ -54,5 +57,5 @@ export async function readReviewQueue(): Promise<QueueEntry[]> {
         nextReview: Date.parse(entry.next_review),
     }));
     queueCache.save({ etag: reply.etag, entries });
-    return entries;
+    return { entries, unchanged: false };
 }
