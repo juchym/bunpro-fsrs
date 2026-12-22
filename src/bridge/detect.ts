@@ -10,11 +10,7 @@ import {
     type Stub,
 } from "@/anki/stubs";
 import type { ReviewState } from "@/bunpro/items";
-import {
-    MASTER_STAGE,
-    stageForInterval,
-    type StageRule,
-} from "@/bunpro/stages";
+import { stageForInterval, type StageRule } from "@/bunpro/stages";
 
 import type { Problem, Step } from "./events";
 
@@ -215,30 +211,16 @@ const settled = ({ stub, dueInAnki }: Context): boolean =>
     !dueInAnki && stub.cardType !== 1 && stub.cardType !== 3;
 
 /**
- * The step that moves the item to its parking stage (invariant 6). Master+
- * brings a Master item back on its own schedule, which lowering to 11 and
- * raising to 12 doesn't change (seen 2026-12-11): that's reported instead.
+ * The step that moves the item to its parking stage (invariant 6). Also for a
+ * Master item that Master+ brought back: raising it to Master again restarts
+ * its date.
  */
-function parkStep({
-    stub,
+const parkStep = ({ review, wanted, parkStage }: Context): Step => ({
+    kind: "park",
     review,
+    stage: parkStage,
     wanted,
-    dueOnBunpro,
-    parkStage,
-}: Context): Step {
-    if (
-        parkStage === MASTER_STAGE &&
-        review.recurringMastered &&
-        review.streak === MASTER_STAGE &&
-        dueOnBunpro
-    )
-        return {
-            kind: "problem",
-            key: `${review.id}:masterplus`,
-            text: `${stub.name} (Master+ brings it back on Bunpro before Anki wants it; the script can't move it)`,
-        };
-    return { kind: "park", review, stage: parkStage, wanted };
-}
+});
 
 /**
  * Invariant 5: an item not due in Anki that is not being (re)learned is not

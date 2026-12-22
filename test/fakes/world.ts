@@ -48,6 +48,8 @@ interface Review {
     misses?: number | undefined;
     /** Removed from reviews: the record stays, with complete false. */
     removed?: boolean | undefined;
+    /** is_recurring_mastered (Master+); absent → not sent. set_streak keeps it. */
+    recurringMastered?: boolean | undefined;
 }
 
 interface Stub {
@@ -499,6 +501,8 @@ export interface ItemSpec {
     misses?: number;
     /** Removed from the Bunpro reviews: stage 0, no next review. */
     removed?: boolean;
+    /** Flagged for Master+. */
+    recurringMastered?: boolean;
     queue?: number;
     /** Default: new for queue 0, relearning for queue 1, else review. */
     cardType?: number;
@@ -535,6 +539,7 @@ export function setup(items: ItemSpec[]): void {
             started: x.started,
             misses: x.misses,
             removed: x.removed,
+            recurringMastered: x.recurringMastered,
         });
         const own = `${studied}/${Math.floor(studied * (1 - acc / 100) + 1e-9)}`;
         w.stubs.set(x.gp * 100, {
@@ -823,6 +828,9 @@ export function bunpro(
                         times_studied: r.studied,
                         accuracy: r.acc,
                         complete: !r.removed,
+                        ...(r.recurringMastered
+                            ? { is_recurring_mastered: true }
+                            : {}),
                         ...(r.updated
                             ? {
                                   updated_at: new Date(r.updated).toISOString(),

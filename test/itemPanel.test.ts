@@ -196,7 +196,7 @@ describe("a bridged item", () => {
         await show(2, { reviewed: false });
         await click("In Anki ✓");
         expect(text()).toContain(
-            "Master+ may bring it back early once at Master",
+            "Master+ brings it back about 8 months after it reaches Master",
         );
     });
 

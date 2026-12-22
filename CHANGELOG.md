@@ -16,6 +16,9 @@
   shared by all tabs) and go to the console.
 - An item at stage 0 that Anki has due but Bunpro doesn't is made due (raised to stage 1,
   then lowered to 0). Before, it was only reported.
+- A Master+ item that Bunpro brings back before Anki wants it is set to Master again (lowered
+  to stage 11, then raised to 12), which restarts its Master+ date. Before, it was only
+  reported.
 - An item whose card is new in Anki (reset there) is now removed from your Bunpro reviews, and
   comes back as a Bunpro lesson, instead of being reset to stage 0. An item removed from
   your Bunpro reviews while Anki still schedules it is added back (parked at its stage

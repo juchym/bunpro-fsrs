@@ -434,18 +434,12 @@ describe("a Master item with Master+", () => {
     const past = iso(NOW - HOUR);
     const future = iso(NOW + 5 * HOUR);
 
-    it("is reported when Master+ brings it back before Anki wants it", () => {
+    it("is parked at Master again when Master+ brings it back before Anki wants it", () => {
         expect(
             stepsOf(
                 input(master, { ...flagged, streak: 12, nextReview: past }),
             ),
-        ).toEqual([
-            {
-                kind: "problem",
-                key: "10:masterplus",
-                text: "Stub (Master+ brings it back on Bunpro before Anki wants it; the script can't move it)",
-            },
-        ]);
+        ).toMatchObject([{ kind: "park", stage: 12 }]);
     });
     it("is left alone at Master while not due", () => {
         expect(
@@ -473,7 +467,7 @@ describe("a Master item with Master+", () => {
             ),
         ).toMatchObject([{ kind: "park", stage: 12 }]);
     });
-    it("is not a Master+ problem under Earlier, which targets stage 11 for 400 d", () => {
+    it("is lowered to stage 11 under Earlier, which targets it for 400 d", () => {
         expect(
             stepsOf(
                 input(

@@ -488,6 +488,28 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
         );
     });
 
+    it("sets a Master+ item that Bunpro brought back to Master again", async () => {
+        setup([
+            {
+                gp: 80,
+                streak: 12,
+                recurringMastered: true,
+                due: DAY0 + 300,
+                goodIvl: 400,
+                next: NOW - H,
+            },
+        ]);
+        const id = review(80).id;
+        // Stored by the version that could only report it.
+        world().gm.set("syncWarned", [`${id}:masterplus`]);
+        const out = await t.full();
+        expect(world().bunpro).toEqual([`set ${id} 11`, `set ${id} 12`]);
+        expect(texts(out)).toMatch(
+            /^Moved 1 item on Bunpro to follow Anki \(gp80 → stage 12, due in Anki [^)]+\)\.$/,
+        );
+        expect(world().gm.get("syncWarned")).toEqual([]);
+    });
+
     it("parks nothing when Bunpro can't give the interval modifiers", async () => {
         setup([{ gp: 55, streak: 3, due: DAY0 + 3, next: NOW + D }]);
         world().failPaths.set("/user", 500);

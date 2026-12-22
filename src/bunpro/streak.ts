@@ -5,6 +5,10 @@
  * times the SRS interval modifier (floored to 3 AM with daily Review Queueing
  * Timing; hourly timing untested); lowering makes the item
  * due at once.
+ *
+ * Tested 2026-12-22: raising an item flagged `is_recurring_mastered` (Master+)
+ * to stage 12 sets next_review about 242½ days from now, floored like the
+ * other stages, and keeps the flag.
  */
 import { queueChanged } from "@/storage";
 

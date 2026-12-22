@@ -388,7 +388,8 @@ function BunproRow({ review }: { review: ReviewState | null }) {
                         {review.recurringMastered && (
                             <>
                                 <br />
-                                Master+ may bring it back early once at Master
+                                Master+ brings it back about 8 months after it
+                                reaches Master
                             </>
                         )}
                     </>

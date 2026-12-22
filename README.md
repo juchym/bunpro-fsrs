@@ -161,8 +161,9 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
   timing, 3 AM against Anki's 4 AM rollover); on Anki's due day a sync lowers the item
   one stage, which makes it due at once, and it also moves the item again if Bunpro
   brings it back before Anki wants it. If the bridge stops, Bunpro's schedule is close
-  to Anki's. Items in a learning step aren't moved. Master+ can bring a Master item back
-  early, which the script reports.
+  to Anki's. Items in a learning step aren't moved. Master+ brings a Master item back
+  about 8 months after it gets there; if Anki doesn't want it yet, the script sets it
+  to Master again, which starts the 8 months over.
 - **Rare case that can go wrong:** answers still waiting when Bunpro gives the item a
   new review id (not seen in practice) are dropped.
 
