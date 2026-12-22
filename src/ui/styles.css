@@ -1,22 +1,36 @@
 /*
    One stylesheet for all of the script's shadow roots. Colours come from
-   Bunpro's theme variables (`--c-*`, RGB triples on <html>), which inherit
-   into shadow roots: light, dark and shop themes (accent colours) all apply.
-   The fallbacks are Bunpro's light "Modern" theme.
+   Bunpro's theme variables, which inherit into shadow roots: light, dark and
+   shop themes (accent colours) all apply. Newer pages have `--c-*` (RGB
+   triples on <html>); older Rails pages have complete colours under other
+   names (`--fg_primary` …). The fallbacks are Bunpro's light "Modern" theme.
+   The `--next-*` step lets `--c-*` win: without its `--c-*` variable it is
+   invalid, so `var()` moves on to the Rails name.
  */
 :host {
     all: initial;
-    --fg: rgb(var(--c-primary-fg, 64 64 64));
-    --fg2: rgb(var(--c-secondary-fg, 109 109 109));
-    --fg3: rgb(var(--c-tertiary-fg, 138 138 138));
-    --bg: rgb(var(--c-secondary-bg, 252 252 252));
-    --bg2: rgb(var(--c-primary-bg, 240 240 240));
-    --field: rgb(var(--c-tertiary-bg, 231 232 233));
-    --rim: rgb(var(--c-rim, 199 199 199));
-    --accent: rgb(var(--c-primary-accent, 232 88 93));
-    --error: rgb(var(--c-error, 232 41 53));
-    --warning: rgb(var(--c-warning, 251 156 4));
-    --correct: rgb(var(--c-correct, 103 188 105));
+    --next-fg: rgb(var(--c-primary-fg));
+    --next-fg2: rgb(var(--c-secondary-fg));
+    --next-fg3: rgb(var(--c-tertiary-fg));
+    --next-bg: rgb(var(--c-secondary-bg));
+    --next-bg2: rgb(var(--c-primary-bg));
+    --next-field: rgb(var(--c-tertiary-bg));
+    --next-rim: rgb(var(--c-rim));
+    --next-accent: rgb(var(--c-primary-accent));
+    --next-error: rgb(var(--c-error));
+    --next-warning: rgb(var(--c-warning));
+    --next-correct: rgb(var(--c-correct));
+    --fg: var(--next-fg, var(--fg_primary, rgb(64 64 64)));
+    --fg2: var(--next-fg2, var(--fg_secondary, rgb(109 109 109)));
+    --fg3: var(--next-fg3, var(--fg_tertiary, rgb(138 138 138)));
+    --bg: var(--next-bg, var(--bg_secondary, rgb(252 252 252)));
+    --bg2: var(--next-bg2, var(--bg_primary, rgb(240 240 240)));
+    --field: var(--next-field, var(--bg_tertiary, rgb(231 232 233)));
+    --rim: var(--next-rim, var(--bg_rim, rgb(199 199 199)));
+    --accent: var(--next-accent, var(--accent_primary, rgb(232 88 93)));
+    --error: var(--next-error, var(--general_error, rgb(232 41 53)));
+    --warning: var(--next-warning, var(--general_warning, rgb(251 156 4)));
+    --correct: var(--next-correct, var(--quiz_correct, rgb(103 188 105)));
     --shadow: 0 8px 28px rgb(0 0 0 / 0.28);
     /* Distance of the indicator (by default) from the left and bottom edges (Tailwind's ml-20, lg:ml-24). */
     --edge: 20px;

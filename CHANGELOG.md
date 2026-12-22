@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The script's panels follow the dark theme on Bunpro's older pages too (such as the review
+  settings).
 - Each sync check now writes one debug line to the browser console (what started it, what
   kind it was and what it found), to diagnose late moves.
 - A status icon in the bottom-left corner shows whether the script is syncing, synced,

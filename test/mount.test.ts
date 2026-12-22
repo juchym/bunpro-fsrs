@@ -5,6 +5,8 @@
  * bridge buttons of item and deck pages, and shadow roots (the status indicator,
  * its actions and the notifications log: indicator.test.ts).
  */
+import { readFileSync } from "node:fs";
+
 import { cleanup, fireEvent, within } from "@testing-library/preact";
 import {
     afterEach,
@@ -82,6 +84,7 @@ afterEach(() => {
     for (const host of document.querySelectorAll("[id^=bunpro-fsrs]"))
         host.remove();
     document.documentElement.style.removeProperty("--c-secondary-bg");
+    document.body.removeAttribute("style");
 });
 
 /** What a shadow host shows, queried like the page. */
@@ -112,6 +115,68 @@ describe("shadow roots", () => {
         const dark = mountShadow("bunpro-fsrs-b", document.createElement("p"));
         expect(dark.style.colorScheme).toBe("dark");
     });
+
+    it.each([
+        ["its --bg_secondary", "--bg_secondary", "rgba(32, 32, 32, 1)", "dark"],
+        ["a dark background", "background-color", "rgb(23, 23, 23)", "dark"],
+        ["without commas", "background-color", "rgb(23 23 23)", "dark"],
+        ["a light one", "background-color", "rgb(252, 252, 252)", "light"],
+        ["no background", "background-color", "transparent", "light"],
+        ["a clear one", "background-color", "rgba(0, 0, 0, 0)", "light"],
+        ["an unreadable one", "--bg_secondary", "black", "light"],
+        ["nothing", "--unrelated", "1", "light"],
+    ])(
+        "on an older page, follow <body>: %s",
+        async (_, property, value, scheme) => {
+            const { mountShadow } = await import("@/ui/page");
+            document.body.style.setProperty(property, value);
+            const host = mountShadow(
+                "bunpro-fsrs-a",
+                document.createElement("p"),
+            );
+            expect(host.style.colorScheme).toBe(scheme);
+        },
+    );
+
+    it("prefer the newer pages' variable to the Rails one", async () => {
+        const { mountShadow } = await import("@/ui/page");
+        document.documentElement.style.setProperty(
+            "--c-secondary-bg",
+            "252 252 252",
+        );
+        document.body.style.setProperty(
+            "--bg_secondary",
+            "rgba(32, 32, 32, 1)",
+        );
+        const host = mountShadow("bunpro-fsrs-a", document.createElement("p"));
+        expect(host.style.colorScheme).toBe("light");
+    });
+
+    it.each([
+        ["fg", "primary-fg", "fg_primary"],
+        ["fg2", "secondary-fg", "fg_secondary"],
+        ["fg3", "tertiary-fg", "fg_tertiary"],
+        ["bg", "secondary-bg", "bg_secondary"],
+        ["bg2", "primary-bg", "bg_primary"],
+        ["field", "tertiary-bg", "bg_tertiary"],
+        ["rim", "rim", "bg_rim"],
+        ["accent", "primary-accent", "accent_primary"],
+        ["error", "error", "general_error"],
+        ["warning", "warning", "general_warning"],
+        ["correct", "correct", "quiz_correct"],
+    ])(
+        "take --%s from --c-%s, else --%s, else a default",
+        (name, next, rails) => {
+            // Read from disk: Vitest doesn't load CSS, and none is computed.
+            const css = readFileSync("src/ui/styles.css", "utf8");
+            expect(css).toContain(`--next-${name}: rgb(var(--c-${next}));`);
+            expect(css).toMatch(
+                new RegExp(
+                    `--${name}: var\\(--next-${name}, var\\(--${rails}, rgb\\([\\d ]+\\)\\)\\);`,
+                ),
+            );
+        },
+    );
 
     it("watch the path with one timer for every listener", async () => {
         vi.useFakeTimers({ toFake: ["Date", "setInterval"], now: NOW });

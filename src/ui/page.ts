@@ -24,17 +24,29 @@ export function mountShadow(id: string, child: HTMLElement) {
 /**
  * Whether Bunpro's theme is dark, from its background colour; it sets native
  * controls (checkboxes, select menus, scrollbars) to match. Firefox has no
- * :host-context(), so the stylesheet can't tell by itself.
+ * :host-context(), so the stylesheet can't tell by itself. Older Rails pages
+ * have no `--c-*` variables: there it's their theme variable on <body>, or
+ * failing that <body>'s background.
  */
 function bunproIsDark(): boolean {
-    const [r = 255, g = 255, b = 255] = getComputedStyle(
-        document.documentElement,
-    )
+    const triple = getComputedStyle(document.documentElement)
         .getPropertyValue("--c-secondary-bg")
+        .trim();
+    if (triple) return isDark(`rgb(${triple})`);
+    const body = getComputedStyle(document.body);
+    return isDark(
+        body.getPropertyValue("--bg_secondary") || body.backgroundColor,
+    );
+}
+
+/** A transparent or unreadable colour counts as light, the default. */
+function isDark(color: string): boolean {
+    const [, channels = ""] = /^rgba?\((.*)\)$/.exec(color.trim()) ?? [];
+    const [r = NaN, g = NaN, b = NaN, alpha = 1] = channels
         .trim()
-        .split(/\s+/)
-        .map(Number);
-    return r + g + b < 384;
+        .split(/[\s,/]+/)
+        .map(Number.parseFloat);
+    return alpha !== 0 && r + g + b < 384;
 }
 
 const listeners: (() => void)[] = [];
