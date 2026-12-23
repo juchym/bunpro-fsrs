@@ -37,56 +37,103 @@ or a deck, a crossed-out link for a bridged item, a broken link for one not in y
 reviews or after an error. A click on it opens or closes its panel. A green dot on the
 status icon marks a bridged item, a red one a bridge button that failed. All messages
 (what was moved, each answer's new date, warnings and errors) are listed in _Settings →
-Notifications_, which marks them read, and go to the browser console too.
-
-While a bunpro.jp tab is open (in the background too), the script keeps Bunpro in step with Anki, one way:
-
-- an item due in Anki is due on Bunpro;
-- an item that isn't due in Anki isn't due on Bunpro (it's moved to Anki's date);
-- answers given on another device or in a browser without the script are sent to
-  Anki. Tested with bunpro.jp on a phone; Bunpro's mobile apps should work the same,
-  but are untested. This needs the stubs' `BridgeState` field, which the script
-  manages: Bunpro's answer count, the misses worked out from its accuracy, and when
-  the last browser answer was given, in versioned JSON. Note types made before 0.1.4
-  need the field added in Anki (Tools → Manage Note Types → Fields); until then, syncing
-  stops and says so. A stub whose state was written by a newer version of the script is
-  left alone, with a warning to update.
-
-It checks the items due in Anki every minute and every bridged item once an hour;
-_Settings → Sync now_ (or the Tampermonkey menu) does a full check at once.
+Log_, which marks them read, and go to the browser console too.
 
 _In Anki ✓_ on an item page shows both schedules side by side and has _Unbridge…_,
 which deletes the stub and hands the item back to Bunpro's own schedule. Deck pages can
 unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
 
+### The rules
+
+Anki decides the schedule and Bunpro follows. While a bunpro.jp tab is open (in the
+background too), the script keeps these true for every bridged item:
+
+| #   | Rule                                                             | If it isn't so, the script                                        | Within   |
+| --- | ---------------------------------------------------------------- | ----------------------------------------------------------------- | -------- |
+| 1   | An item that isn't new in Anki is in your Bunpro reviews.        | adds it back                                                      | an hour  |
+| 2   | An item that is new in Anki isn't in your Bunpro reviews.        | removes it; it comes back as a lesson                             | a minute |
+| 3   | Every answer Bunpro has counted has reached Anki.                | sends Anki the missing answers                                    | an hour  |
+| 4   | An item due in Anki is due on Bunpro.                            | lowers its stage (from stage 0, raises it first)                  | a minute |
+| 5   | An item not due in Anki isn't due on Bunpro.                     | sets the stage of rule 6 (if it's there already, lowers it first) | a minute |
+| 6   | An item not due in Anki is at the stage its Anki interval gives. | sets that stage                                                   | an hour  |
+
+What it changes is listed in _Settings → Log_.
+
+**When.** The check every minute covers the items that are due or new in Anki, and those
+due on Bunpro but not in Anki (among the first 500 in Bunpro's review queue). Every
+bridged item is checked once an hour, on loading a page if the last such check is over an
+hour old, and by _Settings → Sync now_ (or the Tampermonkey menu). So most answers given
+elsewhere reach Anki within a minute, as their items are still due in Anki. Browsers
+may slow the checks down in background tabs. Two things don't wait:
+
+- A bridged item you change on its Bunpro page in this browser (reset, remove, set stage)
+  is checked by all the rules within a second or two.
+- When you start a review session here, the script first makes Bunpro's due items match
+  Anki's (waiting up to 5 seconds), so the session holds what Anki has due. While a check
+  runs, Bunpro's page waits up to 3 seconds before reading its due counts, so the review
+  button shows the counts after it.
+
+**The stage (rule 6).** Bunpro sets stages, not dates, so you choose in Settings which way
+the stage errs. Both count your interval modifier.
+
+- _Later_ (the default): the lowest stage at least as long as Anki's interval, and Master
+  past 176 days. If the script stops, Bunpro brings items back around Anki's date or later.
+- _Earlier_: the highest stage no longer than Anki's interval, and Master from 730 days.
+  If the script stops, Bunpro brings items back around Anki's date or earlier.
+  While it runs, an item whose interval is between two stages comes due on Bunpro too
+  early and is moved again (rule 5), so there are more writes to Bunpro.
+
+**What the rules leave out**
+
+- An item in a learning or relearning step in Anki isn't moved by rules 5 and 6.
+- An item with misses in an unfinished wrap-up on Bunpro isn't moved until the wrap-up is
+  passed. Its misses still reach Anki.
+- An item with an answer still on its way to Bunpro or Anki waits for the next check.
+- An item Bunpro schedules with its own FSRS is left alone (see below).
+- Answers from elsewhere aren't sent if you turned off their switch under _Experiments_ in
+  Settings (see below).
+- A suspended or buried stub counts as not due in Anki.
+
+**Good to know**
+
+- Bunpro's day may start before Anki's: with daily timing Bunpro releases items at 3 AM,
+  and Anki's day starts at 4 AM by default. An item released in between is moved away
+  (rule 5) and made due again when Anki's day starts (rule 4).
+- Until the script has run, other devices show Bunpro's own schedule.
+- Master+ brings a Master item back about 8 months after it gets there. If Anki doesn't
+  want it yet, the script sets it to Master again, which starts the 8 months over.
+
 ### Things to know
 
+- **The stubs keep Bunpro's counts.** Each stub's `BridgeState` field holds Bunpro's
+  answer count and the misses worked out from its accuracy, in versioned JSON; the script
+  manages it and finds answers given elsewhere by it. Note types made before 0.1.4 need the
+  field added in Anki (Tools → Manage Note Types → Fields); until then, syncing stops and
+  says so. A stub whose state was written by a newer version of the script is left alone,
+  with a warning to update.
 - **Anki must be running.** Answers it can't take wait in bunpro.jp's IndexedDB
   (even after you close the tab) and wait until Anki takes them. Clearing the
   site's data drops them; syncing then finds them as answers given elsewhere.
 - **Don't study the Bunpro deck in Anki:** the stubs only let FSRS schedule. Tune its
   preset as you like (steps, retention, parameters). Unbridged items keep Bunpro's own
   schedule.
-- **To start a bridged item over, reset its card in Anki** (Browse → Cards → Reset). The
-  script removes the item from your Bunpro reviews, and it comes back as a Bunpro lesson.
-  A reset on Bunpro doesn't reset
-  it in Anki: Anki keeps its schedule and Bunpro follows it at the next sync. Answers
-  given on Bunpro after the reset still reach Anki, and the reset is reported once.
-  (A lower answer count on Bunpro without a reset since the item was bridged is just
-  recorded.)
-- **To stop studying a bridged item, unbridge it:** removing it from reviews on Bunpro is
-  undone. The script adds it back (at once if you removed it in this browser, else at
-  the next full check), due now or at the stage Anki's interval gives, and says so, as
-  long as its card isn't new in Anki.
+- **To start a bridged item over, reset its card in Anki** (_Reset…_ in the Browser,
+  _Forget_ in older versions): by rule 2 it leaves your Bunpro reviews and comes back as a
+  lesson, whose answers go to the same stub. A reset on Bunpro doesn't reset it in Anki: by
+  rules 4 to 6 Bunpro goes back to Anki's schedule. The reset is reported once, and answers
+  given on Bunpro after it still reach Anki.
+- **To stop studying a bridged item, unbridge it.** If you only remove it from reviews on
+  Bunpro, rule 1 adds it back.
 - **Items Bunpro schedules with its own FSRS can't be bridged.** A bridged item that
   switches to it is left alone on Bunpro and reported once: unbridge it. Until then, only
   answers given in this browser still reach Anki.
 - **Auto-bridged lessons ignore the deck's Default Progress Level.** The stub starts as
   a new card (Again for the write-up, Again per quiz miss, then Good) and the item moves
   to Anki's date. An item you bridge later starts from the stage Bunpro gave it.
-- **Answers from elsewhere** (another device or browser) reach Anki at the first sync,
-  dated then: Anki can't take a backdated answer without rescheduling the whole deck.
-  The cost is small (FSRS-6 defaults, 0.85 retention):
+- **Answers from elsewhere** (another device, or a browser without the script) reach Anki
+  at the first check that finds them (rule 3). Tested with bunpro.jp on a phone; Bunpro's
+  mobile apps should work the same, but are untested. They are dated at that
+  moment: Anki can't take a backdated answer without rescheduling the whole deck. The cost is small (FSRS-6 defaults, 0.85 retention):
 
     | Card (stability) | Synced late by | Next interval | Recall when it comes due |
     | ---------------- | -------------- | ------------- | ------------------------ |
@@ -136,41 +183,9 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
   in wrap-up: when a review page opens here, the script reads the misses Bunpro counts
   for the item from the page's own list and sends the Agains Anki doesn't have, one
   each, so finishing the wrap-up here then sends its Good. Misses elsewhere reach
-  Anki within a few minutes while a bunpro.jp tab is open (a sync leaves an item alone
-  only while an answer given here is on its way to Bunpro), or when a review page
-  opens; Anki has to be reachable then. After the wrap-up is passed they come as one Again from the history.
-- **Items mid-wrap-up are left alone.** While Bunpro counts misses for an item that
-  haven't been closed by a passed wrap-up (also if you left the wrap-up unfinished), syncing
-  doesn't move it; it follows Anki again once the wrap-up is passed.
-- **Timing.** An item due in Anki is due on Bunpro within a minute while a bunpro.jp tab
-  is open (background tabs may check less often); until then, other devices show
-  Bunpro's own schedule. An item Bunpro releases before Anki wants it is moved within
-  a minute of coming due on Bunpro, also when it comes due just by time passing.
-  Actions on Bunpro's page (reset, set stage) are followed at once: a bridged item you
-  change there is checked within a second or two. Changes made elsewhere (another device
-  or browser) are followed within a minute: the script watches Bunpro's review queue
-  (one cheap request a minute across all tabs) and checks the bridged items it finds
-  due that Anki doesn't want yet (it lists 500 at most). The hourly full check stays as
-  the backstop, also for items that lie beyond those 500. When you start a review
-  session on this computer, the script first makes Bunpro's due items match Anki's
-  (waiting up to 5 seconds), so the session holds what Anki has due. While a sync runs,
-  Bunpro's page waits (up to 3 seconds) before reading its due counts, so the review
-  button shows the counts after the sync.
-- **Bunpro sets stages, not dates.** The script puts an item at the stage Anki's interval
-  gives, by a rule you choose in Settings. Later (the default) takes the lowest stage whose
-  interval (with your interval modifier) is at least Anki's interval, and Master past
-  176 days: if the script stops, Bunpro errs late, bringing items back around Anki's date
-  or later. Earlier takes the highest stage whose interval is at most Anki's interval
-  (Master from 730 days): if the script stops, Bunpro errs early, bringing items back
-  around Anki's date or earlier; while it runs, an item whose interval is between two
-  stages comes due on Bunpro before Anki wants it and is moved again, so more Bunpro
-  writes. Bunpro's date may come a little before Anki's due day (with daily
-  timing, 3 AM against Anki's 4 AM rollover); on Anki's due day a sync lowers the item
-  one stage, which makes it due at once, and it also moves the item again if Bunpro
-  brings it back before Anki wants it. If the bridge stops, Bunpro's schedule is close
-  to Anki's. Items in a learning step aren't moved. Master+ brings a Master item back
-  about 8 months after it gets there; if Anki doesn't want it yet, the script sets it
-  to Master again, which starts the 8 months over.
+  Anki within a minute while a bunpro.jp tab is open, or when a review page opens; Anki
+  has to be reachable then. After the wrap-up is passed they come as one Again from the
+  history.
 - **Rare case that can go wrong:** answers still waiting when Bunpro gives the item a
   new review id (not seen in practice) are dropped.
 
