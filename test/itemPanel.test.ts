@@ -562,3 +562,70 @@ describe("bridging reads the item again", () => {
         expect(await screen.findByText(/503/)).toBeTruthy();
     });
 });
+
+describe("an item Bunpro schedules with its own FSRS", () => {
+    const label = "Scheduled by Bunpro's FSRS";
+    const action = (body: object) =>
+        document.dispatchEvent(
+            new CustomEvent("bunpro-fsrs:review-action", {
+                detail: JSON.stringify({ body: JSON.stringify(body) }),
+            }),
+        );
+    /** Shows item 1 and switches it to FSRS once the panel has loaded (until then it ignores the page's changes). */
+    const switched = async (stubbed: boolean) => {
+        await show(1, { stubbed });
+        await button(stubbed ? "In Anki ✓" : "Bridge to Anki");
+        review(1).fsrs = true;
+    };
+
+    it("can't be bridged", async () => {
+        await show(1, { stubbed: false });
+        await button("Bridge to Anki");
+        cleanup();
+        review(1).fsrs = true;
+        const { Bridge } = await import("@/ui/Bridge");
+        render(h(Bridge, { type: "GrammarPoint", slug: "s1" }));
+        await button(label);
+        expect(shownButton()).toEqual([
+            "link-broken",
+            label,
+            "Bunpro schedules this item with its own FSRS, so it can't be bridged",
+            true,
+        ]);
+    });
+
+    it.each([
+        ["review", { review_ids: [10] }],
+        ["item", { reviewables: [["GrammarPoint", 1]] }],
+    ])("follows a change on the page naming its %s", async (_, named) => {
+        await switched(false);
+        action({ action_type: "reset", ...named });
+        await button(label);
+        review(1).fsrs = false;
+        action({ action_type: "reset", ...named });
+        await button("Bridge to Anki");
+    });
+
+    it("makes no stub if it switched after the panel was read", async () => {
+        await show(1, { stubbed: false });
+        await click("Bridge to Anki");
+        review(1).fsrs = true;
+        await click("Create stub");
+        await button(label);
+        expect(world().stubs.has(100)).toBe(false);
+    });
+
+    it("is told in a bridged item's stats, and can be unbridged", async () => {
+        await switched(true);
+        action({ action_type: "reset", review_ids: [10] });
+        await click("In Anki ✓");
+        const error = await screen.findByText(
+            "Bunpro schedules this item with its own FSRS now, so the script no longer moves it. Unbridge it.",
+        );
+        expect(error.className).toBe("error");
+        await click("Unbridge…");
+        await click("Delete stub");
+        await button(label);
+        expect(world().stubs.size).toBe(0);
+    });
+});

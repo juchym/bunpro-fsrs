@@ -517,6 +517,29 @@ describe("forwarding", () => {
     });
 });
 
+describe("an answer to an item Bunpro schedules with its own FSRS", () => {
+    it("reaches Anki, moving nothing on Bunpro and showing no error", async () => {
+        setup([{ ...due(520), fsrs: true }]);
+        t.forwardAnswer({ reviewId: 5200, correct: true, at: NOW, token: "t" });
+        await t.settled();
+        expect(answers()).toEqual(["answer 52000 3"]);
+        expect(world().bunpro).toEqual([]);
+        expect(world().notices).toEqual([
+            { kind: "ok", text: "gp520: Good → review, 10 d" },
+        ]);
+    });
+});
+
+describe("re-parking an item Bunpro schedules with its own FSRS", () => {
+    it("is refused before any write, even at the right stage", async () => {
+        const { BunproFsrsError, repark } = await import("@/bridge/repark");
+        setup([{ gp: 521, fsrs: true, streak: 7, next: NOW + 12 * D }]);
+        const item = { type: "GrammarPoint" as const, id: 521 };
+        await expect(repark(item, 5210, 7)).rejects.toThrow(BunproFsrsError);
+        expect(world().bunpro).toEqual([]);
+    });
+});
+
 describe("waiting answers", () => {
     it("send a review's two answers in the order they were given", async () => {
         setup([due(70)]);

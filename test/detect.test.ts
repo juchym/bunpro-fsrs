@@ -29,6 +29,7 @@ const review = (state: Partial<ReviewState> = {}): ReviewState => ({
     updatedAt: null,
     startedAt: null,
     pendingMisses: 0,
+    fsrs: false,
     ...state,
 });
 
@@ -94,6 +95,33 @@ describe("without a record of the item", () => {
         expect(detect(input({ review: null }))).toEqual(problem);
         const stub = { ...input().stub, cardType: 0 };
         expect(detect(input({ review: null, stub }))).toEqual(problem);
+    });
+});
+
+describe("an item Bunpro schedules with its own FSRS", () => {
+    const problem = {
+        kind: "problem",
+        key: "10:fsrs",
+        text: "Stub (Bunpro schedules it with FSRS now; unbridge it from its page)",
+    };
+    const fsrs = { fsrs: true };
+
+    it.each<[string, Partial<DetectInput>, Partial<ReviewState>]>([
+        ["due in Anki only", { dueInAnki: true }, {}],
+        ["due on Bunpro only", {}, { nextReview: iso(NOW - HOUR) }],
+        ["new in Anki", { stub: { ...input().stub, cardType: 0 } }, {}],
+        ["removed from reviews", { removed: true }, { nextReview: null }],
+        ["answered elsewhere", {}, { timesStudied: 9 }],
+        ["with a new review", {}, { id: 11 }],
+    ])("is only a problem when %s", (_, over, state) => {
+        expect(detect(input(over, { ...fsrs, ...state }))).toEqual(problem);
+    });
+
+    it("comes after newer state", () => {
+        const stub = { ...input().stub, newer: true };
+        expect(detect(input({ stub }, fsrs))).toMatchObject({
+            key: "10:newer",
+        });
     });
 });
 

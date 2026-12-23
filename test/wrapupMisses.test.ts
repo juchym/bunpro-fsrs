@@ -57,6 +57,7 @@ const record = (
     updatedAt,
     startedAt: null,
     pendingMisses: misses,
+    fsrs: false,
 });
 
 /** The page loads: the records are queued with the forwarding chain. */

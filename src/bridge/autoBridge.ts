@@ -98,6 +98,13 @@ export async function bridgeLesson(
         const review = await fetchReview(item);
         if (!review || review.id !== reviewId) return null; // not active (yet)
         if (await findStub(link, item)) return null;
+        if (review.fsrs) {
+            notify(
+                "ok",
+                `${item.title}: not bridged, because Bunpro schedules it with its own FSRS.`,
+            );
+            return null;
+        }
         await addStubNote(link, item, review);
         return review;
     } catch (error) {

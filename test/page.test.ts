@@ -757,6 +757,7 @@ describe("the reviews of a review page", () => {
         updatedAt: Date.parse("2026-12-16T07:49:41.789Z"),
         startedAt: null,
         pendingMisses,
+        fsrs: false,
     });
 
     it("reports the waiting and mid-attempt records of quiz_index, with or without a query", async () => {

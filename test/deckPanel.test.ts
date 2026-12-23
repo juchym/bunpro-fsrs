@@ -131,6 +131,7 @@ describe("bridging a deck", () => {
         ]);
         expect(text()).toContain("Deck: Bunpro.");
         expect(text()).not.toContain("mastered");
+        expect(text()).not.toContain("own FSRS");
         await click("Bridge 2 items");
         await screen.findByText("Bridged 2 items.");
         expect(text()).not.toContain("failed");
@@ -166,6 +167,31 @@ describe("bridging a deck", () => {
         await screen.findByText("Bridged 1 item.");
         expect(text()).toContain("1 failed");
         expect(text()).toContain("gp2: Anki didn't add the note");
+    });
+
+    it("leaves out items Bunpro schedules with its own FSRS, and counts them", async () => {
+        await show();
+        review(1).fsrs = true;
+        review(2).fsrs = true;
+        await click("Bridge deck to Anki");
+        await button("Bridge 1 item");
+        // gp1 has a stub already: it counts as one, not as left out.
+        expect(rows()).toContain("In your reviews3");
+        expect(rows()).toContain("In Anki1");
+        expect(text()).toContain(
+            "1 scheduled by Bunpro's own FSRS: not bridged.",
+        );
+        await click("Bridge 1 item");
+        await screen.findByText("Bridged 1 item.");
+        expect([...world().stubs.values()].map((s) => s.gp)).toEqual([1, 3]);
+    });
+
+    it("has nothing to bridge when all started items are Bunpro's", async () => {
+        await show({ stubbed: [] });
+        for (const n of [1, 2, 3]) review(n).fsrs = true;
+        await click("Bridge deck to Anki");
+        await button("Nothing to bridge");
+        expect(text()).toContain("3 scheduled by Bunpro's own FSRS");
     });
 
     it("has nothing to bridge once all started items are in Anki", async () => {

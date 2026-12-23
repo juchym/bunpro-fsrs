@@ -24,6 +24,9 @@ import { setStreak } from "@/bunpro/streak";
 import { stageRule } from "@/storage";
 import { notify } from "@/ui/notice";
 
+/** Bunpro schedules the review with its own FSRS: the script mustn't move it. */
+export class BunproFsrsError extends Error {}
+
 /** Sets the item's stage, writing only what's needed; returns the stage it ended up at. */
 export async function repark(
     item: ItemRef,
@@ -31,6 +34,8 @@ export async function repark(
     stage: number,
 ): Promise<number> {
     const current = await reviewOf(item, reviewId);
+    if (current.fsrs)
+        throw new BunproFsrsError("Bunpro schedules it with its own FSRS.");
     const parked =
         current.nextReview !== null &&
         Date.parse(current.nextReview) > Date.now();
@@ -117,10 +122,12 @@ export async function followAnki(
             );
             bunpro = ` · Bunpro stage ${stage}`;
         } catch (error) {
-            notify(
-                "error",
-                `${stub.name}: couldn't move it on Bunpro: ${String(error)}`,
-            );
+            // Not an error to tell here: the next check reports it, once.
+            if (!(error instanceof BunproFsrsError))
+                notify(
+                    "error",
+                    `${stub.name}: couldn't move it on Bunpro: ${String(error)}`,
+                );
         }
     }
     return `${label} → ${describeState(state)}${bunpro}`;

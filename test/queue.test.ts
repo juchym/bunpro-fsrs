@@ -48,6 +48,23 @@ const asked = () => [...new Set(world().hydrated)];
 const isItemSearch = (query: string) => query.includes("ReviewableType");
 const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
 
+describe("a problem of an item due on Bunpro but not in Anki", () => {
+    it("is told once, though other items are checked every minute", async () => {
+        setup([
+            { gp: 480, due: DAY0 + 3, next: NOW - H, fsrs: true },
+            { gp: 481, isDue: true, next: NOW - H },
+        ]);
+        afterFull();
+        for (let i = 0; i < 3; i++) {
+            await t.syncDue();
+            later(MINUTE);
+        }
+        expect(
+            world().notices.filter((n) => n.text.includes("gp480")),
+        ).toHaveLength(1);
+    });
+});
+
 describe("an item changed elsewhere", () => {
     it("is re-parked by the next quick check, without a full check", async () => {
         setup([parked(400), parked(401)]);

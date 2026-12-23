@@ -64,6 +64,7 @@ function reviewOf(gp: number, state: Partial<ReviewState> = {}): ReviewState {
         updatedAt: null,
         startedAt: null,
         pendingMisses: 0,
+        fsrs: false,
         ...state,
     };
 }

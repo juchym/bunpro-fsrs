@@ -188,6 +188,29 @@ describe("bridging a new lesson", () => {
         expect(world().anki).toEqual([]);
     });
 
+    it("says once why a lesson scheduled by Bunpro's FSRS isn't bridged", async () => {
+        newLesson(530);
+        review(530).fsrs = true;
+        await answer(530, true, 2);
+        expect(world().anki).toEqual([]);
+        expect(world().notices).toEqual([
+            {
+                kind: "ok",
+                text: "gp530: not bridged, because Bunpro schedules it with its own FSRS.",
+            },
+        ]);
+        expect(await t.loadAnswers()).toEqual([]);
+    });
+
+    it("says nothing of FSRS for an item that already has a stub", async () => {
+        setup([{ gp: 531, fsrs: true, next: NOW + 4 * 3600e3 }]);
+        const stub = world().stubs.get(53100);
+        if (stub) stub.reviewId = 1;
+        await answer(531, true);
+        expect(world().anki).toEqual([]);
+        expect(notices()).toBe("");
+    });
+
     it("leaves an item that already has a stub (another tab bridged it)", async () => {
         setup([{ gp: 99, next: NOW + 4 * 3600e3 }]);
         // Its stub still follows an older review.

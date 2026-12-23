@@ -76,6 +76,9 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
   undone. The script adds it back (at once if you removed it in this browser, else at
   the next full check), due now or at the stage Anki's interval gives, and says so, as
   long as its card isn't new in Anki.
+- **Items Bunpro schedules with its own FSRS can't be bridged.** A bridged item that
+  switches to it is left alone on Bunpro and reported once: unbridge it. Until then, only
+  answers given in this browser still reach Anki.
 - **Auto-bridged lessons ignore the deck's Default Progress Level.** The stub starts as
   a new card (Again for the write-up, Again per quiz miss, then Good) and the item moves
   to Anki's date. An item you bridge later starts from the stage Bunpro gave it.

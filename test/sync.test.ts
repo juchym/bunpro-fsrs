@@ -3463,3 +3463,95 @@ describe("checkLine", () => {
         expect(line({})).toBe("[bunpro-fsrs] check timer: failed");
     });
 });
+
+describe("an item Bunpro schedules with its own FSRS", () => {
+    const text =
+        "(Bunpro schedules it with FSRS now; unbridge it from its page)";
+
+    it.each([
+        ["due in Anki, not on Bunpro", { isDue: true, next: NOW + D }],
+        ["due on Bunpro, not in Anki", { due: DAY0 + 3, next: NOW - H }],
+        ["new in Anki", { queue: 0, next: NOW + D }],
+        ["removed from reviews", { removed: true, next: null }],
+    ])("is only reported when %s", async (_, spec) => {
+        setup([{ gp: 500, fsrs: true, ...spec }]);
+        expect(texts(await t.full())).toBe(`Not synced: gp500 ${text}`);
+        expect(world().bunpro).toEqual([]);
+        expect(world().anki).toEqual([]);
+    });
+
+    it("queues nothing for answers given elsewhere", async () => {
+        setup([
+            { gp: 501, fsrs: true, studied: 12, counts: "10/1", next: NOW },
+        ]);
+        answeredElsewhere(501, 2, true);
+        expect(texts(await t.full())).toBe(`Not synced: gp501 ${text}`);
+        expect(await t.loadAnswers()).toEqual([]);
+        expect(world().anki).toEqual([]);
+    });
+
+    it("syncs again once the flag is gone, and reports a later switch", async () => {
+        setup([{ gp: 502, fsrs: true, isDue: true, next: NOW + D }]);
+        expect(texts(await t.quick())).toContain(`gp502 ${text}`);
+        expect(texts(await t.quick())).not.toContain("gp502");
+        review(502).fsrs = false;
+        expect(texts(await t.quick())).toContain("Made 1 item due");
+        expect(world().gm.get("syncWarned")).toEqual([]);
+        review(502).fsrs = true;
+        expect(texts(await t.quick())).toContain(`gp502 ${text}`);
+    });
+
+    it("isn't moved if it switched between the check and the move", async () => {
+        setup([{ gp: 503, due: DAY0 + 3, next: NOW - H }]);
+        atHydrate(2, () => {
+            review(503).fsrs = true;
+        });
+        expect(texts(await t.full())).toContain(
+            "gp503 (Bunpro schedules it with its own FSRS.)",
+        );
+        expect(world().bunpro).toEqual([]);
+    });
+});
+
+describe("a problem of a stub a quick check doesn't look at", () => {
+    /** Not found on Bunpro: one not due in Anki, beside one that is. */
+    const items = () => {
+        setup([
+            { gp: 510, due: DAY0 + 3, next: NOW + 3 * D },
+            { gp: 511, isDue: true, next: NOW - H },
+        ]);
+    };
+
+    it("stays told across quick checks", async () => {
+        items();
+        world().reviews.delete(510);
+        expect(texts(await t.syncDue({ full: true, quiet: true }))).toContain(
+            "gp510 (not found",
+        );
+        await t.quick();
+        expect(world().gm.get("syncWarned")).toEqual(["5100:removed"]);
+        expect(
+            texts(await t.syncDue({ full: true, quiet: true })),
+        ).not.toContain("gp510");
+    });
+
+    it("is dropped by the next check that looks at it, and told again", async () => {
+        items();
+        const back = { ...review(511) };
+        world().reviews.delete(511);
+        expect(texts(await t.quick())).toContain("gp511 (not found");
+        expect(texts(await t.quick())).not.toContain("gp511");
+        world().reviews.set(511, back);
+        await t.quick();
+        expect(world().gm.get("syncWarned")).toEqual([]);
+        world().reviews.delete(511);
+        expect(texts(await t.quick())).toContain("gp511 (not found");
+    });
+
+    it("is dropped by a check of everything once its stub is gone", async () => {
+        items();
+        world().gm.set("syncWarned", ["9990:removed"]);
+        await t.syncDue({ full: true, quiet: true });
+        expect(world().gm.get("syncWarned")).toEqual([]);
+    });
+});

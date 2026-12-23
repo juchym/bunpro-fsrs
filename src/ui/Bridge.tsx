@@ -47,6 +47,7 @@ type State =
     | { kind: "unlinked" }
     | { kind: "error"; message: string; open: boolean }
     | { kind: "not-in-reviews"; item: Item }
+    | { kind: "fsrs"; item: Item; review: ReviewState }
     | {
           kind: "bridged";
           item: Item;
@@ -69,18 +70,19 @@ type State =
     | { kind: "unbridging" };
 
 const differs = (a: ReviewState, b: ReviewState) =>
-    a.streak !== b.streak || a.nextReview !== b.nextReview;
+    a.streak !== b.streak || a.nextReview !== b.nextReview || a.fsrs !== b.fsrs;
 
 /** Whether a change on the page concerns the item shown (not while creating, or on an error). */
 function follows(state: State, change: PageChange): boolean {
     if (
         state.kind !== "ready" &&
         state.kind !== "bridged" &&
-        state.kind !== "not-in-reviews"
+        state.kind !== "not-in-reviews" &&
+        state.kind !== "fsrs"
     )
         return false;
     const reviewIds =
-        state.kind === "ready"
+        state.kind === "ready" || state.kind === "fsrs"
             ? [state.review.id]
             : state.kind === "bridged"
               ? [
@@ -203,6 +205,10 @@ export function Bridge({
                     show({ kind: "not-in-reviews", item });
                     return;
                 }
+                if (review.fsrs) {
+                    show({ kind: "fsrs", item, review });
+                    return;
+                }
                 const plan = planStub(
                     review,
                     config,
@@ -300,6 +306,15 @@ export function Bridge({
                     icon={LinkBroken}
                     label="Not in your reviews"
                     title="Not in your reviews: add it on Bunpro first"
+                    disabled
+                />
+            );
+        case "fsrs":
+            return (
+                <RowButton
+                    icon={LinkBroken}
+                    label="Scheduled by Bunpro's FSRS"
+                    title="Bunpro schedules this item with its own FSRS, so it can't be bridged"
                     disabled
                 />
             );
@@ -450,6 +465,12 @@ function Stats({
                 <p class="error">
                     This item has a new Bunpro review. The next sync updates the
                     stub.
+                </p>
+            )}
+            {review?.fsrs && (
+                <p class="error">
+                    Bunpro schedules this item with its own FSRS now, so the
+                    script no longer moves it. Unbridge it.
                 </p>
             )}
         </Panel>

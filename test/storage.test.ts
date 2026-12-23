@@ -199,6 +199,7 @@ describe("waiting answers", () => {
             updatedAt: 7,
             startedAt: 5,
             pendingMisses: 2,
+            fsrs: true,
         };
         await st.saveAnswer({
             reviewId: 10,
@@ -242,7 +243,12 @@ describe("waiting answers", () => {
                 reviewId: 10,
                 grade: 3,
                 at: 1,
-                review: { ...old, startedAt: null, pendingMisses: 0 },
+                review: {
+                    ...old,
+                    startedAt: null,
+                    pendingMisses: 0,
+                    fsrs: false,
+                },
             },
         ]);
     });
@@ -272,9 +278,35 @@ describe("waiting answers", () => {
                 reviewId: 10,
                 grade: 3,
                 at: 1,
-                review: { ...old, pendingMisses: 0 },
+                review: { ...old, pendingMisses: 0, fsrs: false },
             },
         ]);
+    });
+
+    it("read answers stored before the review had the FSRS flag", async () => {
+        const old = {
+            id: 10,
+            item: { type: "Vocab", id: 1 },
+            streak: 3,
+            nextReview: null,
+            timesStudied: 5,
+            accuracy: 80,
+            recurringMastered: false,
+            updatedAt: 7,
+            startedAt: null,
+            pendingMisses: 0,
+        };
+        await db.putEntry("answers", "answer:10:1", {
+            v: 1,
+            reviewId: 10,
+            grade: 3,
+            at: 1,
+            review: old,
+        });
+        expect((await st.loadAnswers())[0]?.review).toEqual({
+            ...old,
+            fsrs: false,
+        });
     });
 
     it("delete one answer, leaving the same review's others", async () => {

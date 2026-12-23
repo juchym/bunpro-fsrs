@@ -361,9 +361,12 @@ async function sync(
     const problems: Problem[] = [];
     const resetOnBunpro: number[] = [];
     let inStep = 0;
+    /** The review IDs this check speaks for: those asked about and those of the stubs it looks at. */
+    const looked = new Set(only);
     const tell = (notice: Notice) => report(notice.level, notice.text);
     for (const stub of stubs) {
         if (await waiting(stub)) continue;
+        looked.add(stub.reviewId);
         const { item } = stub;
         // One item failing (a Bunpro or Anki request) doesn't stop the others.
         try {
@@ -558,13 +561,15 @@ async function sync(
         shown.filter((p) => !failed.includes(p)),
     );
     // Only the current problems: a fixed one is reported again if it recurs.
-    // A check of some reviews only knows theirs (keys start with the review
-    // ID; NO_FIELD has none and stays): the others are kept as they were.
-    const others = only
-        ? reportedProblems
+    // A quick check or a check of some reviews only knows about those it
+    // looked at (keys start with the review ID; NO_FIELD has none and stays):
+    // the others are kept as they were, or a problem found by one kind of
+    // check would be told again after each of the other.
+    const others = counted
+        ? []
+        : reportedProblems
               .load()
-              .filter((key) => !only.includes(Number(key.split(":")[0])))
-        : [];
+              .filter((key) => !looked.has(Number(key.split(":")[0])));
     reportedProblems.save([...others, ...problems.map((p) => p.key)]);
     if (
         manual &&

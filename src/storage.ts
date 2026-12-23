@@ -102,6 +102,8 @@ const ReviewStateSchema = z.object({
     startedAt: z.optional(z.nullable(z.number())),
     // Likewise (readAnswer gives 0).
     pendingMisses: z.optional(z.number()),
+    // Likewise (readAnswer gives false).
+    fsrs: z.optional(z.boolean()),
 });
 
 /** Anki's grades: Again = 1, Good = 3. */
@@ -191,6 +193,7 @@ function readAnswer(raw: unknown): StoredAnswer | null {
                   ...review,
                   startedAt: review.startedAt ?? null,
                   pendingMisses: review.pendingMisses ?? 0,
+                  fsrs: review.fsrs ?? false,
               },
           }
         : answer;

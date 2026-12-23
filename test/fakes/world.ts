@@ -50,6 +50,8 @@ interface Review {
     removed?: boolean | undefined;
     /** is_recurring_mastered (Master+); absent → not sent. set_streak keeps it. */
     recurringMastered?: boolean | undefined;
+    /** is_fsrs: Bunpro schedules it with its own FSRS; always sent, false by default. */
+    fsrs?: boolean | undefined;
 }
 
 interface Stub {
@@ -503,6 +505,8 @@ export interface ItemSpec {
     removed?: boolean;
     /** Flagged for Master+. */
     recurringMastered?: boolean;
+    /** Scheduled by Bunpro's own FSRS. */
+    fsrs?: boolean;
     queue?: number;
     /** Default: new for queue 0, relearning for queue 1, else review. */
     cardType?: number;
@@ -540,6 +544,7 @@ export function setup(items: ItemSpec[]): void {
             misses: x.misses,
             removed: x.removed,
             recurringMastered: x.recurringMastered,
+            fsrs: x.fsrs,
         });
         const own = `${studied}/${Math.floor(studied * (1 - acc / 100) + 1e-9)}`;
         w.stubs.set(x.gp * 100, {
@@ -828,6 +833,7 @@ export function bunpro(
                         times_studied: r.studied,
                         accuracy: r.acc,
                         complete: !r.removed,
+                        is_fsrs: r.fsrs ?? false,
                         ...(r.recurringMastered
                             ? { is_recurring_mastered: true }
                             : {}),

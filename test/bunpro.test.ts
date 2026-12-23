@@ -222,6 +222,7 @@ describe("reviews", () => {
                 updatedAt: null,
                 startedAt: null,
                 pendingMisses: 0,
+                fsrs: false,
             },
         ]);
     });
@@ -508,5 +509,27 @@ describe("stages", () => {
         expect(stageDays(-1)).toBe(1);
         expect(stageDays(99)).toBe(730);
         expect(stageDays(NaN)).toBe(1);
+    });
+});
+
+describe("a review's is_fsrs", () => {
+    it.each([
+        ["missing", {}, false],
+        ["null", { is_fsrs: null }, false],
+        ["false", { is_fsrs: false }, false],
+        ["true", { is_fsrs: true }, true],
+    ])("%s", async (_, flag, fsrs) => {
+        const { ReviewRecord, readReview } = await items();
+        const record = ReviewRecord.parse({
+            id: "10",
+            attributes: {
+                reviewable_type: "GrammarPoint",
+                reviewable_id: 1,
+                streak: 5,
+                next_review: null,
+                ...flag,
+            },
+        });
+        expect(readReview(record)?.fsrs).toBe(fsrs);
     });
 });

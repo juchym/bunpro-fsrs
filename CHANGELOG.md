@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Items Bunpro schedules with its own FSRS are left to Bunpro: they can't be bridged, and a
+  bridged one that switches to it is no longer moved, removed or added back there; it is
+  reported once, so you can unbridge it.
+- A problem of an item due on Bunpro but not in Anki is told once, not again every minute.
 - Escape closes Settings, and keys typed there no longer trigger Bunpro's shortcuts (a digit
   typed during a review session could have graded a review).
 - Closing Settings opened from the status icon returns keyboard focus to the icon.

@@ -92,6 +92,24 @@ function notFoundProblem(stub: DetectInput["stub"]): Problem {
     };
 }
 
+/**
+ * Not an invariant: Bunpro schedules the review with its own FSRS, and we don't
+ * know what setting a stage does to it: never touch it. Keyed by the stub's
+ * review ID, as a new review isn't followed either.
+ */
+function fsrsProblem(
+    stub: DetectInput["stub"],
+    review: ReviewState,
+): Problem | null {
+    return review.fsrs
+        ? {
+              kind: "problem",
+              key: `${stub.reviewId}:fsrs`,
+              text: `${stub.name} (Bunpro schedules it with FSRS now; unbridge it from its page)`,
+          }
+        : null;
+}
+
 function contextOf(input: DetectInput, review: ReviewState): Context {
     const { stub, now, today } = input;
     const counts = countsOf(review);
@@ -266,6 +284,8 @@ export function detect(input: DetectInput): Plan {
     const newer = newerProblem(input.stub);
     if (newer) return newer;
     if (!review) return notFoundProblem(input.stub);
+    const fsrs = fsrsProblem(input.stub, review);
+    if (fsrs) return fsrs;
     if (input.removed) return removedFromReviews(input, review);
     const ctx = contextOf(input, review);
     const steps: Step[] = [];

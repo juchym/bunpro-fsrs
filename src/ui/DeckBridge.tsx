@@ -41,6 +41,8 @@ interface Summary {
     stubs: StubNote[];
     entries: StubEntry[];
     mastered: number;
+    /** Started items without a stub that Bunpro schedules with its own FSRS. */
+    fsrs: number;
 }
 
 type State =
@@ -123,6 +125,7 @@ export function DeckBridge({
             const entries: StubEntry[] = [];
             const stubs: StubNote[] = [];
             let started = 0;
+            let fsrs = 0;
             const now = Date.now();
             const rule = stageRule.load();
             // A deck can list an item twice (in two units): count it once.
@@ -137,6 +140,10 @@ export function DeckBridge({
                 if (!review) continue;
                 started++;
                 if (stub) continue;
+                if (review.fsrs) {
+                    fsrs++;
+                    continue;
+                }
                 entries.push({
                     item,
                     review,
@@ -161,6 +168,7 @@ export function DeckBridge({
                     stubs,
                     entries,
                     mastered: entries.filter((e) => e.plan.mastered).length,
+                    fsrs,
                 },
             });
         })().catch((error: unknown) => fail(String(error)));
@@ -406,6 +414,11 @@ function SummaryPanel({
             {s.mastered > 0 && (
                 <p class="hint">
                     {s.mastered} mastered: they come back in 730 days.
+                </p>
+            )}
+            {s.fsrs > 0 && (
+                <p class="hint">
+                    {s.fsrs} scheduled by Bunpro's own FSRS: not bridged.
                 </p>
             )}
             <p class="hint">

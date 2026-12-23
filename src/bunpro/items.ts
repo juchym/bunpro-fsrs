@@ -92,6 +92,11 @@ export interface ReviewState {
      * so above 0 the item is mid-wrap-up, finished or not.
      */
     pendingMisses: number;
+    /**
+     * `is_fsrs`: Bunpro schedules this review with its own FSRS, so the script
+     * leaves it alone. Per review, not an account setting.
+     */
+    fsrs: boolean;
 }
 
 /** A review record as Bunpro sends it (`data` of hydrate, `quiz_index`'s lists). */
@@ -109,6 +114,7 @@ export const ReviewRecord = z.object({
         updated_at: z.nullish(z.string()),
         started_studying_at: z.nullish(z.string()),
         review_misses: z.nullish(z.number()),
+        is_fsrs: z.nullish(z.boolean()),
     }),
 });
 
@@ -145,6 +151,7 @@ function readRecord(record: z.infer<typeof ReviewRecord>): ReviewState | null {
             ? Date.parse(a.started_studying_at)
             : null,
         pendingMisses: a.review_misses ?? 0,
+        fsrs: a.is_fsrs ?? false,
     };
 }
 
