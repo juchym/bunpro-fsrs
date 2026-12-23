@@ -17,12 +17,15 @@ const KINDS = {
     error: ["Error", CircleX],
 } as const;
 
-/** The time, with the date if it isn't today. */
+/** The date and time, two digits each, so that all are equally long. */
 function when(at: number): string {
-    const date = new Date(at);
-    const time = date.toLocaleTimeString(undefined, { timeStyle: "short" });
-    if (date.toDateString() === new Date().toDateString()) return time;
-    return `${date.toLocaleDateString(undefined, { dateStyle: "short" })} ${time}`;
+    return new Date(at).toLocaleString(undefined, {
+        day: "2-digit",
+        month: "2-digit",
+        year: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+    });
 }
 
 /** Sends the answers an entry says were ignored; what happens is logged. */

@@ -449,7 +449,7 @@ describe("the Log tab", () => {
         return notify;
     };
 
-    it("lists the newest first, with the date of those not from today", async () => {
+    it("lists the newest first, each with its date and time", async () => {
         const notify = await load();
         vi.setSystemTime(NOW - D);
         notify("error", "Yesterday's");
@@ -460,10 +460,13 @@ describe("the Log tab", () => {
         await viaIndicator();
         const rows = [...(settings()?.querySelectorAll("li") ?? [])];
         const time = (at: number) =>
-            new Date(at).toLocaleTimeString(undefined, { timeStyle: "short" });
-        const date = new Date(NOW - D).toLocaleDateString(undefined, {
-            dateStyle: "short",
-        });
+            new Date(at).toLocaleString(undefined, {
+                day: "2-digit",
+                month: "2-digit",
+                year: "2-digit",
+                hour: "2-digit",
+                minute: "2-digit",
+            });
         expect(
             rows.map((row) => [
                 row.querySelector("time")?.textContent,
@@ -474,7 +477,7 @@ describe("the Log tab", () => {
         ).toEqual([
             [time(NOW), "OK", "kind ok", "Latest"],
             [time(NOW), "Warning", "kind warn", "Today's"],
-            [`${date} ${time(NOW - D)}`, "Error", "kind error", "Yesterday's"],
+            [time(NOW - D), "Error", "kind error", "Yesterday's"],
         ]);
     });
 

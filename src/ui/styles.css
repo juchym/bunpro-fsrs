@@ -422,6 +422,7 @@ label.check input {
 }
 .notifications time {
     flex: none;
+    font-variant-numeric: tabular-nums;
     color: var(--fg3);
 }
 .notifications .text {
