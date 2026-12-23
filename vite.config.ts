@@ -35,6 +35,14 @@ export default defineConfig({
             },
         }),
     ],
+    build: {
+        // Of all comments, only the icons' licence notice (`/*!`) stays.
+        rolldownOptions: {
+            output: {
+                comments: { legal: true, annotation: false, jsdoc: false },
+            },
+        },
+    },
     resolve: {
         alias: {
             "@": resolve(import.meta.dirname, "src"),

@@ -2,7 +2,6 @@
  * "Bridge deck to Anki" on Bunpro deck pages: stubs for the deck's started
  * items, once; or unbridge the deck (delete its items' stubs).
  */
-import { Link, LinkBroken, LinkOff, type LucideIcon } from "lucide-preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import {
@@ -21,6 +20,7 @@ import { fetchReviewsFor, itemKey } from "@/bunpro/items";
 import { loadLink, onLinkChanged, stageRule } from "@/storage";
 
 import { openSettings } from "./dialog";
+import { type IconComponent, Link, LinkBroken, LinkOff } from "./icons";
 import {
     CLOSE_ANKI,
     Failed,
@@ -343,7 +343,7 @@ export function DeckBridge({
 }
 
 /** A disabled row button that shows its words too: the count matters. */
-function Progress({ icon, text }: { icon: LucideIcon; text: string }) {
+function Progress({ icon, text }: { icon: IconComponent; text: string }) {
     return (
         <RowButton icon={icon} label={text} disabled>
             <span>{text}</span>

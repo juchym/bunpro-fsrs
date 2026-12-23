@@ -1,5 +1,4 @@
 /** Settings → Log: every message the script told, newest first. */
-import { CircleAlert, CircleCheck, CircleX } from "lucide-preact";
 import { useEffect, useState } from "preact/hooks";
 
 import { recover } from "@/bridge/recover";
@@ -9,6 +8,8 @@ import {
     notificationLog,
     onNotificationsChanged,
 } from "@/storage";
+
+import { CircleAlert, CircleCheck, CircleX } from "./icons";
 
 /** Each kind's name and icon, as the status indicator's. */
 const KINDS = {

@@ -1,5 +1,4 @@
 /** The "Bridge to Anki" button on Bunpro item pages. */
-import { Link, LinkBroken, LinkOff } from "lucide-preact";
 import {
     useCallback,
     useEffect,
@@ -32,6 +31,7 @@ import { accountMismatch, intervalModifier } from "@/bunpro/account";
 import { MASTER_STAGE } from "@/bunpro/stages";
 import { loadLink, onLinkChanged, stageRule } from "@/storage";
 
+import { Link, LinkBroken, LinkOff } from "./icons";
 import {
     CLOSE_ANKI,
     Failed,

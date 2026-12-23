@@ -43,7 +43,7 @@ const started: { clear: () => void }[] = [];
 const realSetTimeout = globalThis.setTimeout;
 const realSetInterval = globalThis.setInterval;
 
-// The icon library is large: the first load, in a busy run, is slow.
+// The first load of everything it imports, in a busy run, is slow.
 beforeAll(async () => {
     await import("@/ui/Indicator");
 }, 60_000);

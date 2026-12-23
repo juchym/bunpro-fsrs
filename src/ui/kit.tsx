@@ -1,9 +1,10 @@
 /** Small pieces the panels and Settings share. */
-import { type LucideIcon, X } from "lucide-preact";
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 
 import { onNotificationsChanged, unreadCounts } from "@/storage";
+
+import { type IconComponent, X } from "./icons";
 
 /** The unread errors and warnings, kept current with every tab's. */
 export function useUnread() {
@@ -45,7 +46,7 @@ export function RowButton({
     children,
     ...props
 }: {
-    icon: LucideIcon;
+    icon: IconComponent;
     label: string;
     title?: string | undefined;
     class?: string;

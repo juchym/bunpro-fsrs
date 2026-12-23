@@ -3,14 +3,6 @@
  * dragged anywhere; a click slides out the actions beside it: Settings, and on
  * item and deck pages the bridge button and its panels.
  */
-import {
-    CircleAlert,
-    CircleCheck,
-    CircleX,
-    LoaderCircle,
-    Settings,
-    Unplug,
-} from "lucide-preact";
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
@@ -20,6 +12,14 @@ import { plural } from "@/util";
 
 import { openSettings } from "./dialog";
 import { besideStyle, useDraggable } from "./draggable";
+import {
+    CircleAlert,
+    CircleCheck,
+    CircleX,
+    LoaderCircle,
+    Settings,
+    Unplug,
+} from "./icons";
 import { type Mark, RowButton, type RowProps, useUnread } from "./kit";
 
 const isLinked = () => loadLink() !== null;
