@@ -149,6 +149,11 @@ const StoredAnswerSchema = z.object({
      */
     lesson: z.optional(LessonSchema),
     /**
+     * For a lesson's later answers: Bunpro counts one for all of them, so they
+     * aren't checked for repeats (forward.ts).
+     */
+    fromLesson: z.optional(z.boolean()),
+    /**
      * For the last answer of a group found by syncing: how many Bunpro
      * reviews it stands for, how many of those came from its history, and
      * how many weren't queued as their Experiments switch is off (if any).

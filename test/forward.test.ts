@@ -5,6 +5,7 @@ import { IDBObjectStore } from "fake-indexeddb";
 
 import {
     atHydrate,
+    countedByBunpro,
     D,
     DAY0,
     nextOf,
@@ -517,6 +518,320 @@ describe("forwarding", () => {
     });
 });
 
+describe("a repeated answer", () => {
+    /** The page's report of an answer a second time: Bunpro counted it once. */
+    const again = (gp: number) =>
+        t.reportAnswer({
+            reviewId: gp * 10,
+            correct: true,
+            at: NOW + 2000,
+            token: "u",
+        });
+    const good = (gp: number) =>
+        t.forwardAnswer({
+            reviewId: gp * 10,
+            correct: true,
+            at: NOW,
+            token: "t",
+        });
+    const written = () => world().anki.filter((a) => a.startsWith("counts"));
+    const ok = () =>
+        world()
+            .notices.filter((n) => n.kind === "ok")
+            .map((n) => n.text);
+    it("isn't sent, and only one console line says so", async () => {
+        setup([due(60)]);
+        good(60);
+        await t.settled();
+        world().notices.length = 0;
+        world().bunpro.length = 0;
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+        again(60);
+        await t.settled();
+        expect(answers()).toEqual(["answer 6000 3"]);
+        expect(written()).toEqual(["counts 6001 6/0"]);
+        expect(info).toHaveBeenCalledExactlyOnceWith(
+            "[bunpro-fsrs] gp60: Bunpro counted no new answer, so a repeated Good wasn't sent to Anki.",
+        );
+        expect(world().notices).toEqual([]);
+        expect(world().bunpro).toEqual([]);
+        expect(await t.loadAnswers()).toEqual([]);
+    });
+
+    it("leaves the answer before it to be followed and told once, when both wait", async () => {
+        setup([due(60)]);
+        world().ankiDown = true;
+        good(60);
+        again(60);
+        await t.settled();
+        world().ankiDown = false;
+        world().notices.length = 0;
+        await t.settled();
+        expect(answers()).toEqual(["answer 6000 3"]);
+        expect(written()).toEqual(["counts 6001 6/0"]);
+        expect(ok()).toEqual(["gp60: Good → review, 10 d · Bunpro stage 7"]);
+        expect(nextOf(60)).toBeGreaterThan(NOW);
+        expect(await t.loadAnswers()).toEqual([]);
+    });
+
+    it("isn't one when Bunpro counted both waiting Goods", async () => {
+        setup([due(60)]);
+        world().ankiDown = true;
+        good(60);
+        t.forwardAnswer({
+            reviewId: 600,
+            correct: true,
+            at: NOW + 2000,
+            token: "u",
+        });
+        await t.settled();
+        world().ankiDown = false;
+        await t.settled();
+        expect(answers()).toEqual(["answer 6000 3", "answer 6000 3"]);
+        expect(written().at(-1)).toBe("counts 6001 7/0");
+    });
+
+    it.each([
+        ["below", "8/0"],
+        ["above", "3/0"],
+    ])(
+        "sends a Good when Bunpro's count is %s the stub's",
+        async (_, counts) => {
+            setup([{ ...due(60), counts }]);
+            good(60);
+            await t.settled();
+            expect(answers()).toEqual(["answer 6000 3"]);
+        },
+    );
+
+    it("sends it when Bunpro's review can't be read", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        setup([due(60)]);
+        world().failPaths.set("/reviews/hydrate_reviewables", 500);
+        again(60);
+        await t.settled();
+        expect(answers()).toEqual(["answer 6000 3"]);
+        expect(await t.loadAnswers()).toEqual([]);
+        expect(warn).toHaveBeenCalledWith(
+            "[bunpro-fsrs] couldn't check for a repeat",
+            expect.anything(),
+        );
+    });
+
+    it("sends it when Bunpro's review isn't found", async () => {
+        setup([due(60)]);
+        world().reviews.delete(60);
+        again(60);
+        await t.settled();
+        expect(answers()).toEqual(["answer 6000 3"]);
+    });
+
+    it("sends a Good to a stub that names no item", async () => {
+        setup([due(60)]);
+        stub(60).type = "";
+        again(60);
+        await t.settled();
+        expect(answers()).toEqual(["answer 6000 3"]);
+    });
+
+    it("sends an Again though Bunpro's count hasn't moved", async () => {
+        setup([due(60)]);
+        t.forwardAnswer({ reviewId: 600, correct: false, at: NOW, token: "t" });
+        await t.settled();
+        expect(answers()).toEqual(["answer 6000 1"]);
+    });
+
+    it("is compared with the counts an earlier send left unwritten", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        setup([due(60)]);
+        world().before.updateNoteFields = () => {
+            throw new Error("collection is locked");
+        };
+        good(60);
+        await t.settled();
+        expect(written()).toEqual([]);
+        again(60);
+        await t.settled();
+        expect(answers()).toEqual(["answer 6000 3"]);
+        expect(written()).toEqual(["counts 6001 6/0"]);
+    });
+
+    describe("that is an Again", () => {
+        /** A miss on Bunpro's page: Bunpro holds it, then the page reports it. */
+        const miss = (gp: number, at = NOW) =>
+            t.forwardAnswer({
+                reviewId: gp * 10,
+                correct: false,
+                at,
+                token: `m${at}`,
+            });
+        /** The page's report of that miss a second time: Bunpro held it once. */
+        const missAgain = (gp: number) =>
+            t.reportAnswer({
+                reviewId: gp * 10,
+                correct: false,
+                at: NOW + 2000,
+                token: "u",
+            });
+        const quiet = () =>
+            vi.spyOn(console, "info").mockImplementation(() => {});
+        /** A card mid-relearning, with its Agains in Anki and Bunpro's misses. */
+        const relearning = (gp: number, misses: number, agains = 1) => {
+            setup([{ ...due(gp), queue: 1, misses }]);
+            for (let id = 1; id <= agains; id++)
+                world().reviewLog.push({ cardId: gp * 100, id, ease: 1 });
+        };
+
+        it("isn't sent, and only one console line says so", async () => {
+            setup([due(60)]);
+            miss(60);
+            await t.settled();
+            world().notices.length = 0;
+            world().bunpro.length = 0;
+            const info = quiet();
+            missAgain(60);
+            await t.settled();
+            expect(answers()).toEqual(["answer 6000 1"]);
+            expect(written()).toEqual(["counts 6001 5/0"]);
+            expect(info).toHaveBeenCalledExactlyOnceWith(
+                "[bunpro-fsrs] gp60: Bunpro counted no new answer, so a repeated Again wasn't sent to Anki.",
+            );
+            expect(world().notices).toEqual([]);
+            expect(world().bunpro).toEqual([]);
+            expect(await t.loadAnswers()).toEqual([]);
+        });
+
+        it("leaves the real Good to count one answer and one miss", async () => {
+            setup([due(60)]);
+            quiet();
+            miss(60);
+            await t.settled();
+            missAgain(60);
+            await t.settled();
+            t.forwardAnswer({
+                reviewId: 600,
+                correct: true,
+                at: NOW + 3000,
+                token: "g",
+            });
+            await t.settled();
+            expect(answers()).toEqual(["answer 6000 1", "answer 6000 3"]);
+            expect(written().at(-1)).toBe("counts 6001 6/1");
+        });
+
+        it("leaves the one before it to be followed and told once, when both wait", async () => {
+            setup([due(60)]);
+            quiet();
+            world().ankiDown = true;
+            miss(60);
+            missAgain(60);
+            await t.settled();
+            world().ankiDown = false;
+            world().notices.length = 0;
+            await t.settled();
+            expect(answers()).toEqual(["answer 6000 1"]);
+            expect(ok()).toEqual([
+                expect.stringMatching(/^gp60: Again → relearning/),
+            ]);
+            expect(await t.loadAnswers()).toEqual([]);
+        });
+
+        it("isn't one when Bunpro holds both misses", async () => {
+            setup([due(60)]);
+            miss(60);
+            await t.settled();
+            miss(60, NOW + 2000);
+            await t.settled();
+            expect(answers()).toEqual(["answer 6000 1", "answer 6000 1"]);
+        });
+
+        it("isn't one when Bunpro holds both waiting misses", async () => {
+            setup([due(60)]);
+            world().ankiDown = true;
+            miss(60);
+            miss(60, NOW + 2000);
+            await t.settled();
+            world().ankiDown = false;
+            await t.settled();
+            expect(answers()).toEqual(["answer 6000 1", "answer 6000 1"]);
+        });
+
+        it.each([
+            ["a review card", 2],
+            ["a learning card", 1],
+        ])("is sent to %s", async (_, cardType) => {
+            setup([{ ...due(60), queue: 1, cardType, misses: 1 }]);
+            world().reviewLog.push({ cardId: 6000, id: 1, ease: 1 });
+            missAgain(60);
+            await t.settled();
+            expect(answers()).toEqual(["answer 6000 1"]);
+        });
+
+        it("is sent when Bunpro holds no misses, as after a passed wrap-up", async () => {
+            relearning(60, 0);
+            missAgain(60);
+            await t.settled();
+            expect(answers()).toEqual(["answer 6000 1"]);
+        });
+
+        it("counts only the Agains since Bunpro started the review over", async () => {
+            relearning(60, 1);
+            review(60).started = 2;
+            missAgain(60);
+            await t.settled();
+            expect(answers()).toEqual(["answer 6000 1"]);
+        });
+
+        it.each([
+            [
+                "Bunpro's review can't be read",
+                () =>
+                    world().failPaths.set("/reviews/hydrate_reviewables", 500),
+            ],
+            [
+                "the review log can't be read",
+                () => {
+                    world().before.getReviewsOfCards = () => {
+                        delete world().before.getReviewsOfCards;
+                        throw new Error("collection is locked");
+                    };
+                },
+            ],
+        ])("is sent when %s", async (_, fail) => {
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+            relearning(60, 1);
+            fail();
+            missAgain(60);
+            await t.settled();
+            expect(answers()).toEqual(["answer 6000 1"]);
+            expect(warn).toHaveBeenCalledWith(
+                "[bunpro-fsrs] couldn't check for a repeat",
+                expect.anything(),
+            );
+        });
+
+        it("is sent when Bunpro's review isn't found", async () => {
+            relearning(60, 1);
+            world().reviews.delete(60);
+            missAgain(60);
+            await t.settled();
+            expect(answers()).toEqual(["answer 6000 1"]);
+        });
+
+        it("is sent when it is a lesson's", async () => {
+            relearning(60, 1);
+            await t.storeAnswer({
+                reviewId: 600,
+                grade: 1,
+                at: NOW,
+                fromLesson: true,
+            });
+            await t.settled();
+            expect(answers()).toEqual(["answer 6000 1"]);
+        });
+    });
+});
+
 describe("an answer to an item Bunpro schedules with its own FSRS", () => {
     it("reaches Anki, moving nothing on Bunpro and showing no error", async () => {
         setup([{ ...due(520), fsrs: true }]);
@@ -573,6 +888,7 @@ describe("waiting answers", () => {
             { reviewId: 720, correct: false, at: NOW + 1 },
             { reviewId: 710, correct: true, at: NOW },
         ]);
+        countedByBunpro(710);
         await t.settled();
         expect(answers()).toEqual(["answer 7100 3", "answer 7200 1"]);
         expect(world().gm.has("pendingAnswers")).toBe(false);
@@ -580,6 +896,7 @@ describe("waiting answers", () => {
         world().gm.set("pendingAnswers", [
             { reviewId: 710, correct: true, at: NOW + 5 },
         ]);
+        countedByBunpro(710);
         await t.settled();
         expect(answers()).toHaveLength(3);
         expect(world().gm.has("pendingAnswers")).toBe(false);
@@ -896,7 +1213,7 @@ describe("with syncing", () => {
                 studied: 6,
             },
         ]);
-        await t.saveAnswer({ reviewId: 810, grade: 3, at: NOW });
+        await t.storeAnswer({ reviewId: 810, grade: 3, at: NOW });
         await t.full();
         // Bunpro already counted it (6); it went to Anki once, as this browser's answer.
         expect(answers()).toEqual(["answer 8100 3"]);

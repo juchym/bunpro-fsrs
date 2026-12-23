@@ -40,6 +40,7 @@ function input(
     return {
         stub: {
             name: "Stub",
+            noteId: 1,
             reviewId: 10,
             counts: { studied: 4, misses: 1 },
             newer: false,
@@ -606,6 +607,26 @@ describe("a drop in answers", () => {
         expect(kinds(input({}, { ...reset, startedAt: null }))).toEqual([
             "counts",
             "inStep",
+        ]);
+    });
+    it.each<[string, number, string[]]>([
+        ["before", NOW - 2 * HOUR, ["counts", "inStep"]],
+        ["at the moment", NOW - HOUR, ["counts", "inStep"]],
+        ["after", NOW - HOUR + 1, ["bunproReset"]],
+    ])(
+        "is a reset only if Bunpro started the review over after the stub was made: %s",
+        (_, startedAt, expected) => {
+            const stub = { ...input().stub, noteId: NOW - HOUR };
+            expect(kinds(input({ stub }, { ...reset, startedAt }))).toEqual(
+                expected,
+            );
+        },
+    );
+    it("goes on with the rest of the plan when the stub was only ahead", () => {
+        const stub = { ...input().stub, noteId: NOW };
+        expect(kinds(input({ stub, dueInAnki: true }, reset))).toEqual([
+            "counts",
+            "ankiDue",
         ]);
     });
     it("isn't one when the answers only rose or stayed", () => {

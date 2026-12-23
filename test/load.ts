@@ -1,7 +1,12 @@
 /** Loads the script's modules afresh (a new page load), linked to the fake Anki. */
 import { vi } from "vitest";
 
-import { queueJustRead, world } from "./fakes/world";
+import {
+    countedByBunpro,
+    missedOnBunpro,
+    queueJustRead,
+    world,
+} from "./fakes/world";
 
 const LINK = {
     deckId: 1,
@@ -37,11 +42,34 @@ export async function load() {
     };
     /** Sends waiting answers, as each sync does first, and waits for them. */
     const settled = () => forward.afterAnswers(async () => {});
+    /** An answer on Bunpro's page: Bunpro counts it, then the page reports it. */
+    const forwardAnswer: typeof forward.forwardAnswer = (answer) => {
+        if (answer.correct) countedByBunpro(answer.reviewId);
+        else missedOnBunpro(answer.reviewId);
+        forward.forwardAnswer(answer);
+    };
+    /** An answer of the page's already waiting: Bunpro counted it too. */
+    const saveAnswer: typeof storage.saveAnswer = (answer) => {
+        const { grade, review, lesson, fromLesson } = answer;
+        if (!review && !lesson && !fromLesson) {
+            if (grade === 3) countedByBunpro(answer.reviewId);
+            else missedOnBunpro(answer.reviewId);
+        }
+        return storage.saveAnswer(answer);
+    };
     return {
         ...sync,
         ...forward,
+        forwardAnswer,
+        /**
+         * The page's report, or the answer it left waiting, alone: the test
+         * has set up what Bunpro counted.
+         */
+        reportAnswer: forward.forwardAnswer,
+        storeAnswer: storage.saveAnswer,
         ...inflight,
         ...storage,
+        saveAnswer,
         ...autoBridge,
         ...queue,
         full,

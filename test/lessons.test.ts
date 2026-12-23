@@ -103,9 +103,9 @@ describe("lesson quizzes", () => {
         };
         expect(t.lessonAnswers(10, lesson, false, NOW)).toEqual([
             { reviewId: 10, grade: 1, at: NOW - 3, lesson },
-            { reviewId: 10, grade: 1, at: NOW - 2 },
-            { reviewId: 10, grade: 1, at: NOW - 1 },
-            { reviewId: 10, grade: 1, at: NOW },
+            { reviewId: 10, grade: 1, at: NOW - 2, fromLesson: true },
+            { reviewId: 10, grade: 1, at: NOW - 1, fromLesson: true },
+            { reviewId: 10, grade: 1, at: NOW, fromLesson: true },
         ]);
         expect(
             t
@@ -116,6 +116,17 @@ describe("lesson quizzes", () => {
 });
 
 describe("bridging a new lesson", () => {
+    // Anki takes the write-up's Again, then refuses: the retry has no lesson to go by.
+    it("sends the lesson's Good on a retry, though Bunpro counts one answer for the lesson", async () => {
+        newLesson(94);
+        world().answersLeft = 1;
+        await answer(94, true);
+        expect(answers()).toEqual(["answer 9400 1"]);
+        world().answersLeft = Infinity;
+        await t.settled();
+        expect(answers()).toEqual(["answer 9400 1", "answer 9400 3"]);
+    });
+
     it("adds a stub, answers the write-up, misses and lesson, then parks it", async () => {
         newLesson(95);
         await answer(95, true, 2);

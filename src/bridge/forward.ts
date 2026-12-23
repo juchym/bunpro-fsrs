@@ -20,16 +20,18 @@
 import { AnkiError } from "@/anki/connect";
 import {
     answerStub,
+    answersSince,
     blockedBy,
     countsOf,
     findStubByReviewId,
     openMisses,
+    reviewRows,
     type Stub,
     writeCounts,
 } from "@/anki/stubs";
 import { pausedForAccount } from "@/bunpro/account";
 import type { BunproAnswer } from "@/bunpro/answers";
-import type { ReviewState } from "@/bunpro/items";
+import { fetchReviewsFor, type ReviewState } from "@/bunpro/items";
 
 import { QueueStorageError } from "@/queueDb";
 import { markSynced, tracked } from "@/status";
@@ -145,6 +147,8 @@ interface Run {
     grades: (1 | 3)[];
     /** The notices of the answers Anki took before the last, not told yet. */
     lines: { text: string; failed: boolean }[];
+    /** The answer of the last of those lines, and what it was called. */
+    untold?: { stored: StoredAnswer; label: string };
     /** The lesson, once its stub was made. */
     lesson?: Lesson;
     /** Bunpro's state when the stub was made: the counts of the lesson's answers. */
@@ -229,6 +233,51 @@ function warnOnce(stored: StoredAnswer, text: string): void {
     notify("warn", text);
 }
 
+/**
+ * Whether this live answer repeats one already sent: Bunpro's page can report
+ * an answer twice. Not asked for an answer that came with Bunpro's state, or a
+ * lesson's. An Again is only checked on a relearning card: a review card has no
+ * open attempt, and a learning card's Agains include the lesson's write-up,
+ * which Bunpro doesn't count as a miss. A failed read doesn't hold up the
+ * answer.
+ */
+async function isRepeat(stub: Stub, stored: StoredAnswer): Promise<boolean> {
+    const { grade, review, lesson, fromLesson } = stored;
+    if (review || lesson || fromLesson || !stub.item) return false;
+    if (grade === 3 ? !stub.counts : stub.cardType !== 3) return false;
+    try {
+        const reviews = await fetchReviewsFor([stub.item]);
+        const now = reviews.find((r) => r.id === stored.reviewId);
+        if (!now) return false;
+        return grade === 3
+            ? isCounted(stub, now)
+            : await hasEveryMiss(stub, now);
+    } catch (error) {
+        console.warn("[bunpro-fsrs] couldn't check for a repeat", error);
+        return false;
+    }
+}
+
+/**
+ * Bunpro counts a correct answer before the page reports it, so a new one
+ * leaves its count unlike the stub's.
+ */
+function isCounted(stub: Stub, now: ReviewState): boolean {
+    return now.timesStudied === stub.counts?.studied;
+}
+
+/**
+ * Whether Anki has an Again for each miss Bunpro holds for the open attempt.
+ * With none held (the wrap-up was passed before a waiting Again was sent) there
+ * is no telling.
+ */
+async function hasEveryMiss(stub: Stub, now: ReviewState): Promise<boolean> {
+    if (now.pendingMisses === 0) return false;
+    // A reset on Bunpro clears its misses, but Anki's earlier Agains stay.
+    const rows = await reviewRows(stub.cardId);
+    return now.pendingMisses <= answersSince(rows, now.startedAt ?? 0).open;
+}
+
 /** Sends one waiting answer to its stub. */
 async function forward(
     stored: StoredAnswer,
@@ -269,6 +318,19 @@ async function forward(
         }
         // An earlier send of this answer may have reached Anki after all.
         if (!(await recoverSending(stub, answerKey(stored)))) {
+            // After recoverSending: the stub's counts include an earlier send.
+            if (await isRepeat(stub, stored)) {
+                console.info(
+                    `[bunpro-fsrs] ${stub.name}: Bunpro counted no new answer, so a repeated ${label} wasn't sent to Anki.`,
+                );
+                // It was to end the run: the answer before it does instead.
+                if (last && run.untold) {
+                    run.lines.pop();
+                    const { stored: sent, label } = run.untold;
+                    await tell(stub, sent, run, label);
+                }
+                return "done";
+            }
             const answer: Answer = {
                 kind: "answer",
                 ...stored,
@@ -303,7 +365,10 @@ async function forward(
         run.grades.push(stored.grade);
         // Read now, while the card is as this answer left it.
         if (last) await tell(stub, stored, run, sent);
-        else run.lines.push(await lineOf(stub, sent));
+        else {
+            run.lines.push(await lineOf(stub, sent));
+            run.untold = { stored, label: sent };
+        }
         return "done";
     } catch (error) {
         // Every flush meets the same problem until it's solved: told once.
@@ -445,8 +510,9 @@ async function liveCounts(stub: Stub, grade: 1 | 3): Promise<Stub["counts"]> {
  *
  * - `onTaken`: called as soon as Anki has taken the answer.
  * - Bunpro's `review`, if known: its counts are exact. Otherwise the stub's
- *   counts follow Bunpro's own counting (see liveCounts), so they are never
- *   ahead of Bunpro's: syncing would take that for a reset on Bunpro.
+ *   counts follow Bunpro's own counting (see liveCounts), so that they don't
+ *   get ahead of Bunpro's: after a reset on Bunpro, syncing would take that
+ *   for another.
  */
 async function applyToStub(
     stub: Stub,

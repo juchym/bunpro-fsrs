@@ -18,6 +18,7 @@ export interface DetectInput {
     stub: Pick<
         Stub,
         | "name"
+        | "noteId"
         | "reviewId"
         | "counts"
         | "newer"
@@ -139,14 +140,25 @@ function contextOf(input: DetectInput, review: ReviewState): Context {
 /**
  * Invariant 3: every answer counted on Bunpro has reached Anki. Finds the
  * answers given elsewhere (handle.ts queues them for Anki), or a reset there.
- * Ends the plan if Bunpro's count of answers dropped or rose.
+ * Ends the plan for a reset, or if Bunpro's count of answers rose.
  */
-function answersCounted({ known, counts, review }: Context): Step[] | null {
+function answersCounted({
+    stub,
+    known,
+    counts,
+    review,
+}: Context): Step[] | null {
     const answered = known ? counts.studied - known.studied : 0;
-    // Fewer answers than the stub recorded: reset (or mastered) on Bunpro,
-    // which sets `startedAt`. Without it (not expected) it's taken for
-    // nothing special: the counts are adopted by the caller.
-    if (known && answered < 0 && review.startedAt !== null)
+    // Fewer answers than the stub recorded, and Bunpro started the review over
+    // since the stub was made (its note ID is that time): reset (or mastered)
+    // there, which sets `startedAt`. Otherwise the stub was only ahead: the
+    // caller adopts Bunpro's counts.
+    if (
+        known &&
+        answered < 0 &&
+        review.startedAt !== null &&
+        review.startedAt > stub.noteId
+    )
         // The next check looks at due status.
         return [{ kind: "bunproReset", review, startedAt: review.startedAt }];
     if (known && answered > 0)

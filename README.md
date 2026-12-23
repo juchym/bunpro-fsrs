@@ -72,6 +72,8 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
   A reset on Bunpro doesn't reset
   it in Anki: Anki keeps its schedule and Bunpro follows it at the next sync. Answers
   given on Bunpro after the reset still reach Anki, and the reset is reported once.
+  (A lower answer count on Bunpro without a reset since the item was bridged is just
+  recorded.)
 - **To stop studying a bridged item, unbridge it:** removing it from reviews on Bunpro is
   undone. The script adds it back (at once if you removed it in this browser, else at
   the next full check), due now or at the stage Anki's interval gives, and says so, as

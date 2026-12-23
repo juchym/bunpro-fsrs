@@ -61,7 +61,8 @@ export function takeLesson(reviewId: number): Lesson | undefined {
  * The answers a lesson answer stands for, in order: the write-up's Again, an
  * Again for each quiz miss, then the answer Bunpro recorded. `at` is the
  * recorded answer's; the others are a millisecond apart just before it, so they
- * sort first and in order. The first carries the lesson.
+ * sort first and in order. The first carries the lesson; the others say
+ * they're part of one.
  */
 export function lessonAnswers(
     reviewId: number,
@@ -78,7 +79,7 @@ export function lessonAnswers(
         reviewId,
         grade,
         at: at - (grades.length - 1 - i),
-        ...(i === 0 ? { lesson } : {}),
+        ...(i === 0 ? { lesson } : { fromLesson: true }),
     }));
 }
 

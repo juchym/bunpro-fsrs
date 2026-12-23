@@ -69,8 +69,9 @@ export interface FoundAnswers {
 }
 
 /**
- * Event 4: Bunpro's counts are below the stub's, so the item was reset (or
- * mastered) there, and `review.startedAt` says when. Every answer Bunpro
+ * Event 4: Bunpro's counts are below the stub's and it started the review over
+ * after the stub was made, so the item was reset (or mastered) there, and
+ * `review.startedAt` says when. Every answer Bunpro
  * counted since is an answer, except those Anki heard live.
  */
 export interface BunproReset {

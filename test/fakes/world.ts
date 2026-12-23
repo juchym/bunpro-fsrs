@@ -378,6 +378,25 @@ export const world = () => globalThis.__world;
 export const queueJustRead = () => world().gm.set("queueLastRead", Date.now());
 
 /**
+ * Bunpro counts a correct answer given in this browser before its page reports
+ * it (a miss only with its wrap-up), and passing the wrap-up clears the misses
+ * it held.
+ */
+export function countedByBunpro(reviewId: number): void {
+    for (const r of world().reviews.values())
+        if (r.id === reviewId) {
+            r.studied++;
+            if (r.misses !== undefined) r.misses = 0;
+        }
+}
+
+/** Bunpro holds a miss given in this browser (review_misses) before its page reports it. */
+export function missedOnBunpro(reviewId: number): void {
+    for (const r of world().reviews.values())
+        if (r.id === reviewId) r.misses = (r.misses ?? 0) + 1;
+}
+
+/**
  * An answer given elsewhere to the review of `gp`, `hoursAgo` hours before
  * now (a miss is one entry with its wrap-up, as Bunpro lists it). `session`
  * is Bunpro's session of it; by default each hour is a session of its own.

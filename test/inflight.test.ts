@@ -106,7 +106,7 @@ describe("syncing while an answer is in flight", () => {
         answeredOnBunpro();
         await t.markInflight("a", 230);
         await t.full();
-        t.forwardAnswer({ reviewId: 230, correct: true, at: NOW, token: "a" });
+        t.reportAnswer({ reviewId: 230, correct: true, at: NOW, token: "a" });
         await t.settled();
         expect(answers()).toEqual(["answer 2300 3"]);
         expect(await tokens()).toEqual([]);
@@ -188,7 +188,7 @@ describe("syncing while an answer is in flight", () => {
         answeredOnBunpro();
         await t.markInflight("a", 230);
         await t.markInflight("b", 230);
-        t.forwardAnswer({ reviewId: 230, correct: true, at: NOW, token: "a" });
+        t.reportAnswer({ reviewId: 230, correct: true, at: NOW, token: "a" });
         await t.settled();
         expect(await tokens()).toEqual(["b"]);
         world().anki.length = 0;

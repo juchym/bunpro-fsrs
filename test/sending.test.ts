@@ -14,6 +14,7 @@ import {
     setup,
     stub,
     world,
+    countedByBunpro,
 } from "./fakes/world";
 import { load, texts } from "./load";
 
@@ -210,6 +211,7 @@ describe("a send that is cut short", () => {
             answerKey: `answer:170:${NOW - 5000}`,
         });
         logged(1700, NOW - 4000);
+        countedByBunpro(170); // the old send's answer
         await t.settled();
         // The old send's counts are the base for this one.
         expect(answers()).toEqual(["answer 1700 3"]);

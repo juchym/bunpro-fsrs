@@ -1962,7 +1962,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 next: NOW + 3 * D,
             },
         ]);
-        await t.saveAnswer({ reviewId: 240, grade: 3, at: NOW });
+        await t.storeAnswer({ reviewId: 240, grade: 3, at: NOW });
         world().refuse.add(2400); // open in Anki's reviewer: it stays waiting
         await t.full();
         expect(answers()).toEqual([]);
@@ -2277,6 +2277,41 @@ describe("an item reset on Bunpro", () => {
         review(108).updated = SETTLED; // following Anki touched it
         expect(reported(await auto())).toBe(true);
         expect(reported(await auto())).toBe(false);
+    });
+});
+
+describe("a stub ahead of Bunpro", () => {
+    /** Stub at 38, Bunpro at 37; the stub made after Bunpro started the review. */
+    const ahead = (gp: number, started: number) => {
+        setup([
+            {
+                gp,
+                studied: 37,
+                acc: 100,
+                counts: "38/0",
+                started,
+                streak: 7, // in step, so nothing else is to be done
+                due: DAY0 + 3,
+                next: NOW + 3 * D,
+            },
+        ]);
+        stub(gp).note = NOW - 12 * D;
+        t.saveExperiments({ ...t.loadExperiments(), older: true });
+    };
+
+    it("only has Bunpro's counts recorded, with nothing sent or told", async () => {
+        ahead(120, NOW - 150 * D);
+        world().gm.set("syncLastFull", 0);
+        await t.syncDue();
+        expect(world().anki).toEqual([`counts ${NOW - 12 * D} 37/0`]);
+        expect(await t.loadAnswers()).toEqual([]);
+        expect(world().notices).toEqual([]);
+    });
+
+    it("is a reset when Bunpro started the review after the stub was made", async () => {
+        ahead(121, NOW - D);
+        const out = await t.full();
+        expect(texts(out)).toContain("gp121: reset on Bunpro.");
     });
 });
 
