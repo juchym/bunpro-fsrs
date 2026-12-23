@@ -19,6 +19,7 @@ import {
 } from "vitest";
 
 import { DAY0, resetWorld, setup, world } from "./fakes/world";
+import { viWaitFor } from "./waitFor";
 
 const NOW = new Date(2026, 11, 13, 10, 0).getTime();
 const LINK = {
@@ -195,6 +196,14 @@ describe("shadow roots", () => {
 });
 
 describe("the Settings dialog", () => {
+    // Closed, as an open one keeps its listeners on the window.
+    afterEach(() =>
+        document
+            .getElementById("bunpro-fsrs-settings")
+            ?.shadowRoot?.querySelector("dialog")
+            ?.close(),
+    );
+
     it("opens once, and again after closing", async () => {
         const { openSettings } = await import("@/ui/dialog");
         openSettings();
@@ -217,6 +226,60 @@ describe("the Settings dialog", () => {
         expect(document.getElementById("bunpro-fsrs-settings")).toBeNull();
         openSettings();
         expect(document.getElementById("bunpro-fsrs-settings")).not.toBeNull();
+    });
+
+    it("keeps keys from Bunpro's shortcuts while open", async () => {
+        const { openSettings } = await import("@/ui/dialog");
+        const shortcut = vi.fn((event: Event) => event.preventDefault());
+        const types = ["keydown", "keypress", "keyup"];
+        for (const type of types) document.addEventListener(type, shortcut);
+        const press = (target: Element) =>
+            types.map((type) =>
+                target.dispatchEvent(
+                    new KeyboardEvent(type, {
+                        key: "Escape",
+                        bubbles: true,
+                        cancelable: true,
+                        composed: true,
+                    }),
+                ),
+            );
+        openSettings();
+        const close = await inside("bunpro-fsrs-settings").findByRole(
+            "button",
+            { name: "Close" },
+        );
+        // Not cancelled, so the browser closes the dialog on Escape.
+        expect(press(close)).toEqual([true, true, true]);
+        expect(press(document.body)).toEqual([true, true, true]);
+        expect(shortcut).not.toHaveBeenCalled();
+        close.click();
+        expect(press(document.body)).toEqual([false, false, false]);
+        expect(shortcut).toHaveBeenCalledTimes(3);
+        for (const type of types) document.removeEventListener(type, shortcut);
+    });
+
+    it("calls back once after closing, only the caller who opened it", async () => {
+        const { openSettings } = await import("@/ui/dialog");
+        const first = vi.fn(() =>
+            document.getElementById("bunpro-fsrs-settings"),
+        );
+        const second = vi.fn();
+        openSettings("general", first);
+        openSettings("general", second);
+        expect(first).not.toHaveBeenCalled();
+        const close = () =>
+            inside("bunpro-fsrs-settings").findByRole("button", {
+                name: "Close",
+            });
+        (await close()).click();
+        expect(first).toHaveBeenCalledTimes(1);
+        // The dialog is gone by then.
+        expect(first).toHaveReturnedWith(null);
+        openSettings("general", second);
+        (await close()).click();
+        expect(first).toHaveBeenCalledTimes(1);
+        expect(second).toHaveBeenCalledTimes(1);
     });
 
     /** Opens Settings as a box from 100 to 300 each way, and returns it. */
@@ -312,7 +375,7 @@ describe("bridge buttons on item and deck pages", () => {
         for (const path of ["/decks/my_decks", "/dashboard"]) {
             history.pushState(null, "", path);
             vi.advanceTimersByTime(500);
-            await vi.waitFor(() =>
+            await viWaitFor(() =>
                 expect(
                     panel().queryByRole("button", { name: /Bridge|In Anki/ }),
                 ).toBeNull(),
@@ -415,7 +478,7 @@ describe("start-up", () => {
 
     it("queues the misses the review page lists", async () => {
         await pageListsMiss(true);
-        await vi.waitFor(() => expect(world().anki).toContain("answer 7000 1"));
+        await viWaitFor(() => expect(world().anki).toContain("answer 7000 1"));
         // The task may still be finishing: let it end before the world is reset.
         const { afterAnswers } = await import("@/bridge/forward");
         await afterAnswers(async () => {});
@@ -599,8 +662,9 @@ describe("start-up", () => {
                 }),
             }),
         );
-        // Long enough for the check to have run.
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        // The event started the check at once, if at all: wait for it.
+        const { syncsSettled } = await import("@/bridge/syncDue");
+        await syncsSettled();
         Reflect.deleteProperty(document, "readyState");
         const { afterAnswers } = await import("@/bridge/forward");
         await afterAnswers(async () => {});

@@ -29,7 +29,24 @@ function closeOnOutsideClick(dialog: HTMLDialogElement): void {
     });
 }
 
-export function openSettings(tab: SettingsTab = "general"): void {
+const KEY_EVENTS = ["keydown", "keypress", "keyup"];
+
+/**
+ * Keeps keys from Bunpro's shortcuts, which take our fields for plain page (they
+ * are in a shadow root), so a digit typed there could grade a review. Its
+ * Escape shortcut also cancels the event, and with it the browser's closing of
+ * the dialog. On `window`, as the focus can be on <body> with the dialog open.
+ */
+const keepFromBunpro = (event: Event) => event.stopPropagation();
+
+/**
+ * `onClosed` is for a caller whose focused element is gone by then, so the
+ * browser can't give the focus back.
+ */
+export function openSettings(
+    tab: SettingsTab = "general",
+    onClosed?: () => void,
+): void {
     if (open) return;
     open = true;
 
@@ -40,8 +57,13 @@ export function openSettings(tab: SettingsTab = "general"): void {
         render(null, dialog);
         host.remove();
         open = false;
+        for (const type of KEY_EVENTS)
+            window.removeEventListener(type, keepFromBunpro, true);
+        onClosed?.();
     };
     dialog.addEventListener("close", close);
+    for (const type of KEY_EVENTS)
+        window.addEventListener(type, keepFromBunpro, true);
     closeOnOutsideClick(dialog);
     render(<Settings tab={tab} onClose={() => dialog.close()} />, dialog);
     dialog.showModal();

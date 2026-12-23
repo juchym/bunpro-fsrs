@@ -19,6 +19,7 @@ import {
 
 import { setFromOtherTab } from "./fakes/gm";
 import { D, resetWorld, review, setup, world } from "./fakes/world";
+import { viWaitFor } from "./waitFor";
 
 // The real notify (the other tests mock it and read what was told).
 vi.unmock("@/ui/notice");
@@ -563,6 +564,30 @@ const placed = () => {
 };
 const saved = () => world().gm.get("indicatorPosition");
 
+describe("closing Settings", () => {
+    const close = async () => {
+        await click(inSettings().getByRole("button", { name: "Close" }));
+        expect(settings()).toBeUndefined();
+    };
+
+    it("puts the focus back on the indicator it was opened from", async () => {
+        await start();
+        await viaIndicator();
+        expect(root().activeElement).not.toBe(button());
+        await close();
+        expect(root().activeElement).toBe(button());
+    });
+
+    it("leaves the focus alone when it was opened otherwise", async () => {
+        await start();
+        const { openSettings } = await import("@/ui/dialog");
+        openSettings();
+        await settle();
+        await close();
+        expect(root().activeElement).toBeNull();
+    });
+});
+
 describe("dragging the indicator", () => {
     it("takes a press that moves under 5px as a click", async () => {
         await startDraggable();
@@ -714,7 +739,7 @@ function seed(path: string, stubbed = true) {
     history.replaceState(null, "", path);
 }
 const ITEM = "/grammar_points/s1";
-const waitForAction = (name: string) => vi.waitFor(() => action(name));
+const waitForAction = (name: string) => viWaitFor(() => action(name));
 const badge = () => root().querySelector(".badge");
 const panel = () => actions().querySelector(".panel");
 /** Opens the row and the bridged item's panel. */
@@ -749,7 +774,7 @@ describe("the actions beside the indicator", () => {
     it("have the bridge button on an item page, and a badge once bridged", async () => {
         await startOn(ITEM);
         await waitForAction("In Anki ✓");
-        await vi.waitFor(() => expect(badge()).not.toBeNull());
+        await viWaitFor(() => expect(badge()).not.toBeNull());
         expect(isOut()).toBe(false);
         await click(button());
         expect(actionNames()).toEqual(["Settings", "In Anki ✓"]);
@@ -881,7 +906,7 @@ describe("the actions beside the indicator", () => {
         await click(button());
         action("Bridge deck to Anki").click();
         await escape();
-        await vi.waitFor(() =>
+        await viWaitFor(() =>
             expect(action("Bridge deck to Anki").hasAttribute("disabled")).toBe(
                 false,
             ),
@@ -912,7 +937,7 @@ describe("the actions beside the indicator", () => {
     it("show a red dot for an item that failed to load, until Try again succeeds", async () => {
         world().failPaths.set("/reviews/hydrate_reviewables", 503);
         await startOn(ITEM);
-        await vi.waitFor(() =>
+        await viWaitFor(() =>
             expect(badge()?.getAttribute("class")).toBe("badge error"),
         );
         expect(isOut()).toBe(false);
@@ -930,7 +955,7 @@ describe("the actions beside the indicator", () => {
         await click(action("Bridge error"));
         world().failPaths.clear();
         await click(action("Try again"));
-        await vi.waitFor(() =>
+        await viWaitFor(() =>
             expect(badge()?.getAttribute("class")).toBe("badge bridged"),
         );
     });
@@ -941,7 +966,7 @@ describe("the actions beside the indicator", () => {
         await click(button());
         expect(badge()).toBeNull();
         await click(action("Bridge deck to Anki"));
-        await vi.waitFor(() =>
+        await viWaitFor(() =>
             expect(badge()?.getAttribute("class")).toBe("badge error"),
         );
         expect(panel()?.textContent).toContain("500");
@@ -952,17 +977,17 @@ describe("the actions beside the indicator", () => {
         world().failPaths.clear();
         await click(action("Bridge error"));
         await click(action("Try again"));
-        await vi.waitFor(() =>
+        await viWaitFor(() =>
             expect(panel()?.textContent).toContain("Nothing to bridge"),
         );
-        await vi.waitFor(() => expect(badge()).toBeNull());
+        await viWaitFor(() => expect(badge()).toBeNull());
 
         world().failPaths.set("/decks/N5", 500);
         await click(action("Close"));
         await click(action("Bridge deck to Anki"));
-        await vi.waitFor(() => expect(badge()).not.toBeNull());
+        await viWaitFor(() => expect(badge()).not.toBeNull());
         await go("/dashboard");
-        await vi.waitFor(() => expect(badge()).toBeNull());
+        await viWaitFor(() => expect(badge()).toBeNull());
     });
 
     it.each([ITEM, "/decks/N5/jlpt-n5"])(
@@ -993,7 +1018,7 @@ describe("the actions beside the indicator", () => {
         await click(action("Unbridge…"));
         await click(action("Delete stub"));
         await waitForAction("Bridge to Anki");
-        await vi.waitFor(() => expect(badge()).toBeNull());
+        await viWaitFor(() => expect(badge()).toBeNull());
     });
 
     it("follow the page: another one puts them away, closes the panel and changes the button", async () => {
@@ -1005,7 +1030,7 @@ describe("the actions beside the indicator", () => {
         expect(isOut()).toBe(false);
         expect(panel()).toBeNull();
         expect(actionNames()).toEqual(["Settings", "Bridge deck to Anki"]);
-        await vi.waitFor(() => expect(badge()).toBeNull());
+        await viWaitFor(() => expect(badge()).toBeNull());
 
         await click(button());
         await go("/decks/my_decks");
@@ -1079,16 +1104,14 @@ describe("syncing's reports", () => {
         await start();
         const { syncDue } = await import("@/bridge/syncDue");
         const run = syncDue();
-        await vi.waitFor(() => expect(state()).toBe("indicator syncing"));
+        await viWaitFor(() => expect(state()).toBe("indicator syncing"));
         await run;
-        await vi.waitFor(() => expect(state()).toBe("indicator synced"), {
-            timeout: 2000,
-        });
+        await viWaitFor(() => expect(state()).toBe("indicator synced"));
         expect(label()).toMatch(/^Synced with Anki at /);
 
         const { flushPending } = await import("@/bridge/forward");
         const flush = flushPending();
-        await vi.waitFor(() => expect(state()).toBe("indicator syncing"));
+        await viWaitFor(() => expect(state()).toBe("indicator syncing"));
         await flush;
     });
 

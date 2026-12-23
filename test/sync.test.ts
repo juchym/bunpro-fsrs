@@ -31,6 +31,7 @@ import {
 import { checkLine } from "@/bridge/checkLine";
 
 import { load, texts } from "./load";
+import { viWaitFor } from "./waitFor";
 
 let t: Awaited<ReturnType<typeof load>>;
 const NOW = new Date(2026, 11, 13, 10, 0).getTime();
@@ -2776,7 +2777,7 @@ describe("runs", () => {
             review(53).streak = 5;
             review(53).next = NOW + D;
             trigger();
-            await vi.waitFor(() => expect(review(53).streak).toBe(4));
+            await viWaitFor(() => expect(review(53).streak).toBe(4));
             // Let the run finish: a run still going makes the next one skip.
             await t.settled();
         };

@@ -168,7 +168,11 @@ export function Indicator({ page }: { page: Page }) {
                     label="Settings"
                     onClick={() => {
                         setOpen(false);
-                        openSettings(count > 0 ? "notifications" : "general");
+                        // This button is hidden by then, so the focus would be lost.
+                        openSettings(
+                            count > 0 ? "notifications" : "general",
+                            () => indicatorRef.current?.focus(),
+                        );
                     }}
                 >
                     {count > 0 && <span class="count">{count}</span>}

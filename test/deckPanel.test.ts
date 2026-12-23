@@ -13,6 +13,7 @@ import {
 } from "vitest";
 
 import { resetWorld, review, setup, world } from "./fakes/world";
+import { viWaitFor } from "./waitFor";
 
 const NOW = new Date(2026, 11, 13, 10, 0).getTime();
 const D = 86400e3;
@@ -223,7 +224,7 @@ describe("bridging a deck", () => {
         await click("Bridge 2 items");
         expect(settings.opened).toBe(1);
         await click("Close");
-        await vi.waitFor(() => expect(screen.queryByRole("button")).toBeNull());
+        await viWaitFor(() => expect(screen.queryByRole("button")).toBeNull());
     });
 
     it("opens Settings if unlinked since the button showed", async () => {
@@ -239,7 +240,7 @@ describe("bridging a deck", () => {
         await click("Bridge deck to Anki");
         await button("Bridge 2 items");
         storage.saveLink(LINK);
-        await vi.waitFor(() =>
+        await viWaitFor(() =>
             expect(screen.getAllByRole("button")).toHaveLength(1),
         );
     });

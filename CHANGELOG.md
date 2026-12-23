@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Escape closes Settings, and keys typed there no longer trigger Bunpro's shortcuts (a digit
+  typed during a review session could have graded a review).
+- Closing Settings opened from the status icon returns keyboard focus to the icon.
 - The script's panels follow the dark theme on Bunpro's older pages too (such as the review
   settings).
 - Each sync check now writes one debug line to the browser console (what started it, what

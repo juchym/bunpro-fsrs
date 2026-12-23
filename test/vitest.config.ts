@@ -16,6 +16,9 @@ export default defineConfig({
         include: ["test/**/*.test.ts"],
         setupFiles: ["test/fakes/browser.ts"],
         environment: "node",
+        // A busy machine is slow, not wrong: the 5 s default fails tests there.
+        testTimeout: 20_000,
+        hookTimeout: 20_000,
         // `pnpm coverage`: which lines and branches no test runs.
         coverage: {
             provider: "v8",

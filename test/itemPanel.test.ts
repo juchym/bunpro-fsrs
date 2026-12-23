@@ -22,6 +22,7 @@ import {
     stub,
     world,
 } from "./fakes/world";
+import { viWaitFor } from "./waitFor";
 
 const NOW = new Date(2026, 11, 13, 10, 0).getTime();
 const D = 86400e3;
@@ -309,7 +310,7 @@ describe("an item to bridge", () => {
         await click("Bridge to Anki");
         world().gm.delete("ankiLink"); // unlinked in another tab
         await click("Create stub");
-        await vi.waitFor(() => expect(screen.queryByRole("button")).toBeNull());
+        await viWaitFor(() => expect(screen.queryByRole("button")).toBeNull());
     });
 
     it("can't bridge an item that isn't in your reviews", async () => {
@@ -396,7 +397,7 @@ describe("an item changed on Bunpro's page", () => {
         tell("bunpro-fsrs:review-action", { body: "not json" });
         expect(world().hydrated).toHaveLength(before);
         action({ action_type: "reset", review_ids: [10] });
-        await vi.waitFor(() =>
+        await viWaitFor(() =>
             expect(world().hydrated.length).toBeGreaterThan(before),
         );
     });
@@ -418,7 +419,7 @@ describe("an item changed on Bunpro's page", () => {
         await click("Bridge to Anki");
         const before = world().hydrated.length;
         read([review(1).id]);
-        await vi.waitFor(() =>
+        await viWaitFor(() =>
             expect(world().hydrated.length).toBeGreaterThan(before),
         );
         await new Promise((resolve) => setTimeout(resolve, 20));
