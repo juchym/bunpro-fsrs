@@ -265,11 +265,14 @@ function Setup(props: SetupProps) {
                     Link existing
                 </button>
             </div>
-            {path === "create" ? (
-                <CreateNew {...props} />
-            ) : (
-                <LinkExisting {...props} />
-            )}
+            {/* One height for both, at every step. Keyed, so each starts at its top. */}
+            <div class="tab-body setup" key={path}>
+                {path === "create" ? (
+                    <CreateNew {...props} />
+                ) : (
+                    <LinkExisting {...props} />
+                )}
+            </div>
         </>
     );
 }
@@ -464,7 +467,18 @@ function SyncCheck() {
     const check = async () => {
         setChecking(true);
         setReports([]);
-        setReports(await syncDue({ manual: true, quiet: true }));
+        const found = await syncDue({ manual: true });
+        // Recovered answers are told as they're sent, in the Log only.
+        setReports(
+            found.length > 0
+                ? found
+                : [
+                      {
+                          kind: "ok",
+                          text: "Found answers given elsewhere: see the Log.",
+                      },
+                  ],
+        );
         setLast(lastSyncRun());
         setNow(Date.now());
         setChecking(false);

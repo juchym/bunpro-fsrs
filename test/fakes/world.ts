@@ -9,6 +9,8 @@
  * IndexedDB (the queue's storage) is one in-memory factory per world, shared
  * by every module instance as the tabs of an origin share the real one.
  */
+import { isDeepStrictEqual } from "node:util";
+
 import { IDBFactory } from "fake-indexeddb";
 
 import type { Recover } from "@/storage";
@@ -159,6 +161,8 @@ export interface World {
      * name: throwing fails it, returning a value replaces Anki's reply.
      */
     before: Partial<Record<Hookable, () => unknown>>;
+    /** AnkiConnect requests to keep in flight (see holdAnki). */
+    holds: { action: Hookable; arrived: () => void; released: Promise<void> }[];
     /** Anki's decks, name → ID. */
     decks: Record<string, number>;
     /** Anki's presets by ID. */
@@ -328,6 +332,7 @@ export function resetWorld(): World {
         onHydrate: null,
         hydrated: [],
         before: {},
+        holds: [],
         decks: { Default: 9, Bunpro: 1 },
         presets: new Map([
             [
@@ -488,6 +493,35 @@ function bunproHistory(route: string): [number, unknown] {
             next_review: null,
         },
     ];
+}
+
+/**
+ * Keeps the next AnkiConnect request that does `action` (in a `multi` too) in
+ * flight until `release`: Anki neither does it nor replies before. `asked`
+ * resolves once the script has sent it.
+ */
+export function holdAnki(action: Hookable) {
+    let arrived = () => {};
+    let release = () => {};
+    const asked = new Promise<void>((resolve) => (arrived = resolve));
+    const released = new Promise<void>((resolve) => (release = resolve));
+    world().holds.push({ action, arrived, released });
+    return { asked, release };
+}
+
+/** The hold on this request, if any; taken, so it holds one request only. */
+export function takeHold(raw: unknown): Promise<void> | null {
+    const body = raw as AnkiBody;
+    const actions =
+        body.action === "multi"
+            ? body.params.actions.map((a) => a.action)
+            : [body.action];
+    const { holds } = world();
+    const at = holds.findIndex((h) => actions.includes(h.action));
+    const [hold] = at < 0 ? [] : holds.splice(at, 1);
+    if (!hold) return null;
+    hold.arrived();
+    return hold.released;
 }
 
 /** Runs `act` just before the `n`th hydrate request from now (1: the next). */
@@ -1363,6 +1397,9 @@ function v6(action: string, p: AnkiParams): unknown {
             w.anki.push(`remove preset ${p.configId}`);
             return true;
         case "saveDeckConfig":
+            // As a failure, though there is only nothing to save.
+            if (isDeepStrictEqual(w.presets.get(p.config.id), p.config))
+                return false;
             w.presets.set(p.config.id, structuredClone(p.config));
             w.anki.push(`save preset ${p.config.id}`);
             return true;
@@ -1384,14 +1421,23 @@ function v6(action: string, p: AnkiParams): unknown {
                 if (p.notes.includes(s.note)) w.stubs.delete(card);
             w.anki.push(`delete notes ${p.notes.join()}`);
             return null;
-        case "setDueDate":
+        case "setDueDate": {
+            // "3", or "3-5" (a random day in it for each card), either with "!".
+            const days =
+                typeof p.days === "string"
+                    ? /^(\d+)(?:-(\d+))?!?$/.exec(p.days)
+                    : null;
+            if (!days) throw new Error(`invalid days: ${p.days}`);
+            const [, first, last = first] = days;
+            const low = Math.min(Number(first), Number(last));
+            const span = Math.abs(Number(last) - Number(first)) + 1;
             for (const card of p.cards) {
                 // Unknown cards are skipped, still answering true.
                 const s = w.stubs.get(card);
                 if (!s) continue;
                 s.queue = 2;
                 s.cardType = 2;
-                s.due = DAY0 + Number(p.days);
+                s.due = DAY0 + low + Math.floor(Math.random() * span);
                 // Anki logs a manual reschedule with ease 0.
                 w.reviewLog.push({
                     cardId: card,
@@ -1402,6 +1448,7 @@ function v6(action: string, p: AnkiParams): unknown {
             }
             w.anki.push(`due ${p.cards.join()} in ${p.days}`);
             return true;
+        }
         case "forgetCards":
             for (const card of p.cards) {
                 // As in Anki: back to the new queue, with a place, not a date.

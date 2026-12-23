@@ -7,6 +7,7 @@ import {
     answersSince,
     blockedBy,
     countsOf,
+    readStubs,
     type ReviewRow,
     type Stub,
     writeCounts,
@@ -326,14 +327,21 @@ export async function handleAnkiDue(
  * Removes the item from reviews on Bunpro; it comes back as a lesson. The
  * stub's counts go to 0/0: the lesson starts a new count, and Bunpro's own
  * are of no use while the item is removed.
+ *
+ * The card is read again first: another browser, which doesn't share our lock,
+ * may have been bridging it (a new card until it's scheduled) or have deleted
+ * it. False if so: nothing is removed or written.
  */
 export async function handleAnkiNew(
     stub: Stub,
     item: ItemRef,
     event: AnkiNew,
-): Promise<void> {
+): Promise<boolean> {
+    const now = (await readStubs([stub.cardId])).at(0);
+    if (now?.cardType !== 0) return false;
     await removeReview(event.review.id, item);
     await writeCounts(stub.noteId, { studied: 0, misses: 0 });
+    return true;
 }
 
 /**

@@ -288,3 +288,28 @@ scenario(
         expect((await rows()).length).toBeGreaterThanOrEqual(1);
     },
 );
+
+scenario(
+    "setDueDate with a range gives each review card a day in it",
+    async (anki) => {
+        const cards: number[] = [];
+        for (let i = 0; i < 6; i++) cards.push((await newCard(anki)).card);
+        expect(await anki.call("setDueDate", { cards, days: "3-5" })).toBe(
+            true,
+        );
+        const from = await today(anki);
+        for (const card of cards) {
+            const s = await scheduling(anki, card);
+            expect(s).toMatchObject({ type: "review", due: { kind: "day" } });
+            expect([from + 3, from + 4, from + 5]).toContain(s.due?.day);
+        }
+    },
+);
+
+scenario("setDueDate refuses days in another form", async (anki) => {
+    const { card } = await newCard(anki);
+    for (const days of ["3 to 5", "-3", "3-"])
+        await expect(
+            anki.call("setDueDate", { cards: [card], days }),
+        ).rejects.toThrow();
+});

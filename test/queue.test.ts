@@ -42,7 +42,7 @@ const lowered = (gp: number) => {
 /** The hourly full check ran just now: the next automatic run is a quick one. */
 const afterFull = () => world().gm.set("syncLastFull", Date.now());
 /** An automatic run, as the minute timer makes it. */
-const minute = (module = t) => module.syncDue({ quiet: true });
+const minute = (module = t) => module.syncDue();
 /** The items asked about (a check asks several times about each). */
 const asked = () => [...new Set(world().hydrated)];
 const isItemSearch = (query: string) => query.includes("ReviewableType");

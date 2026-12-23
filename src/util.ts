@@ -25,10 +25,25 @@ export const plural = (n: number, one: string, many = `${one}s`) =>
 const LISTED = 3;
 
 /** The first few entries; a longer list says how many more and where to find them. */
-export const shortList = (items: string[], separator: string) =>
+const shortList = (items: string[], separator: string) =>
     items.length <= LISTED
         ? items.join(separator)
         : `${items.slice(0, LISTED).join(separator)} and ${items.length - LISTED} more; all in the console`;
+
+/**
+ * A notice listing items. A long list is shortened in the notice, and the full
+ * text goes to the console.
+ */
+export function listed(
+    items: string[],
+    separator: string,
+    text: (list: string) => string,
+): string {
+    const short = text(shortList(items, separator));
+    const full = text(items.join(separator));
+    if (short !== full) console.info(`[bunpro-fsrs] ${full}`);
+    return short;
+}
 
 /** An error's message, for notices; anything else thrown as text. */
 export const messageOf = (error: unknown): string =>

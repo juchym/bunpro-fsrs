@@ -19,7 +19,7 @@ import {
 } from "vitest";
 
 import { setFromOtherTab } from "./fakes/gm";
-import { resetWorld, review, setup, world } from "./fakes/world";
+import { holdAnki, resetWorld, review, setup, world } from "./fakes/world";
 
 const NOW = new Date(2026, 11, 13, 10, 0).getTime();
 const LINK = {
@@ -451,13 +451,103 @@ describe("linked", () => {
         expect(failed.className).toBe("error");
     });
 
+    it.each([
+        {
+            name: "moves an item",
+            item: { gp: 1, isDue: true, next: NOW + 86400e3 },
+            fails: false,
+            kind: "ok",
+            said: /^Made 1 item due on Bunpro/,
+        },
+        {
+            name: "finds nothing to change",
+            item: { gp: 1, due: 1003, goodIvl: 4, next: NOW + 3 * 86400e3 },
+            fails: false,
+            kind: "ok",
+            said: /^Nothing to change: /,
+        },
+        {
+            name: "fails",
+            item: { gp: 1, isDue: true, next: NOW + 86400e3 },
+            fails: true,
+            kind: "error",
+            said: /^Couldn't sync: .*503/,
+        },
+    ])(
+        "shows and logs once a manual sync that $name",
+        async ({ item, fails, kind, said }) => {
+            vi.spyOn(console, "warn").mockImplementation(() => {});
+            setup([item]);
+            if (fails)
+                world().failPaths.set("/reviews/hydrate_reviewables", 503);
+            await open();
+            await click("Sync now");
+            expect(await screen.findAllByText(said)).toHaveLength(1);
+            expect(world().notices.map((n) => n.kind)).toEqual([kind]);
+            expect(world().notices[0]?.text).toMatch(said);
+        },
+    );
+
+    it("points to the Log after a manual sync that only recovers answers", async () => {
+        setup([
+            {
+                gp: 1,
+                studied: 11,
+                acc: 90,
+                counts: "10/1",
+                due: 1003,
+                next: NOW + 3 * 86400e3,
+            },
+        ]);
+        await open();
+        await click("Sync now");
+        await see("Found answers given elsewhere: see the Log.");
+        // Settings' own line: the Log has the answers.
+        expect(world().notices.map((n) => n.text)).toEqual([
+            expect.stringMatching(/^gp1: Recovered 1 review/),
+            expect.stringMatching(/^gp1: Good → review/),
+        ]);
+    });
+
+    it("syncs a newly linked deck while open, from no earlier sync", async () => {
+        vi.useFakeTimers({ toFake: ["Date", "setInterval"], now: NOW });
+        const listen = vi.spyOn(window, "addEventListener");
+        storage.saveLink(LINK, { quiet: true });
+        const { watchSyncDue, syncsSettled } = await import("@/bridge/syncDue");
+        watchSyncDue();
+        await syncsSettled();
+        storage.lastSyncRunAt.save(NOW - 120e3);
+        await open();
+        expect(text()).toContain("Last synced: 2 min ago.");
+        await click("Unlink…");
+        await click("Unlink, keep stubs");
+        await button("Create");
+        type("Note type name", "Stub 2");
+        // Held from the link on, not while the deck is created.
+        let held: ReturnType<typeof holdAnki> | undefined;
+        storage.onLinkChanged(() => (held ??= holdAnki("findCards")));
+        await create();
+        await see("Last synced: not yet.");
+        await held?.asked;
+        vi.advanceTimersByTime(1000);
+        await button("Syncing…");
+        held?.release();
+        await syncsSettled();
+        vi.advanceTimersByTime(1000);
+        // The new run started a tick before the last one.
+        await see("Last synced: 2 s ago.");
+        // The watcher stays on the window all these tests share.
+        for (const [type, listener] of listen.mock.calls)
+            window.removeEventListener(type, listener);
+    });
+
     it("shows a sync another tab is running", async () => {
         // Replies wait for the clock, so the sync stays running.
         vi.useFakeTimers({ toFake: ["Date", "setTimeout"], now: NOW });
         setup([{ gp: 1, next: null }]);
         storage.saveLink(LINK, { quiet: true });
         const { syncDue, syncRunning } = await import("@/bridge/syncDue");
-        const running = syncDue({ manual: true, quiet: true });
+        const running = syncDue({ manual: true });
         while (!syncRunning()) await vi.advanceTimersByTimeAsync(1);
         await open();
         const syncing = screen.getByRole("button", { name: "Syncing…" });
@@ -635,15 +725,23 @@ describe("tabs", () => {
         }
     });
 
-    it("leave setting up and unlinking at their natural height", async () => {
+    it("leave unlinking at its natural height", async () => {
         await open();
         await click("Unlink…");
         await button("Unlink, keep stubs");
         expect(body()).toBeNull();
-        await click("Cancel");
-        await click("Set up again");
-        await button("Create");
-        expect(body()).toBeNull();
+    });
+
+    it("of setting up have the same body, each starting at its top", async () => {
+        await open(null);
+        expect(body()?.textContent).toBe("Checking Anki…");
+        const first = body();
+        expect(first?.contains(await button("Create"))).toBe(true);
+        openTab("Link existing");
+        const check = await button("Check");
+        expect(body()?.contains(check)).toBe(true);
+        // A new box, not the last one still scrolled.
+        expect(body()).not.toBe(first);
     });
 });
 

@@ -178,6 +178,26 @@ dialog[open]:has(> .tab-body) {
     margin: 0 -4px;
     padding: 0 4px;
 }
+/* Each step of setting up has its own buttons: at the bottom, in view while the rest scrolls. */
+.setup,
+.setup > form {
+    display: flex;
+    flex-direction: column;
+}
+.setup {
+    /* A field reached with Tab isn't left behind the buttons. */
+    scroll-padding-bottom: 64px;
+}
+.setup > form {
+    flex: 1 0 auto;
+}
+.setup .buttons {
+    position: sticky;
+    bottom: 0;
+    margin-top: auto;
+    padding-top: 16px;
+    background: var(--bg);
+}
 dialog::backdrop {
     background: rgb(0 0 0 / 0.5);
 }

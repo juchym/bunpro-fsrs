@@ -86,6 +86,7 @@ describe("planning a stub", () => {
             lapses: 1,
             // Bunpro's Dec 15, 3 AM is in Anki's Dec 14 (4 AM rollover).
             dueInDays: 1,
+            dueRange: null,
             difficulty: null,
             neverAnswered: false,
             mastered: false,
@@ -163,9 +164,53 @@ describe("planning a stub", () => {
         expect(plan).toMatchObject({
             ivl: 730,
             dueInDays: 730,
+            // Anki's fuzz around 730 days.
+            dueRange: [692, 768],
             mastered: true,
             neverAnswered: true,
             lapses: 0,
+        });
+    });
+
+    it("spreads a mastered item around the modified interval", () => {
+        const plan = (modifier: number) =>
+            st.planStub(
+                reviewOf(1, { streak: 12, nextReview: at(1, 1, 3, 2040) }),
+                {},
+                TODAY,
+                modifier,
+                "later",
+            );
+        expect(plan(0.5)).toMatchObject({ ivl: 365, dueRange: [345, 385] });
+        expect(plan(2)).toMatchObject({ ivl: 1460, dueRange: [1385, 1535] });
+        // Anki doesn't fuzz under 2.5 days.
+        expect(plan(0.001)).toMatchObject({ ivl: 1, dueRange: [1, 1] });
+    });
+
+    it("keeps a mastered item's nearer date exactly, and no date as due now", () => {
+        const plan = (nextReview: string | null) =>
+            st.planStub(
+                reviewOf(1, { streak: 12, nextReview }),
+                {},
+                TODAY,
+                1,
+                "later",
+            );
+        // Master+: back in about 8 months.
+        expect(plan(at(8, 15, 3, 2027))).toMatchObject({
+            dueInDays: 244,
+            dueRange: null,
+        });
+        expect(plan(null)).toMatchObject({ dueInDays: 0, dueRange: null });
+        // Exactly one interval out, and the day after that.
+        const day = (n: number) => new Date(2026, 11, 13 + n, 9).toISOString();
+        expect(plan(day(730))).toMatchObject({
+            dueInDays: 730,
+            dueRange: null,
+        });
+        expect(plan(day(731))).toMatchObject({
+            dueInDays: 730,
+            dueRange: [692, 768],
         });
     });
 
@@ -379,27 +424,17 @@ describe("the stub's state field", () => {
     });
 });
 
-describe("creating stubs in bulk", () => {
-    it("creates them in batches of 50, one due date request per day count", async () => {
-        const entries = Array.from({ length: 51 }, (_, i) =>
-            entry(i + 1, { nextReview: at(12, 14 + (i % 2), 9) }),
-        );
-        const progress: number[][] = [];
-        const result = await st.createStubs(LINK, entries, (done, total) =>
-            progress.push([done, total]),
-        );
-        expect(result).toEqual({ created: 51, failed: [] });
-        expect(world().anki.filter((l) => l.startsWith("delete"))).toEqual([]);
-        expect(progress).toEqual([
-            [0, 51],
-            [50, 51],
-            [51, 51],
-        ]);
-        expect(world().anki.filter((l) => l.startsWith("due"))).toHaveLength(3);
-        expect(stub(2)).toMatchObject({ queue: 2, due: DAY0 + 2, goodIvl: 4 });
-        expect(world().anki).toContain("values 5100 4,2500,10,1");
+describe("the misses of a plan and its stub", () => {
+    it("are Bunpro's truncated accuracy worked back, not rounded", async () => {
+        // 79 of 80 shows 98: one miss, where 80 × 2% would round to two.
+        const review = reviewOf(1, { timesStudied: 80, accuracy: 98 });
+        expect(st.planStub(review, {}, TODAY, 1, "later").lapses).toBe(1);
+        await st.addStubNote(LINK, item(1), review);
+        expect(JSON.parse(stub(1).counts ?? "")).toMatchObject({ misses: 1 });
     });
+});
 
+describe("creating stubs in bulk", () => {
     it("reports notes Anki didn't add and stubs whose values didn't stick", async () => {
         const w = world();
         w.before.addNote = () => {

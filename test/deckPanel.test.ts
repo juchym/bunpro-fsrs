@@ -12,7 +12,7 @@ import {
     vi,
 } from "vitest";
 
-import { resetWorld, review, setup, world } from "./fakes/world";
+import { holdAnki, resetWorld, review, setup, world } from "./fakes/world";
 import { viWaitFor } from "./waitFor";
 
 const NOW = new Date(2026, 11, 13, 10, 0).getTime();
@@ -152,6 +152,15 @@ describe("bridging a deck", () => {
         expect(ivls.filter((ivl) => ivl === 8)).toHaveLength(2);
     });
 
+    it("says which were bridged since it read the deck", async () => {
+        await show();
+        await click("Bridge deck to Anki");
+        await button("Bridge 2 items");
+        setup([{ gp: 2, next: NOW + 2 * D }]);
+        await click("Bridge 2 items");
+        await screen.findByText("Bridged 1 item. 1 was already bridged.");
+    });
+
     it("lists the stubs that failed, and notes mastered items", async () => {
         await show();
         review(2).streak = 12;
@@ -161,7 +170,9 @@ describe("bridging a deck", () => {
         await click("Bridge deck to Anki");
         await button("Bridge 2 items");
         expect(
-            await screen.findByText("1 mastered: they come back in 730 days."),
+            await screen.findByText(
+                "1 mastered: they come back in about 730 days.",
+            ),
         ).toBeTruthy();
         await click("Bridge 2 items");
         await screen.findByText("Bridged 1 item.");
@@ -306,6 +317,41 @@ describe("unbridging a deck", () => {
         expect(text()).toContain("Deletes 1 stub and its review history.");
         await click("Delete 1 stub");
         expect(await screen.findByText(/busy/)).toBeTruthy();
+    });
+});
+
+describe("results after the page was left", () => {
+    const logged = (kind: string, text: string) =>
+        viWaitFor(() => expect(world().notices).toEqual([{ kind, text }]));
+
+    it("of bridging go to the Log", async () => {
+        await show();
+        await click("Bridge deck to Anki");
+        await button("Bridge 2 items");
+        const held = holdAnki("addNote");
+        await click("Bridge 2 items");
+        await held.asked;
+        cleanup();
+        held.release();
+        await logged("ok", "JLPT N5: Bridged 2 items.");
+    });
+
+    it("of a failed unbridge go to the Log", async () => {
+        await show();
+        await click("Bridge deck to Anki");
+        await click("Unbridge…");
+        const held = holdAnki("deleteNotes");
+        world().before.deleteNotes = () => {
+            throw new Error("busy");
+        };
+        await click("Delete 1 stub");
+        await held.asked;
+        cleanup();
+        held.release();
+        await logged(
+            "error",
+            "JLPT N5: couldn't unbridge it: AnkiConnect deleteNotes: busy",
+        );
     });
 });
 

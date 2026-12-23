@@ -145,6 +145,18 @@ scenario("saveDeckConfig's desiredRetention reads back", async (anki) => {
     expect((await getConfig(anki, deck.name)).desiredRetention).toBe(0.8);
 });
 
+scenario("saveDeckConfig of an unchanged preset gives false", async (anki) => {
+    const { deck } = await presetDeck(anki, `Contract preset ${next()}`);
+    const config = await getConfig(anki, deck.name);
+    const save = (perDay: number) =>
+        anki.call("saveDeckConfig", {
+            config: { ...config, new: { ...config.new, perDay } },
+        });
+    expect(await save(config.new.perDay)).toBe(false);
+    expect(await save(config.new.perDay + 1)).toBe(true);
+    expect(await save(config.new.perDay + 1)).toBe(false);
+});
+
 scenario("removeDeckConfigId puts its decks back on preset 1", async (anki) => {
     const { deck, id } = await presetDeck(anki, `Contract preset ${next()}`);
     expect(await anki.call("removeDeckConfigId", { configId: id })).toBe(true);

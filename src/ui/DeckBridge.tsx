@@ -9,13 +9,12 @@ import {
     ankiDay,
     type BulkResult,
     bridgedItems,
-    createStubs,
-    deleteStubs,
     planStub,
     readLinkedPreset,
     type StubEntry,
     type StubNote,
 } from "@/anki/stubs";
+import { bridgeDeck, unbridge as unbridgeStubs } from "@/bridge/bridgeItems";
 import { type DeckInfo, fetchDeck, fetchDeckItems } from "@/bunpro/decks";
 import { accountMismatch, intervalModifier } from "@/bunpro/account";
 import { fetchReviewsFor, itemKey } from "@/bunpro/items";
@@ -182,14 +181,14 @@ export function DeckBridge({
         }
         const total = summary.entries.length;
         setState({ kind: "bridging", done: 0, total });
-        createStubs(link, summary.entries, (done) =>
+        bridgeDeck(link, summary.deck.title, summary.entries, (done) =>
             setState({ kind: "bridging", done, total }),
         ).then(
-            ({ created, failed }) =>
+            ({ text, failed }) =>
                 setState({
                     kind: "finished",
                     deck: summary.deck,
-                    text: `Bridged ${plural(created, "item")}.`,
+                    text,
                     failed,
                     open: rowOpenRef.current,
                 }),
@@ -199,7 +198,7 @@ export function DeckBridge({
 
     const unbridge = (summary: Summary) => {
         setState({ kind: "unbridging", total: summary.stubs.length });
-        deleteStubs(summary.stubs).then(
+        unbridgeStubs(summary.deck.title, summary.stubs).then(
             () =>
                 setState({
                     kind: "finished",
@@ -413,7 +412,7 @@ function SummaryPanel({
             </p>
             {s.mastered > 0 && (
                 <p class="hint">
-                    {s.mastered} mastered: they come back in 730 days.
+                    {s.mastered} mastered: they come back in about 730 days.
                 </p>
             )}
             {s.fsrs > 0 && (

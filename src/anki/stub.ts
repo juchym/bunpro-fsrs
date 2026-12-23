@@ -1,10 +1,10 @@
 /** The stub note type: one card per bridged Bunpro review, never studied in Anki. */
 
 /**
- * The bridge's own state for the stub (versioned JSON): Bunpro's answer and
- * miss counts when the stub was last in step, and when its last answer from
- * this browser was captured, so answers given on another device or browser can
- * be brought into Anki and no answer is sent twice.
+ * The bridge's own state for the stub (versioned JSON), holding only `v`,
+ * `times_studied` and `misses`: Bunpro's answer and miss counts when the stub
+ * was last in step, so answers given on another device or browser can be
+ * brought into Anki.
  */
 export const STATE_FIELD = "BridgeState";
 

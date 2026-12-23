@@ -1,22 +1,28 @@
 /**
- * Syncing Bunpro to Anki, one way, by four rules:
+ * Syncing Bunpro to Anki, one way: Anki decides the schedule and Bunpro
+ * follows, by the rules of INVARIANTS.md:
  *
- * 1. Due in Anki → reviewable on Bunpro now: lower the item one stage
- *    (lowering makes it due at once; tested 2026-12-04/11).
- * 2. Not due in Anki → not reviewable on Bunpro, and at the stage Anki's
- *    interval gives, the lowest at least as long (Later) or the highest no
- *    longer (Earlier; the Settings choice): re-park it there (repark.ts). Not for a card in a (re)learning
- *    step.
- * 3. Every Bunpro answer reaches Anki: answers the stub never got (given on
- *    another device or browser) show as higher Bunpro counts; they're queued
- *    like answers given here and sent to Anki first, late (Anki dates them
- *    now). Bunpro's history (the last 24 hours and the last session) gives
+ * 1. Not new in Anki → in reviews on Bunpro: an item removed from them is added
+ *    back (and parked, if Anki isn't due for it). To stop studying an item,
+ *    unbridge it.
+ * 2. New in Anki (its card was reset) → not in reviews on Bunpro: it is
+ *    removed, and comes back as a lesson. A card never scheduled wasn't reset:
+ *    it is only reported.
+ * 3. Every answer Bunpro counted has reached Anki: answers the stub never got
+ *    (given on another device or browser) show as higher Bunpro counts; they're
+ *    queued like answers given here and sent to Anki first, late (Anki dates
+ *    them now). Bunpro's history (the last 24 hours and the last session) gives
  *    each answer as it was given; older ones are inferred from the counts.
  *    Each of these sources can be switched off in Experiments (storage.ts).
- * 4. New in Anki (its card was reset) → removed from reviews on Bunpro (it
- *    comes back as a lesson). An item removed from reviews on Bunpro whose
- *    card isn't new in Anki is added back (and parked, if Anki isn't due for
- *    it): to stop studying an item, unbridge it.
+ * 4. Due in Anki → due on Bunpro: lower the item one stage (lowering makes it
+ *    due at once; tested 2026-12-04/11); at stage 0, raise it first.
+ * 5. Not due in Anki, nor in a (re)learning step → not due on Bunpro: park it
+ *    at the stage of rule 6 (repark.ts).
+ * 6. Such an item is at the stage Anki's interval gives: the lowest at least as
+ *    long (Later) or the highest no longer (Earlier; the Settings choice).
+ *
+ * An item mid-wrap-up on Bunpro, or one Bunpro schedules with its own FSRS,
+ * isn't moved.
  *
  * These are the events in events.ts. For each stub, this reads both sides,
  * detect.ts (pure) decides which events it has, handle.ts carries them out,
@@ -26,12 +32,12 @@
  * at its "Next day starts at" hour; steps within the learn-ahead). Nothing
  * else counts: never the calendar date, which after midnight is already Anki's
  * next day. Bunpro's release (3 AM with daily timing)
- * may come before Anki's day starts; rule 1 then makes items due when Anki's
+ * may come before Anki's day starts; rule 4 then makes items due when Anki's
  * day begins.
  *
- * A quick check (every minute) looks at stubs due or new in Anki:
- * rules 3, 4 and 1. A full check (on load and hourly, shared by all tabs) looks
- * at every stub: all four rules. Both run under the forwarding lock after
+ * A quick check (every minute) looks at stubs due or new in Anki: rules 1
+ * to 4. A full check (on load and hourly, shared by all tabs) looks at every
+ * stub: all six rules. Both run under the forwarding lock after
  * waiting answers are sent, and skip stubs whose answers are still waiting.
  * Suspended and buried stubs are checked like any other: never due in Anki.
  *
@@ -54,7 +60,7 @@
  * can be traced: a check that changes nothing says nothing else.
  *
  * A change made on Bunpro's page (reset, remove, set stage) is checked at once, for
- * the reviews it names only, by all four rules as in a full check. That
+ * the reviews it names only, by all six rules as in a full check. That
  * doesn't count as a full check. A request found while another sync runs
  * waits for it.
  */
@@ -79,6 +85,7 @@ import {
     lastFullSyncAt,
     lastSyncRunAt,
     loadLink,
+    onLinkChanged,
     loadAnswers,
     loadExperiments,
     type Recover,
@@ -109,7 +116,7 @@ import { isInflight } from "./inflight";
 import { watchQueue } from "./queueWatch";
 import { recoverSending } from "./sending";
 import { forgetIgnored, ignoreUnheard, queueUnheard } from "./wrapupMisses";
-import { messageOf, plural, shortList } from "@/util";
+import { listed, messageOf, plural } from "@/util";
 
 const NO_FIELD = "noCountsField";
 /** Quick checks, in every open Bunpro tab. */
@@ -152,12 +159,11 @@ export const lastSyncRun = (): number => lastSyncRunAt.load();
 
 interface SyncOptions {
     manual?: boolean;
-    quiet?: boolean;
     full?: boolean;
     only?: number[];
     beforeSession?: boolean;
     /** What started an automatic run, for its debug line. */
-    trigger?: "load" | "path" | "visible" | "timer";
+    trigger?: "load" | "path" | "visible" | "timer" | "link";
 }
 
 /** The debug line's name for a call that doesn't say what started it. */
@@ -171,8 +177,9 @@ function triggerOf(options: SyncOptions): string {
 
 /**
  * Automatic runs report only what they changed (and each problem once). A
- * manual run (menu, Settings) is always a full check and always reports.
- * `quiet` returns the reports without notices (Settings shows them inline).
+ * manual run (menu, Settings) is always a full check and always reports,
+ * unless it only found answers, which forward.ts tells as it sends them.
+ * Every report is logged, and returned too (Settings shows them inline).
  * `full` makes an automatic run a full check; `only` limits it to the stubs
  * of these review IDs. `beforeSession` is a quick check for the start of a
  * review session. All three wait for a running sync instead of skipping.
@@ -201,9 +208,7 @@ async function syncOnce(
     const reports: SyncReport[] = [];
     const report: Report = (kind, text, recover) => {
         reports.push({ kind, text });
-        // A manual run is shown whole: the user asked for it. What can be
-        // recovered is logged anyway, as its button is only there.
-        if (!options.quiet || recover) notify(kind, text, recover);
+        notify(kind, text, recover);
     };
     const link = loadLink();
     if (!link) {
@@ -290,7 +295,7 @@ async function sync(
     const due = new Set(
         await anki<number[]>("findCards", { query: `${noteType} is:due` }),
     );
-    // New stubs too: one reset in Anki resets its item on Bunpro (event 4).
+    // New stubs too: one reset in Anki has its item removed (rule 2).
     const cards = await anki<number[]>("findCards", {
         query: only
             ? `${noteType} (${only.map((id) => `"ReviewId:${id}"`).join(" OR ")})`
@@ -323,13 +328,13 @@ async function sync(
     const stubs = all.filter(
         (stub): stub is Stub & { item: ItemRef } => stub.item !== null,
     );
-    // Only rule 2 (full checks) needs Anki's day; without it, those stubs
-    // are reported instead.
+    // Only parking (full checks) names the day Anki wants an item; without
+    // Anki's day, the notice leaves it out.
     const [reviews, today] = await Promise.all([
         fetchRecordsFor(stubs.map((stub) => stub.item)),
         full ? ankiDay().catch(() => null) : null,
     ]);
-    // Only a full check re-parks (rules 2 and 6), which needs the modifiers.
+    // Only a full check re-parks (rules 5 and 6), which needs the modifiers.
     // If Bunpro can't give them the check fails, as when it can't give the
     // reviews: a stage worked out with a wrong modifier would be worse.
     const modifiers = new Map<string, number>();
@@ -369,10 +374,19 @@ async function sync(
     const problems: Problem[] = [];
     const resetOnBunpro: number[] = [];
     let inStep = 0;
+    /**
+     * Whether this check has anything to tell: a report, or answers it queued,
+     * which forward.ts tells as it sends them.
+     */
+    let told = false;
+    const say: Report = (...args) => {
+        told = true;
+        report(...args);
+    };
     /** The review IDs this check speaks for: those asked about and those of the stubs it looks at. */
     const looked = new Set(only);
     const tell = (notice: Notice) =>
-        report(notice.level, notice.text, notice.recover);
+        say(notice.level, notice.text, notice.recover);
     for (const stub of stubs) {
         if (await waiting(stub)) continue;
         looked.add(stub.reviewId);
@@ -418,21 +432,23 @@ async function sync(
                             await reviewRows(stub.cardId),
                         ))
                             tell(notice);
+                        told = true;
                         break;
                     case "unheardMisses":
                         // Left alone either way (inStep follows); only the
                         // Agains aren't queued when the switch is off, which
                         // is told once.
-                        if (loadExperiments().wrapups)
-                            await queueUnheard(stub, step.review, now);
-                        else {
+                        if (loadExperiments().wrapups) {
+                            if (await queueUnheard(stub, step.review, now))
+                                told = true;
+                        } else {
                             const ignored = await ignoreUnheard(
                                 stub,
                                 step.review,
                                 now,
                             );
                             if (ignored)
-                                report("ok", ignored.text, ignored.recover);
+                                say("ok", ignored.text, ignored.recover);
                         }
                         break;
                     case "bunproReset":
@@ -450,8 +466,9 @@ async function sync(
                         made.push(stub.name);
                         break;
                     case "ankiNew":
-                        await handleAnkiNew(stub, item, step);
-                        removed.push(stub.name);
+                        if (await handleAnkiNew(stub, item, step))
+                            removed.push(stub.name);
+                        else inStep++;
                         break;
                     case "addBack":
                         added.push({
@@ -483,11 +500,12 @@ async function sync(
     // so they reach Anki at once.
     await flushPending();
 
-    // A full check counts once it got through (rule 2 waits an hour after it).
+    // A full check counts once it got through (the next is an hour after it).
     if (counted) lastFullSyncAt.save(now);
 
-    // Bunpro's review button and badge show the new due counts at once. Only
-    // rules 1, 2 and 4 change them: an item answered elsewhere wasn't due anyway.
+    // Bunpro's review button and badge show the new due counts at once. Rules
+    // 1, 2 and 4 to 6 change them; rule 3 doesn't: an item answered elsewhere
+    // wasn't due anyway.
     if (
         made.length > 0 ||
         moved.length > 0 ||
@@ -502,7 +520,7 @@ async function sync(
             : isReviewPage(location.pathname)
               ? ` Start a review session to study ${them}.`
               : "";
-        report(
+        say(
             "ok",
             listed(
                 made,
@@ -513,7 +531,7 @@ async function sync(
         );
     }
     if (moved.length > 0)
-        report(
+        say(
             "ok",
             listed(
                 moved,
@@ -523,7 +541,7 @@ async function sync(
             ),
         );
     if (added.length > 0)
-        report(
+        say(
             "ok",
             added.length === 1 && added[0]
                 ? `${added[0].name} was removed from your Bunpro reviews; it's back (${added[0].where}), because Anki still schedules it. To stop studying an item, unbridge it.`
@@ -535,7 +553,7 @@ async function sync(
                   ),
         );
     if (removed.length > 0)
-        report(
+        say(
             "ok",
             removed.length === 1
                 ? `${removed[0]} is new in Anki, so it was removed from your Bunpro reviews. It comes back as a Bunpro lesson.`
@@ -555,7 +573,7 @@ async function sync(
     // Bunpro is in, which the script leaves.
     const notSynced = (kind: SyncReport["kind"], those: Problem[]) => {
         if (those.length > 0)
-            report(
+            say(
                 kind,
                 listed(
                     those.map((p) => p.text),
@@ -581,17 +599,13 @@ async function sync(
               .load()
               .filter((key) => !looked.has(Number(key.split(":")[0])));
     reportedProblems.save([...others, ...problems.map((p) => p.key)]);
-    if (
-        manual &&
-        made.length === 0 &&
-        moved.length === 0 &&
-        removed.length === 0 &&
-        added.length === 0 &&
-        shown.length === 0
-    )
+    if (manual && !told)
         report(
             "ok",
-            `Nothing to change: Bunpro matches Anki for ${inStep === 1 ? "the bridged item" : `all ${inStep} bridged items`}.`,
+            // None in step: each was left to its answers still waiting.
+            inStep === 0
+                ? "Nothing to change yet: answers are still on their way to Anki."
+                : `Nothing to change: Bunpro matches Anki for ${inStep === 1 ? "the bridged item" : `all ${inStep} bridged items`}.`,
         );
     // Telling a reset ends that item's check (detect.ts leaves its due status
     // to the next one), and a quick check never asks about items not due in
@@ -603,21 +617,6 @@ async function sync(
             { ...options, only: resetOnBunpro, recheck: true },
             report,
         );
-}
-
-/**
- * A notice listing items. A long list is shortened in the notice, and the full
- * text goes to the console.
- */
-function listed(
-    items: string[],
-    separator: string,
-    text: (list: string) => string,
-): string {
-    const short = text(shortList(items, separator));
-    const full = text(items.join(separator));
-    if (short !== full) console.info(`[bunpro-fsrs] ${full}`);
-    return short;
 }
 
 /**
@@ -639,8 +638,9 @@ export const syncAfterAction = (reviewIds: number[] | null): Promise<unknown> =>
  * On load, on every path change, when the tab becomes visible, and every
  * minute, hidden or not: a background tab keeps Bunpro in step while you
  * review on another device (browsers slow background timers, but they run).
- * A quick check is cheap when nothing is due: a couple of Anki requests;
- * Bunpro is asked only about stubs due in Anki.
+ * A quick check is cheap when nothing is due: a few Anki requests and, once a
+ * minute across tabs, Bunpro's review queue. Otherwise Bunpro is asked only
+ * about stubs due or new in Anki, and those the queue watch finds.
  */
 export function watchSyncDue(): void {
     const run = (trigger: NonNullable<SyncOptions["trigger"]>) =>
@@ -648,6 +648,11 @@ export function watchSyncDue(): void {
     run("load");
     onPathChange(() => run("path"));
     setInterval(() => run("timer"), POLL_MS);
+    // A new link is checked whole at once. `full` waits for a running sync,
+    // which may be for the old link, instead of skipping.
+    onLinkChanged(() => {
+        if (loadLink()) void syncDue({ trigger: "link", full: true });
+    });
     document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "visible") run("visible");
     });

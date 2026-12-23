@@ -10,8 +10,6 @@ import {
 
 import {
     ankiDay,
-    createStub,
-    deleteStubs,
     findStub,
     planStub,
     readLinkedPreset,
@@ -28,6 +26,7 @@ import {
     type Item,
     type ReviewState,
 } from "@/bunpro/items";
+import { bridgeItem, unbridge as unbridgeStubs } from "@/bridge/bridgeItems";
 import type { ReviewableType } from "@/bunpro/reviews";
 import { accountMismatch, intervalModifier } from "@/bunpro/account";
 import { MASTER_STAGE } from "@/bunpro/stages";
@@ -262,14 +261,14 @@ export function Bridge({
                     read(fresh && s.review);
                     return undefined;
                 }
-                return createStub(link, s).then(() => load());
+                return bridgeItem(link, s).then(() => load());
             })
             .catch((error: unknown) => fail(String(error)));
     };
 
-    const unbridge = (stub: Stub) => {
+    const unbridge = (item: Item, stub: Stub) => {
         setState({ kind: "unbridging" });
-        deleteStubs([stub]).then(
+        unbridgeStubs(item.title, [stub]).then(
             () => load(),
             (error: unknown) => fail(String(error)),
         );
@@ -341,7 +340,7 @@ export function Bridge({
                         <ConfirmUnbridge
                             state={state}
                             onCancel={close}
-                            onUnbridge={() => unbridge(state.stub)}
+                            onUnbridge={() => unbridge(state.item, state.stub)}
                         />
                     )}
                 </>
@@ -555,7 +554,10 @@ function Confirm({
                     <tr>
                         <th>Anki stub</th>
                         <td>
-                            interval {plan.ivl} d, due {days(plan.dueInDays)}
+                            interval {plan.ivl} d, due{" "}
+                            {plan.dueRange
+                                ? `in about ${plan.dueInDays} d`
+                                : days(plan.dueInDays)}
                             <br />
                             {plan.difficulty === null
                                 ? `ease ${plan.factor / 1000} (preset has no FSRS-6 parameters)`
@@ -572,7 +574,9 @@ function Confirm({
             )}
             {plan.mastered && (
                 <p class="hint">
-                    Mastered on Bunpro: it comes back in {plan.ivl} days.
+                    Mastered on Bunpro: it comes back in{" "}
+                    {plan.dueRange && "about "}
+                    {plan.ivl} days.
                 </p>
             )}
             <p class="hint">

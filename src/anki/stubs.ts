@@ -43,6 +43,8 @@ export interface StubPlan {
     lapses: number;
     /** Anki days from today; 0 = due today. */
     dueInDays: number;
+    /** The days Anki picks the due day from, around dueInDays; null if exact. */
+    dueRange: [number, number] | null;
     /** Replayed FSRS difficulty; null if the preset has no FSRS-6 parameters. */
     difficulty: number | null;
     neverAnswered: boolean;
@@ -106,6 +108,23 @@ function ankiDaysUntil(day: AnkiDay, time: number): number {
     return days;
 }
 
+/**
+ * The days Anki's fuzz picks from around an interval, so that cards given the
+ * same one don't all come back on one day (rslib scheduler/states/fuzz.rs).
+ */
+function fuzzRange(interval: number): [number, number] {
+    const within = (start: number, end: number) =>
+        Math.max(0, Math.min(interval, end) - start);
+    const delta =
+        interval < 2.5
+            ? 0
+            : 1 +
+              0.15 * within(2.5, 7) +
+              0.1 * within(7, 20) +
+              0.05 * within(20, Infinity);
+    return [Math.round(interval - delta), Math.round(interval + delta)];
+}
+
 export function planStub(
     review: ReviewState,
     preset: Pick<DeckConfig, "fsrsParams6" | "sm2Retention">,
@@ -118,7 +137,7 @@ export function planStub(
 ): StubPlan {
     const ivl = stageDays(review.streak, modifier, rule);
     const reps = review.timesStudied;
-    const lapses = Math.round(reps * (1 - review.accuracy / 100));
+    const lapses = countsOf(review).misses;
     const mastered = review.streak >= MASTER_STAGE;
 
     const fsrs = presetFsrs(preset);
@@ -137,9 +156,13 @@ export function planStub(
     // rollover is due on the Anki day before.
     const next = review.nextReview ? Date.parse(review.nextReview) : now;
     let dueInDays = next <= now ? 0 : ankiDaysUntil(today, next);
-    // Mastered items get a far-off next review (or none to come); start Anki's
-    // schedule one interval out instead.
-    if (mastered) dueInDays = Math.min(dueInDays, ivl);
+    // Mastered items get a far-off next review; start Anki's schedule about one
+    // interval out instead, spread as a deck can have over a thousand of them.
+    let dueRange: [number, number] | null = null;
+    if (mastered && dueInDays > ivl) {
+        dueInDays = ivl;
+        dueRange = fuzzRange(ivl);
+    }
 
     return {
         ivl,
@@ -147,6 +170,7 @@ export function planStub(
         reps,
         lapses,
         dueInDays,
+        dueRange,
         difficulty,
         neverAnswered: reps === 0,
         mastered,
@@ -791,64 +815,53 @@ export interface BulkResult {
     failed: { title: string; reason: string }[];
 }
 
-/** Notes per batch: a handful of AnkiConnect requests each. */
-const BULK_BATCH = 50;
-
 /**
- * Creates stubs, BULK_BATCH at a time: add the notes, set the due dates and
- * scheduling values, read them back. A stub whose values didn't stick is
- * deleted and reported; the rest are kept. If a request fails midway, the
- * batch's new notes are deleted before the error is passed on. Callers skip
- * items that already have a stub.
+ * Creates a batch of stubs, in a handful of AnkiConnect requests: add the
+ * notes, set the due dates and scheduling values, read them back. A stub whose
+ * values didn't stick is deleted and reported; the rest are kept. If a request
+ * fails midway, the new notes are deleted before the error is passed on.
+ * Callers skip items that already have a stub.
  */
 export async function createStubs(
     link: AnkiLink,
-    entries: StubEntry[],
-    onProgress?: (done: number, total: number) => void,
+    batch: StubEntry[],
 ): Promise<BulkResult> {
     const names = await linkNames(link);
     const result: BulkResult = { created: 0, failed: [] };
 
-    for (const [n, batch] of chunks(entries, BULK_BATCH).entries()) {
-        onProgress?.(n * BULK_BATCH, entries.length);
-        const noteIds = await ankiMulti<number>(
-            batch.map(({ item, review }) => ({
-                action: "addNote",
-                params: { note: stubNote(names, item, review) },
-            })),
-        );
-        const added: (StubEntry & { noteId: number })[] = [];
-        batch.forEach((entry, i) => {
-            const noteId = noteIds[i];
-            if (noteId) added.push({ ...entry, noteId });
+    const noteIds = await ankiMulti<number>(
+        batch.map(({ item, review }) => ({
+            action: "addNote",
+            params: { note: stubNote(names, item, review) },
+        })),
+    );
+    const added: (StubEntry & { noteId: number })[] = [];
+    batch.forEach((entry, i) => {
+        const noteId = noteIds[i];
+        if (noteId) added.push({ ...entry, noteId });
+        else
+            result.failed.push({
+                title: entry.item.title,
+                reason: "Anki didn't add the note",
+            });
+    });
+    if (added.length === 0) return result;
+
+    try {
+        const bad = await scheduleStubs(added);
+        for (const a of added) {
+            if (!bad.has(a.noteId)) result.created++;
             else
                 result.failed.push({
-                    title: entry.item.title,
-                    reason: "Anki didn't add the note",
+                    title: a.item.title,
+                    reason: "its scheduling didn't stick",
                 });
-        });
-        if (added.length === 0) continue;
-
-        try {
-            const bad = await scheduleStubs(added);
-            for (const a of added) {
-                if (!bad.has(a.noteId)) result.created++;
-                else
-                    result.failed.push({
-                        title: a.item.title,
-                        reason: "its scheduling didn't stick",
-                    });
-            }
-            if (bad.size > 0)
-                await deleteNotes([...bad]).catch(() => undefined);
-        } catch (error) {
-            await deleteNotes(added.map((a) => a.noteId)).catch(
-                () => undefined,
-            );
-            throw error;
         }
+        if (bad.size > 0) await deleteNotes([...bad]).catch(() => undefined);
+    } catch (error) {
+        await deleteNotes(added.map((a) => a.noteId)).catch(() => undefined);
+        throw error;
     }
-    onProgress?.(entries.length, entries.length);
     return result;
 }
 
@@ -864,20 +877,19 @@ async function scheduleStubs(
     });
     const cardOf = new Map(cards.map((c) => [c.note, c.cardId]));
 
-    // One setDueDate per distinct number of days.
-    const byDays = new Map<number, number[]>();
+    // One setDueDate per distinct value: a number of days, or a "from-to" range
+    // Anki picks a day from for each card.
+    const byDays = new Map<string, number[]>();
     for (const a of added) {
         const card = cardOf.get(a.noteId);
         if (card === undefined) continue;
-        byDays.set(a.plan.dueInDays, [
-            ...(byDays.get(a.plan.dueInDays) ?? []),
-            card,
-        ]);
+        const days = a.plan.dueRange?.join("-") ?? String(a.plan.dueInDays);
+        byDays.set(days, [...(byDays.get(days) ?? []), card]);
     }
     await ankiMulti(
         [...byDays].map(([days, cards]) => ({
             action: "setDueDate",
-            params: { cards, days: String(days) },
+            params: { cards, days },
         })),
     );
     // After setDueDate, which resets the interval. warning_check is required

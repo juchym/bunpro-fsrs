@@ -15,7 +15,8 @@
  * `applyToStub` answers the stub and records Bunpro's counts. The Bunpro item
  * follows Anki (is re-parked) and the user is told once for the waiting answers
  * of a review: after its last one. Each answer gets a notice of its own.
- * `afterAnswers` runs syncing under the same lock, after the waiting answers.
+ * `afterAnswers` runs syncing under the same lock, after the waiting answers,
+ * and `underLock` anything else that must not overlap them (bridging).
  */
 import { AnkiError } from "@/anki/connect";
 import {
@@ -94,23 +95,25 @@ export function enqueue(task: () => Promise<unknown>): void {
         );
 }
 
-/**
- * Runs `task` under the lock once waiting answers are sent (as far as they
- * can be), so syncing never works from a stub an answer hasn't reached yet.
- */
-export function afterAnswers<T>(task: () => Promise<T>): Promise<T> {
-    const run = chain.then(() =>
-        exclusive(async () => {
-            await flushPending();
-            return task();
-        }),
-    );
+/** Like `enqueue`, but gives the task's result, or rejects with its error. */
+export function underLock<T>(task: () => Promise<T>): Promise<T> {
+    const run = chain.then(() => exclusive(task));
     chain = run.then(
         () => undefined,
         () => undefined,
     );
     return run;
 }
+
+/**
+ * Runs `task` under the lock once waiting answers are sent (as far as they
+ * can be), so syncing never works from a stub an answer hasn't reached yet.
+ */
+export const afterAnswers = <T>(task: () => Promise<T>): Promise<T> =>
+    underLock(async () => {
+        await flushPending();
+        return task();
+    });
 
 /**
  * Stores the answer as waiting at once, then sends the waiting answers in

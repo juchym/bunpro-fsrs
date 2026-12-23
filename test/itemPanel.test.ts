@@ -16,6 +16,7 @@ import {
     DAY0,
     atHydrate,
     FSRS6_DEFAULTS,
+    holdAnki,
     resetWorld,
     review,
     setup,
@@ -294,6 +295,16 @@ describe("an item to bridge", () => {
         );
     });
 
+    it("says a mastered item's due day is only about right", async () => {
+        await show(1, { stubbed: false });
+        Object.assign(review(1), { streak: 12, next: NOW + 7000 * D });
+        await click("Bridge to Anki");
+        expect(text()).toContain("interval 730 d, due in about 730 d");
+        expect(text()).toContain(
+            "Mastered on Bunpro: it comes back in about 730 days.",
+        );
+    });
+
     it("shows a failed creation, and an unlink meanwhile", async () => {
         await show(1, { stubbed: false });
         world().before.addNote = () => {
@@ -322,6 +333,46 @@ describe("an item to bridge", () => {
             "Not in your reviews: add it on Bunpro first",
             true,
         ]);
+    });
+});
+
+describe("a failure after the page was left", () => {
+    const failed = (text: string) =>
+        viWaitFor(() =>
+            expect(world().notices).toEqual([{ kind: "error", text }]),
+        );
+
+    it("to bridge goes to the Log", async () => {
+        await show(1, { stubbed: false });
+        await click("Bridge to Anki");
+        const held = holdAnki("addNote");
+        world().before.addNote = () => {
+            throw new Error("cannot create note");
+        };
+        await click("Create stub");
+        await held.asked;
+        cleanup();
+        held.release();
+        await failed(
+            "gp1: couldn't bridge it: Couldn't create the stub: Anki didn't add the note.",
+        );
+    });
+
+    it("to unbridge goes to the Log", async () => {
+        await show(1);
+        await click("In Anki ✓");
+        await click("Unbridge…");
+        const held = holdAnki("deleteNotes");
+        world().before.deleteNotes = () => {
+            throw new Error("busy");
+        };
+        await click("Delete stub");
+        await held.asked;
+        cleanup();
+        held.release();
+        await failed(
+            "gp1: couldn't unbridge it: AnkiConnect deleteNotes: busy",
+        );
     });
 });
 

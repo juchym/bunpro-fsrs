@@ -296,6 +296,13 @@ describe("reviews it leaves alone", () => {
         expect(answers()).toEqual(["answer 9100 1"]);
     });
 
+    it("leaves an item Bunpro schedules with its own FSRS", async () => {
+        waiting(94, 3);
+        await pageLoads({ ...record(94, 2), fsrs: true });
+        expect(answers()).toEqual([]);
+        expect(await t.loadAnswers()).toEqual([]);
+    });
+
     it("does nothing without a link", async () => {
         waiting(95, 3);
         await t.clearLink();

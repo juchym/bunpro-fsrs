@@ -53,10 +53,23 @@ export const loadLink = (): AnkiLink | null =>
 /** Dispatched on `window` when a link is saved or removed, so open panels can reload. */
 const LINK_EVENT = "bunpro-fsrs:linked";
 
-/** Saves the link; `quiet` skips telling open panels (nothing they show changed). */
+/** What syncing remembers belongs to a link: the next one starts from nothing. */
+function forgetSyncMemory(): void {
+    lastSyncRunAt.save(0);
+    lastFullSyncAt.save(0);
+    reportedProblems.save([]);
+    ignoredWrapups.save([]);
+}
+
+/**
+ * Saves the link. `quiet` is for adding to the same link (its account): what
+ * syncing remembers stays, and open panels aren't told.
+ */
 export function saveLink(link: AnkiLink, { quiet = false } = {}): void {
     GM_setValue(LINK_KEY, link);
-    if (!quiet) window.dispatchEvent(new Event(LINK_EVENT));
+    if (quiet) return;
+    forgetSyncMemory();
+    window.dispatchEvent(new Event(LINK_EVENT));
 }
 
 /** Unlink: forget the deck and any answers still waiting for it. */
@@ -68,6 +81,7 @@ export async function clearLink(): Promise<void> {
         await clearInflight();
     } finally {
         // The link is gone even if the queue couldn't be cleared.
+        forgetSyncMemory();
         window.dispatchEvent(new Event(LINK_EVENT));
     }
 }
@@ -472,7 +486,7 @@ export const stageRule = stored<StageRule>(
 
 /** When a sync last got an answer from Anki (ms since epoch; 0: never). */
 export const lastSyncRunAt = stored("syncLastRun", z.number(), 0);
-/** When a full check last got through; rule 2 waits an hour after it. */
+/** When a full check last got through; the next one is an hour after it. */
 export const lastFullSyncAt = stored("syncLastFull", z.number(), 0);
 /** When Bunpro's review queue was last read (any tab): one read a minute. */
 export const lastQueueReadAt = stored("queueLastRead", z.number(), 0);

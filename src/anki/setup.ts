@@ -236,6 +236,7 @@ export async function createNew(
         });
         if (config.id !== presetId)
             throw new AnkiError("The deck didn't get the new preset.");
+        const cloneOf = JSON.stringify(config);
         // One learning step: a lesson's Again → Good graduates. Defaults
         // only; the bridge works with any steps.
         config.new.delays = [LEARN_STEP_MINUTES];
@@ -243,7 +244,12 @@ export async function createNew(
         config.rev.perDay = 0;
         config.lapse.delays = [RELEARN_STEP_MINUTES];
         config.desiredRetention = options.desiredRetention;
-        if (!(await anki<boolean>("saveDeckConfig", { config }))) {
+        // AnkiConnect refuses to save a preset that nothing changes in, as a
+        // clone of another stub deck's.
+        if (
+            JSON.stringify(config) !== cloneOf &&
+            !(await anki<boolean>("saveDeckConfig", { config }))
+        ) {
             throw new AnkiError("Couldn't save the preset's settings.");
         }
         log(`Created preset "${deckName}".`);

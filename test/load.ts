@@ -30,7 +30,7 @@ export async function load() {
             import("@/queueDb"),
         ]);
     if (!storage.loadLink()) storage.saveLink(LINK, { quiet: true });
-    const full = () => sync.syncDue({ manual: true, quiet: true });
+    const full = () => sync.syncDue({ manual: true });
     /**
      * An automatic run within the hour after a full check, the review queue
      * just read: a quick check.
@@ -38,7 +38,7 @@ export async function load() {
     const quick = () => {
         world().gm.set("syncLastFull", Date.now());
         queueJustRead();
-        return sync.syncDue({ quiet: true });
+        return sync.syncDue();
     };
     /** Sends waiting answers, as each sync does first, and waits for them. */
     const settled = () => forward.afterAnswers(async () => {});

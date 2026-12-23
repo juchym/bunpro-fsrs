@@ -93,8 +93,12 @@ describe("the link", () => {
         expect(await st.loadInflight()).toEqual([]);
         expect([...world().gm.keys()].sort()).toEqual([
             "ankiLink",
+            "syncIgnoredWrapups",
+            "syncLastFull",
             "syncLastRun",
+            "syncWarned",
         ]);
+        expect(st.lastSyncRunAt.load()).toBe(0);
     });
 
     it("is gone even when the queue can't be cleared, and says so", async () => {
@@ -566,5 +570,49 @@ describe("when IndexedDB can't be used", () => {
         await expect(st.saveAnswer(answer)).rejects.toThrow(unusable);
         vi.restoreAllMocks();
         expect(await st.loadAnswers()).toEqual([]);
+    });
+});
+
+describe("what syncing remembers", () => {
+    const remember = () => {
+        st.lastSyncRunAt.save(1);
+        st.lastFullSyncAt.save(2);
+        st.reportedProblems.save(["10:removed"]);
+        st.ignoredWrapups.save([{ reviewId: 10, misses: 1 }]);
+    };
+    const remembered = () => [
+        st.lastSyncRunAt.load(),
+        st.lastFullSyncAt.load(),
+        st.reportedProblems.load(),
+        st.ignoredWrapups.load(),
+    ];
+
+    it.each([
+        [
+            "a link is saved",
+            () => {
+                st.saveLink(LINK);
+                return Promise.resolve();
+            },
+        ],
+        ["the deck is unlinked", () => st.clearLink()],
+    ])("is forgotten when %s, before panels hear of it", async (_, change) => {
+        remember();
+        let heard: unknown;
+        const stop = st.onLinkChanged(() => (heard = remembered()));
+        await change();
+        stop();
+        expect(heard).toEqual([0, 0, [], []]);
+    });
+
+    it("is kept when the account is added to the link", () => {
+        remember();
+        st.saveLink(LINK, { quiet: true });
+        expect(remembered()).toEqual([
+            1,
+            2,
+            ["10:removed"],
+            [{ reviewId: 10, misses: 1 }],
+        ]);
     });
 });

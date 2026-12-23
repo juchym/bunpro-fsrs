@@ -6,8 +6,9 @@
  *    it (forward.ts sends them one at a time, in order). Heard in this
  *    browser through the fetch hook, with the exact time; or found by
  *    polling (`FoundAnswers`, answers given on another device or browser):
- *    Bunpro's totals say how many there were; its history of the last 24
- *    hours says which were misses, and the handler queues them as answers.
+ *    Bunpro's totals say how many there were; its history (the last 24 hours
+ *    and the last session) says which were misses, and the handler queues
+ *    them as answers.
  *    Older ones are only known by the totals: the order and how many
  *    collapsed are unknown. A lesson answer is
  *    queued with the grades the lesson stands for (autoBridge.ts); if the first
@@ -57,7 +58,8 @@ export interface Answer extends StoredAnswer {
 /**
  * What detect.ts finds: answers given elsewhere, with Bunpro's state and how
  * many answers they stand for. handle.ts turns them into queued `Answer`s,
- * given Bunpro's history of the last 24 hours (bunpro/history.ts).
+ * given Bunpro's history of the last 24 hours and the last session
+ * (bunpro/history.ts).
  */
 export interface FoundAnswers {
     kind: "found";

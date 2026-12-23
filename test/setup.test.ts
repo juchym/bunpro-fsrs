@@ -282,6 +282,24 @@ describe("creating", () => {
         ]);
     });
 
+    it("works with a clone that has all the settings already (one of a stub deck's preset)", async () => {
+        const first = await create();
+        expect(first.error).toBeNull();
+        const { error, log } = await create({
+            deckName: "Second",
+            noteTypeName: "Second stub",
+            clonePresetId: 2,
+        });
+        expect(error).toBeNull();
+        expect(log).toContain('Created preset "Second".');
+        expect(world().presets.get(3)).toEqual({
+            ...world().presets.get(2),
+            id: 3,
+            name: "Second",
+        });
+        expect(world().anki).not.toContain("save preset 3");
+    });
+
     it("rolls back if the preset's settings weren't saved", async () => {
         world().before.saveDeckConfig = () => false;
         const { error } = await create();

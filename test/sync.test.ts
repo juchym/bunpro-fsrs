@@ -119,7 +119,10 @@ describe("rule 1: due in Anki → due on Bunpro", () => {
         const out = await t.quick();
         expect(review(2).streak).toBe(4);
         expect(texts(out)).toContain("Made 1 item due");
-        expect(world().notices).toEqual([]);
+        // Only what it changed: nothing about the deleted one.
+        expect(world().notices.map((n) => n.text)).toEqual(
+            out.map((r) => r.text),
+        );
     });
 
     it("leaves an item due in both", async () => {
@@ -395,10 +398,10 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
         setup([{ gp: 19, due: DAY0 + 3, next: NOW - H }]);
         queueJustRead();
         world().gm.set("syncLastFull", NOW - H);
-        await t.syncDue({ quiet: true });
+        await t.syncDue();
         expect(world().bunpro).toEqual([]);
         world().gm.set("syncLastFull", NOW - H - 1);
-        await t.syncDue({ quiet: true });
+        await t.syncDue();
         expect(review(19).streak).toBe(7);
         expect(world().gm.get("syncLastFull")).toBe(NOW);
     });
@@ -471,7 +474,7 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
     it("treats an unreadable last-full-check time as never", async () => {
         setup([{ gp: 64, due: DAY0 + 3, next: NOW - H }]);
         world().gm.set("syncLastFull", "an hour ago");
-        await t.syncDue({ quiet: true });
+        await t.syncDue();
         expect(nextOf(64)).toBeGreaterThanOrEqual(dayStart(DAY0 + 3));
     });
 
@@ -559,6 +562,53 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
             new RegExp(`^${name}: Again → relearning, next step `),
         );
 
+    it("says nothing of having nothing to change after recovering an answer", async () => {
+        setup([
+            {
+                gp: 20,
+                studied: 11,
+                acc: 90,
+                counts: "10/1",
+                due: DAY0 + 3,
+                next: NOW + 3 * D,
+            },
+            // In step, so there is a count to give.
+            { gp: 2, due: DAY0 + 3, next: NOW + 3 * D, goodIvl: 4 },
+        ]);
+        const out = await t.full();
+        expect(answers()).toEqual(["answer 2000 3"]);
+        expect(texts(out)).not.toContain("Nothing to change");
+        expect(texts(world().notices)).not.toContain("Nothing to change");
+    });
+
+    it("says nothing of having nothing to change after queuing misses in wrap-up", async () => {
+        setup([
+            { gp: 20, misses: 1, updated: NOW, due: DAY0 + 3, next: NOW - H },
+        ]);
+        const out = await t.full();
+        expect(answers()).toEqual(["answer 2000 1"]);
+        expect(out).toEqual([]);
+    });
+
+    it("counts the items in step when there is nothing to change", async () => {
+        setup([
+            { gp: 2, due: DAY0 + 3, next: NOW + 3 * D, goodIvl: 4 },
+            { gp: 3, due: DAY0 + 3, next: NOW + 3 * D, goodIvl: 4 },
+        ]);
+        expect((await t.full()).map((r) => r.text)).toEqual([
+            "Nothing to change: Bunpro matches Anki for all 2 bridged items.",
+        ]);
+    });
+
+    it("says answers are on their way when every stub waits for one", async () => {
+        setup([{ gp: 20, due: DAY0 + 3, next: NOW + 3 * D }]);
+        world().refuse.add(2000);
+        await t.saveAnswer({ reviewId: 200, grade: 3, at: NOW });
+        expect((await t.full()).map((r) => r.text)).toEqual([
+            "Nothing to change yet: answers are still on their way to Anki.",
+        ]);
+    });
+
     it("brings in a correct answer as Good and records Bunpro's counts", async () => {
         setup([
             {
@@ -572,9 +622,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         ]);
         const out = await t.full();
         // The sent answers tell it (above); the sync reports nothing for them.
-        expect(out.map((r) => r.text)).toEqual([
-            "Nothing to change: Bunpro matches Anki for all 0 bridged items.",
-        ]);
+        expect(out).toEqual([]);
         expect(answers()).toEqual(["answer 2000 3"]);
         expect(JSON.parse(stub(20).counts ?? "")).toMatchObject({
             v: 1,
@@ -1229,7 +1277,6 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 expect(answers()).toEqual([]);
                 expect(out.map((r) => r.text)).toEqual([
                     "gp20: Detected 1 review from the last session (Correct); its exact time and repeated misses unknown. Ignored: turned off in Experiments.",
-                    "Nothing to change: Bunpro matches Anki for all 0 bridged items.",
                 ]);
             });
 
@@ -1338,18 +1385,12 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 expect(answers()).toEqual([]);
                 expect(await t.loadAnswers()).toEqual([]);
                 expect(world().anki).toEqual(["counts 2001 14/2"]);
-                expect(out.map((r) => r.kind)).toEqual([
-                    "ok",
-                    "ok",
-                    "ok",
-                    "ok",
-                ]);
+                expect(out.map((r) => r.kind)).toEqual(["ok", "ok", "ok"]);
                 // No re-park: nothing was sent, so the item isn't followed.
                 expect(out.map((r) => r.text)).toEqual([
                     "gp20: Detected 1 review from the last session (Correct); its exact time and repeated misses unknown. Ignored: turned off in Experiments.",
                     "gp20: Detected 2 reviews from the last 24 hours (Correct, Missed); their exact times and repeated misses unknown. Ignored: turned off in Experiments.",
                     "gp20: Detected 1 review older than 24 hours (1 Correct); its time and number of repeated misses unknown. Ignored: turned off in Experiments.",
-                    "Nothing to change: Bunpro matches Anki for all 0 bridged items.",
                 ]);
                 // Found once: the counts match Bunpro's now.
                 world().anki.length = 0;
@@ -1368,7 +1409,6 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 expect(world().anki).toEqual(["counts 2001 11/1"]);
                 expect(out.map((r) => r.text)).toEqual([
                     "gp20: Detected 1 review from the last session (Correct); its exact time and repeated misses unknown. Ignored: turned off in Experiments.",
-                    "Nothing to change: Bunpro matches Anki for all 0 bridged items.",
                 ]);
             });
 
@@ -1383,7 +1423,6 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 expect(out.map((r) => r.text)).toEqual([
                     "gp20: Detected 1 review from the last session (Correct); its exact time and repeated misses unknown. Ignored: turned off in Experiments.",
                     "gp20: Detected 1 review from the last 24 hours (Correct); its exact time and repeated misses unknown. Ignored: turned off in Experiments.",
-                    "Nothing to change: Bunpro matches Anki for all 0 bridged items.",
                 ]);
             });
 
@@ -1394,7 +1433,6 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 expect(answers()).toEqual([]);
                 expect(out.map((r) => r.text)).toEqual([
                     "gp20: Detected 91 reviews older than 24 hours (90 Correct, 1 Missed); their times, order and number of repeated misses unknown. You've reviewed this over 100 times, so the Missed count may not be accurate. Ignored: turned off in Experiments.",
-                    "Nothing to change: Bunpro matches Anki for all 0 bridged items.",
                 ]);
             });
         });
@@ -2269,7 +2307,7 @@ describe("an item reset on Bunpro", () => {
         answeredElsewhere(108, 1, true);
         const auto = () => {
             world().gm.set("syncLastFull", 0);
-            return t.syncDue({ quiet: true });
+            return t.syncDue();
         };
         expect(reported(await auto())).toBe(true);
         expect(reported(await auto())).toBe(false);
@@ -2431,7 +2469,7 @@ describe("a change made on Bunpro's page", () => {
         world().onHydrate = () => {
             action = t.syncAfterAction([review(351).id]);
         };
-        await t.syncDue({ quiet: true });
+        await t.syncDue();
         expect(world().bunpro).toEqual([]); // the quick check leaves rule 2
         await action;
         expect(world().bunpro).toHaveLength(1);
@@ -2460,7 +2498,7 @@ describe("a change made on Bunpro's page", () => {
         world().onHydrate = () => {
             action = t.syncAfterAction(null);
         };
-        await t.syncDue({ quiet: true });
+        await t.syncDue();
         expect(world().bunpro).toEqual([]); // the quick check leaves rule 2
         await action;
         expect(review(353).streak).toBeGreaterThan(5);
@@ -2612,7 +2650,7 @@ describe("problems", () => {
         );
         // Automatic runs say so once.
         world().gm.set("syncLastFull", 0);
-        expect(texts(await t.syncDue({ quiet: true }))).toBe("");
+        expect(texts(await t.syncDue())).toBe("");
     });
 
     it("leaves a stub whose state a newer script wrote, and says so once", async () => {
@@ -2632,7 +2670,7 @@ describe("problems", () => {
         );
         // Automatic runs say so once.
         world().gm.set("syncLastFull", 0);
-        expect(texts(await t.syncDue({ quiet: true }))).toBe("");
+        expect(texts(await t.syncDue())).toBe("");
     });
 
     it("takes Bunpro's counts as the baseline for a state without a version, answering nothing", async () => {
@@ -2727,7 +2765,7 @@ describe("runs", () => {
         world().onHydrate = () => {
             manual = t.full();
         };
-        await t.syncDue({ quiet: true });
+        await t.syncDue();
         expect(world().bunpro).toEqual([]); // the quick check leaves rule 2
         expect(texts((await manual) ?? [])).toContain("Moved 1 item");
         expect(review(50).streak).toBeGreaterThan(5);
@@ -2737,7 +2775,7 @@ describe("runs", () => {
         setup([{ gp: 52, isDue: true, next: NOW + D }]);
         let second: Promise<{ text: string }[]> | undefined;
         world().onHydrate = () => {
-            second = t.syncDue({ quiet: true });
+            second = t.syncDue();
         };
         await t.full();
         expect(await second).toEqual([]);
@@ -2755,7 +2793,7 @@ describe("runs", () => {
             manual.push(t.full(), t.full());
         };
         expect(t.syncRunning()).toBe(false);
-        const quick = t.syncDue({ quiet: true });
+        const quick = t.syncDue();
         await quick;
         await Promise.all(manual);
         expect(manual).toHaveLength(2);
@@ -2777,7 +2815,7 @@ describe("runs", () => {
         world().before.findCards = () => {
             throw new Error("busy");
         };
-        expect(await t.syncDue({ quiet: true })).toEqual([]);
+        expect(await t.syncDue()).toEqual([]);
         expect(warn).toHaveBeenCalled();
     });
 
@@ -2786,7 +2824,7 @@ describe("runs", () => {
         expect(texts(await t.full())).toBe(
             "Not linked to Anki yet: open Settings to set up.",
         );
-        expect(await t.syncDue({ quiet: true })).toEqual([]);
+        expect(await t.syncDue()).toEqual([]);
     });
 
     it("shows a sync report every time, even when it reads the same", async () => {
@@ -2857,7 +2895,7 @@ describe("runs", () => {
 });
 
 describe("before a review session", () => {
-    const session = () => t.syncDue({ quiet: true, beforeSession: true });
+    const session = () => t.syncDue({ beforeSession: true });
 
     it("moves an item due on Bunpro that Anki doesn't want", async () => {
         setup([{ gp: 80, due: DAY0 + 3, next: NOW - H }]);
@@ -2899,7 +2937,7 @@ describe("before a review session", () => {
             stub(85).isDue = true;
             waiting = session();
         };
-        await t.syncDue({ quiet: true });
+        await t.syncDue();
         expect(review(85).streak).toBe(5);
         await waiting;
         expect(review(85).streak).toBe(4);
@@ -2930,7 +2968,7 @@ describe("syncsSettled", () => {
 
     it("resolves only after a running sync has finished, its Bunpro writes included", async () => {
         dueOnBunpro(90);
-        const sync = t.syncDue({ quiet: true });
+        const sync = t.syncDue();
         let writes: string[] | null = null;
         const settled = t.syncsSettled().then(() => {
             writes = [...world().bunpro];
@@ -2942,7 +2980,7 @@ describe("syncsSettled", () => {
 
     it("counts a call from the moment it is made, before its first await", async () => {
         dueOnBunpro(91);
-        const sync = t.syncDue({ quiet: true });
+        const sync = t.syncDue();
         await t.syncsSettled();
         expect(world().bunpro).toEqual([expect.stringMatching(/^set 910 /)]);
         await sync;
@@ -2960,9 +2998,9 @@ describe("syncsSettled", () => {
         world().onHydrate = () => {
             world().onHydrate = null;
             stub(93).isDue = true;
-            later = t.syncDue({ quiet: true, full: true });
+            later = t.syncDue({ full: true });
         };
-        const first = t.syncDue({ quiet: true });
+        const first = t.syncDue();
         await t.syncsSettled();
         expect(review(93).streak).toBe(4);
         await Promise.all([first, later]);
@@ -2974,7 +3012,7 @@ describe("syncsSettled", () => {
         world().before.findCards = () => {
             throw new Error("busy");
         };
-        const sync = t.syncDue({ quiet: true });
+        const sync = t.syncDue();
         await expect(t.syncsSettled()).resolves.toBeUndefined();
         await sync;
     });
@@ -3386,7 +3424,7 @@ describe("the debug line of each check", () => {
         inStep(601);
         let second: Promise<unknown> | undefined;
         world().onHydrate = () => {
-            second ??= t.syncDue({ quiet: true });
+            second ??= t.syncDue();
         };
         await t.full();
         await second;
@@ -3402,7 +3440,7 @@ describe("the debug line of each check", () => {
         world().before.findCards = () => {
             throw new Error("busy");
         };
-        await t.syncDue({ quiet: true, beforeSession: true });
+        await t.syncDue({ beforeSession: true });
         expect(lines()).toEqual([
             expect.stringMatching(
                 /^\[bunpro-fsrs\] check session quick: failed: .*busy/,
@@ -3416,14 +3454,14 @@ describe("the debug line of each check", () => {
 
     it("says when not linked", async () => {
         await t.clearLink();
-        await t.syncDue({ quiet: true });
+        await t.syncDue();
         expect(lines()).toEqual(["[bunpro-fsrs] check auto: not linked"]);
     });
 
     it("says when paused for an account mismatch, manual or not", async () => {
         inStep(603);
         world().userId = 2;
-        await t.syncDue({ quiet: true });
+        await t.syncDue();
         await t.full();
         expect(lines()).toEqual([
             "[bunpro-fsrs] check auto: paused, account mismatch",
@@ -3434,7 +3472,7 @@ describe("the debug line of each check", () => {
     it("counts the items only Bunpro has due, with one line for them too", async () => {
         setup([{ gp: 604, due: DAY0 + 3, next: NOW - H }]);
         world().gm.set("syncLastFull", Date.now());
-        await t.syncDue({ quiet: true });
+        await t.syncDue();
         expect(world().bunpro).toEqual([expect.stringMatching(/^set 6040 /)]);
         expect(lines()).toEqual([
             "[bunpro-fsrs] check auto quick: 0 due in Anki, 0 looked at; queue read, 1 due on Bunpro not in Anki",
@@ -3444,7 +3482,7 @@ describe("the debug line of each check", () => {
     it("names the hourly full check", async () => {
         setup([{ gp: 605, isDue: true, next: NOW - H }]);
         world().gm.set("syncLastFull", NOW - 2 * H);
-        await t.syncDue({ quiet: true });
+        await t.syncDue();
         expect(lines()).toEqual([
             "[bunpro-fsrs] check auto full: 1 due in Anki, 1 looked at",
         ]);
@@ -3560,14 +3598,12 @@ describe("a problem of a stub a quick check doesn't look at", () => {
     it("stays told across quick checks", async () => {
         items();
         world().reviews.delete(510);
-        expect(texts(await t.syncDue({ full: true, quiet: true }))).toContain(
+        expect(texts(await t.syncDue({ full: true }))).toContain(
             "gp510 (not found",
         );
         await t.quick();
         expect(world().gm.get("syncWarned")).toEqual(["5100:removed"]);
-        expect(
-            texts(await t.syncDue({ full: true, quiet: true })),
-        ).not.toContain("gp510");
+        expect(texts(await t.syncDue({ full: true }))).not.toContain("gp510");
     });
 
     it("is dropped by the next check that looks at it, and told again", async () => {
@@ -3586,7 +3622,7 @@ describe("a problem of a stub a quick check doesn't look at", () => {
     it("is dropped by a check of everything once its stub is gone", async () => {
         items();
         world().gm.set("syncWarned", ["9990:removed"]);
-        await t.syncDue({ full: true, quiet: true });
+        await t.syncDue({ full: true });
         expect(world().gm.get("syncWarned")).toEqual([]);
     });
 });

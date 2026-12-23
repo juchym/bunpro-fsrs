@@ -49,7 +49,8 @@ export async function queueWrapupMisses(
     const link = loadLink();
     if (!link) return;
     for (const review of reviews) {
-        if (review.pendingMisses <= 0) continue;
+        // Of an item Bunpro's own FSRS schedules, only answers given here reach Anki.
+        if (review.pendingMisses <= 0 || review.fsrs) continue;
         const stub = await findStubByReviewId(link, review.id);
         if (stub && !stub.newer) await queueUnheard(stub, review, seen);
     }
