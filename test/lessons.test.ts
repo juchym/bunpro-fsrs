@@ -1,7 +1,7 @@
 /** New lessons: bridged automatically after their lesson answer, if switched on. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { resetWorld, review, setup, world } from "./fakes/world";
+import { resetWorld, review, setup, stub, world } from "./fakes/world";
 import { load } from "./load";
 
 let t: Awaited<ReturnType<typeof load>>;
@@ -167,6 +167,8 @@ describe("bridging a new lesson", () => {
             `gp95: Good → review, 10 d · Bunpro stage ${stage}`,
         ]);
         expect(review(95).streak).toBe(stage);
+        // Read once to make the stub and count the answers, once to move.
+        expect(world().hydrated).toEqual([95, 95]);
         // Only the last answer moved the Bunpro item.
         expect(world().bunpro).toEqual([`set 950 ${stage}`]);
     });
@@ -284,5 +286,147 @@ describe("bridging a new lesson", () => {
         expect(notices()).toBe(
             "gp101: couldn't bridge the new lesson (AnkiError: AnkiConnect addNote: collection is locked). Bridge it from its page.",
         );
+    });
+});
+
+describe("a lesson of an item that already has a stub", () => {
+    /** 銀行's case: the card reset in Anki, the item removed from reviews, then learned again. */
+    function resetStub(gp: number, extra: { fsrs?: boolean } = {}) {
+        setup([
+            {
+                gp,
+                streak: 1,
+                studied: 1,
+                acc: 100,
+                next: NOW + 4 * 3600e3,
+                queue: 0,
+                counts: "0/0",
+                ...extra,
+            },
+        ]);
+    }
+
+    const counts = () => world().anki.filter((a) => a.startsWith("counts"));
+    const told = () => world().notices.map((n) => n.text);
+
+    it("sends a quiz miss and the lesson, records Bunpro's counts and stays in step", async () => {
+        resetStub(110);
+        await answer(110, true, 1);
+        expect(answers()).toEqual([
+            "answer 11000 1",
+            "answer 11000 1",
+            "answer 11000 3",
+        ]);
+        expect(counts()).toEqual(Array(3).fill("counts 11001 1/0"));
+        expect(told()).toEqual([
+            expect.stringMatching(/^gp110: Again \(write-up\) → /),
+            expect.stringMatching(/^gp110: Again \(miss\) → /),
+            expect.stringMatching(
+                /^gp110: Good → review, 10 d · Bunpro stage 7$/,
+            ),
+        ]);
+        expect([...world().stubs.keys()]).toEqual([11000]);
+        // One read for the lesson's counts, one to move the item.
+        expect(world().hydrated).toEqual([110, 110]);
+        const written = world().anki.length;
+        const moved = [...world().bunpro];
+        await t.full();
+        expect(world().anki.length).toBe(written);
+        expect(world().bunpro).toEqual(moved);
+    });
+
+    it("works with the auto-bridge switch off", async () => {
+        resetStub(111);
+        t.saveAutoBridge({ GrammarPoint: false, Vocab: false });
+        await answer(111, true);
+        expect(answers()).toEqual(["answer 11100 1", "answer 11100 3"]);
+        expect(counts()).toEqual(Array(2).fill("counts 11101 1/0"));
+        expect(told()[0]).toMatch(/^gp111: Again \(write-up\) → /);
+    });
+
+    it("sends the answers of an item Bunpro schedules with its own FSRS", async () => {
+        resetStub(112, { fsrs: true });
+        await answer(112, true);
+        expect(answers()).toEqual(["answer 11200 1", "answer 11200 3"]);
+        expect(counts()).toEqual(Array(2).fill("counts 11201 1/0"));
+        expect(notices()).not.toContain("not bridged");
+        expect(world().bunpro).toEqual([]);
+    });
+
+    it.each([
+        [
+            "can't be read",
+            () => world().failPaths.set("/reviews/hydrate_reviewables", 500),
+        ],
+        ["isn't found", () => world().reviews.clear()],
+        ["has another review id", () => (review(113).id = 1)],
+        ["is of a stub that names no item", () => (stub(113).type = "Kanji")],
+    ])(
+        "counts one answer and no miss when the review %s",
+        async (_, break_) => {
+            resetStub(113);
+            break_();
+            await answer(113, true, 1);
+            expect(answers()).toEqual([
+                "answer 11300 1",
+                "answer 11300 1",
+                "answer 11300 3",
+            ]);
+            expect(counts()).toEqual([
+                "counts 11301 0/0",
+                "counts 11301 0/0",
+                "counts 11301 1/0",
+            ]);
+            expect(await t.loadAnswers()).toEqual([]);
+        },
+    );
+
+    it("reads Bunpro's counts again for answers sent in a later flush", async () => {
+        resetStub(114);
+        world().answersLeft = 1;
+        await answer(114, true, 1);
+        expect(answers()).toEqual(["answer 11400 1"]);
+        world().answersLeft = Infinity;
+        await t.settled();
+        expect(answers()).toEqual([
+            "answer 11400 1",
+            "answer 11400 1",
+            "answer 11400 3",
+        ]);
+        expect(counts()).toEqual(Array(3).fill("counts 11401 1/0"));
+        // The later flush knows nothing of the lesson: plain labels.
+        expect(told().at(-2)).toMatch(/^gp114: Again → /);
+        expect(notices()).not.toContain("new lesson bridged");
+    });
+
+    it("counts no miss in a later flush that can't read the review", async () => {
+        resetStub(115);
+        world().failPaths.set("/reviews/hydrate_reviewables", 500);
+        world().answersLeft = 1;
+        await answer(115, true);
+        world().answersLeft = Infinity;
+        await t.settled();
+        expect(counts()).toEqual(["counts 11501 0/0", "counts 11501 1/0"]);
+    });
+
+    it("doesn't count the lesson twice when only a later flush can't read the review", async () => {
+        resetStub(117);
+        world().answersLeft = 1;
+        await answer(117, true);
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        world().failPaths.set("/reviews/hydrate_reviewables", 500);
+        world().answersLeft = Infinity;
+        await t.settled();
+        expect(answers()).toEqual(["answer 11700 1", "answer 11700 3"]);
+        expect(counts()).toEqual(Array(2).fill("counts 11701 1/0"));
+    });
+
+    it("records Bunpro's counts though the stub is suspended, so syncing sends nothing", async () => {
+        resetStub(116);
+        stub(116).queue = -1;
+        await answer(116, true);
+        expect(answers()).toEqual([]);
+        expect(counts()).toEqual(Array(2).fill("counts 11601 1/0"));
+        expect(await t.loadAnswers()).toEqual([]);
     });
 });

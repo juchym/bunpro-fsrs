@@ -10,8 +10,8 @@
  *    hours says which were misses, and the handler queues them as answers.
  *    Older ones are only known by the totals: the order and how many
  *    collapsed are unknown. A lesson answer is
- *    queued with the grades the lesson stands for (autoBridge.ts); the first
- *    one finds no stub and bridges the item (lessons done elsewhere aren't
+ *    queued with the grades the lesson stands for (autoBridge.ts); if the first
+ *    one finds no stub, it bridges the item (lessons done elsewhere aren't
  *    detected yet).
  * 2. Due status mismatch: Anki and Bunpro disagree on whether the
  *    item is due, now. No status is

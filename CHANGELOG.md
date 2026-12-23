@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A lesson of an item that is already bridged (after resetting its card in Anki, say) is
+  now handled like any lesson: the stub gets Bunpro's counts, which don't hold the lesson's
+  misses against you, and the messages say "Again (write-up)" and "Again (miss)". Before,
+  the stub could count a miss until the next full check.
 - An answer that Bunpro's page reports twice is sent to Anki once. Before, a second Good
   put the stub ahead of Bunpro, and the next check took that for a reset on Bunpro and sent
   answers you never gave; a second Again shortened the card's next interval. Now a lower

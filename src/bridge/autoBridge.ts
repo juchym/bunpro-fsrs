@@ -14,8 +14,9 @@
  * preset gets, Good graduates the card and the item is parked to its date;
  * with no steps, FSRS keeps it in same-day learning until a Bunpro review.
  * The lesson answer is queued with those answers (lessonAnswers), the first
- * carrying the lesson; forwarding finds no stub for it and has bridgeLesson
- * make the stub, then sends it every answer like any other.
+ * carrying the lesson. If forwarding finds no stub for it, bridgeLesson makes
+ * one; either way every answer is then sent like any other, with the counts
+ * Bunpro has.
  */
 import { addStubNote, findStub } from "@/anki/stubs";
 import type { LessonItem } from "@/bunpro/answers";

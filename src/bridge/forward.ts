@@ -149,10 +149,16 @@ interface Run {
     lines: { text: string; failed: boolean }[];
     /** The answer of the last of those lines, and what it was called. */
     untold?: { stored: StoredAnswer; label: string };
-    /** The lesson, once its stub was made. */
+    /** The lesson, once the answer carrying it was met. */
     lesson?: Lesson;
-    /** Bunpro's state when the stub was made: the counts of the lesson's answers. */
-    review?: ReviewState;
+    /** Whether this lesson made the stub. */
+    bridged?: boolean;
+    /**
+     * Bunpro's state for the lesson's answers, whose counts are recorded; null
+     * if it couldn't be had. Read once a run, also if the lesson's first
+     * answers went in an earlier one.
+     */
+    review?: ReviewState | null;
     /** The misses given elsewhere that were queued from the review page's list. */
     wrapup?: { misses: number };
 }
@@ -278,6 +284,24 @@ async function hasEveryMiss(stub: Stub, now: ReviewState): Promise<boolean> {
     return now.pendingMisses <= answersSince(rows, now.startedAt ?? 0).open;
 }
 
+/**
+ * Bunpro's review of a lesson's answers. Null if it can't be had: that doesn't
+ * hold up the answers (see liveCounts).
+ */
+async function lessonReview(
+    stub: Stub,
+    reviewId: number,
+): Promise<ReviewState | null> {
+    if (!stub.item) return null;
+    try {
+        const reviews = await fetchReviewsFor([stub.item]);
+        return reviews.find((r) => r.id === reviewId) ?? null;
+    } catch (error) {
+        console.warn("[bunpro-fsrs] couldn't read the lesson's review", error);
+        return null;
+    }
+}
+
 /** Sends one waiting answer to its stub. */
 async function forward(
     stored: StoredAnswer,
@@ -293,16 +317,15 @@ async function forward(
     const label = stored.grade === 3 ? "Good" : "Again";
     try {
         let stub = await findStubByReviewId(link, stored.reviewId);
-        if (!stub && stored.lesson) {
+        if (stored.lesson) {
+            run.lesson = stored.lesson;
             // A new lesson may get its stub now, if its type is switched on.
-            const review = await bridgeLesson(
-                link,
-                stored.reviewId,
-                stored.lesson,
-            );
+            const review =
+                !stub &&
+                (await bridgeLesson(link, stored.reviewId, stored.lesson));
             if (review) {
-                run.lesson = stored.lesson;
                 run.review = review;
+                run.bridged = true;
                 stub = await findStubByReviewId(link, stored.reviewId);
             }
         }
@@ -316,6 +339,8 @@ async function forward(
             );
             return "hold";
         }
+        if ((stored.lesson || stored.fromLesson) && run.review === undefined)
+            run.review = await lessonReview(stub, stored.reviewId);
         // An earlier send of this answer may have reached Anki after all.
         if (!(await recoverSending(stub, answerKey(stored)))) {
             // After recoverSending: the stub's counts include an earlier send.
@@ -342,8 +367,8 @@ async function forward(
             if (applied.kind === "refused") {
                 if (applied.blocked) {
                     // So syncing doesn't find the answer again as one given elsewhere.
-                    if (stored.review)
-                        await writeCounts(stub.noteId, countsOf(stored.review));
+                    if (answer.review)
+                        await writeCounts(stub.noteId, countsOf(answer.review));
                     notify(
                         "warn",
                         `${stub.name}: the stub is ${applied.blocked} in Anki, so ${label} wasn't sent. Unsuspend or unbury it to keep it in step.`,
@@ -432,8 +457,7 @@ async function tell(
     sent: string,
 ): Promise<void> {
     const correct = last.grade === 3;
-    const { lesson } = run;
-    if (lesson) {
+    if (run.bridged) {
         notify("ok", `${stub.name}: new lesson bridged.`);
     } else if (run.wrapup) {
         notify("ok", `${stub.name}: ${wrapupNotice(run.wrapup.misses, true)}`);
@@ -486,15 +510,23 @@ type Applied =
     { kind: "refused"; blocked: string | null } | { kind: "applied" };
 
 /**
- * The counts after a live answer, when Bunpro's state isn't known. Bunpro
+ * The counts after an answer given here, when Bunpro's state isn't known. Bunpro
  * counts a miss only with its wrap-up (nothing changes before): then one
  * answer, and one wrong answer however many misses came first. So an Again
  * changes nothing, and a Good adds one answer, a wrong one if Anki holds Agains
  * for the attempt (read before the Good is sent). Null if the stub has no
  * counts.
+ *
+ * A lesson starts Bunpro's counts from 0, and its misses aren't held against
+ * you, though Anki has Agains for them: after its Good they are 1/0. Not added
+ * to the stub's, which may have the lesson already (from an earlier flush).
  */
-async function liveCounts(stub: Stub, grade: 1 | 3): Promise<Stub["counts"]> {
+async function liveCounts(
+    stub: Stub,
+    { grade, fromLesson }: Answer,
+): Promise<Stub["counts"]> {
     if (!stub.counts || grade === 1) return stub.counts;
+    if (fromLesson) return { studied: 1, misses: 0 };
     const missed = (await openMisses(stub.cardId)) > 0;
     return {
         studied: stub.counts.studied + 1,
@@ -520,7 +552,7 @@ async function applyToStub(
     onTaken: () => Promise<void>,
 ): Promise<Applied> {
     const { grade, review } = answer;
-    const counts = review ? countsOf(review) : await liveCounts(stub, grade);
+    const counts = review ? countsOf(review) : await liveCounts(stub, answer);
     // Before Anki hears anything, so a send cut short can be picked up again.
     await saveSending(stub.cardId, {
         at: Date.now(),
