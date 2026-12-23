@@ -92,13 +92,19 @@ the stage errs. Both count your interval modifier.
 - An item Bunpro schedules with its own FSRS is left alone (see below).
 - Answers from elsewhere aren't sent if you turned off their switch under _Experiments_ in
   Settings (see below).
-- A suspended or buried stub counts as not due in Anki.
+- A suspended or buried stub counts as not due in Anki. An answer to its item isn't sent
+  to Anki; the Log says so.
 
 **Good to know**
 
 - Bunpro's day may start before Anki's: with daily timing Bunpro releases items at 3 AM,
   and Anki's day starts at 4 AM by default. An item released in between is moved away
   (rule 5) and made due again when Anki's day starts (rule 4).
+- For the same reason, a newly bridged item's first review may come up to a day before
+  Bunpro's date: 3 AM still belongs to Anki's previous day. So right after bridging a deck,
+  the items Bunpro would release at the next 3 AM become due at once. After its first
+  review an item follows Anki's schedule. To avoid both, set _Next day starts at_ in Anki's
+  preferences to 3.
 - Until the script has run, other devices show Bunpro's own schedule.
 - Master+ brings a Master item back about 8 months after it gets there. If Anki doesn't
   want it yet, the script sets it to Master again, which starts the 8 months over.
@@ -112,8 +118,9 @@ the stage errs. Both count your interval modifier.
   says so. A stub whose state was written by a newer version of the script is left alone,
   with a warning to update.
 - **Anki must be running.** Answers it can't take wait in bunpro.jp's IndexedDB
-  (even after you close the tab) and wait until Anki takes them. Clearing the
-  site's data drops them; syncing then finds them as answers given elsewhere.
+  (even after you close the tab) and wait until Anki takes them, except those to a
+  suspended or buried stub (see above). Clearing the site's data drops them; syncing
+  then finds them as answers given elsewhere.
 - **Don't study the Bunpro deck in Anki:** the stubs only let FSRS schedule. Tune its
   preset as you like (steps, retention, parameters). Unbridged items keep Bunpro's own
   schedule.
@@ -237,3 +244,5 @@ loads at once stand in for two tabs, sharing storage and the Web Lock.
 
 To release, bump `version` in `package.json`, update `CHANGELOG.md`, and push a
 `vX.Y.Z` tag. The workflow checks, tests and builds the script and attaches it to a GitHub release.
+A version with a hyphen (`v1.0.0-rc.1`) becomes a pre-release: installed scripts aren't offered it,
+so install it from its release page.

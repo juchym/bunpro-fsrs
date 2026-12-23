@@ -21,6 +21,8 @@ jobs:
       - run: pnpm build
       - uses: softprops/action-gh-release@v3
         with:
+          # 1.0.0-rc.1: not "Latest", which is what installed scripts update from.
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             dist/bunpro-fsrs.user.js
             dist/bunpro-fsrs.meta.js
