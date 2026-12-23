@@ -26,10 +26,16 @@ import {
     type Stub,
 } from "@/anki/stubs";
 import type { ReviewState } from "@/bunpro/items";
-import { ignoredWrapups, loadAnswers, loadLink, saveAnswer } from "@/storage";
+import {
+    ignoredWrapups,
+    loadAnswers,
+    loadLink,
+    type Recover,
+    saveAnswer,
+} from "@/storage";
 
 import { flushPending } from "./forward";
-import { wrapupNotice } from "./foundNotices";
+import { type FoundNotice, ignoredOf, wrapupNotice } from "./foundNotices";
 
 /**
  * Queues the Agains Anki lacks for these reviews, and sends the waiting
@@ -70,15 +76,15 @@ async function unheardCount(
 
 /**
  * Stores one Again for each of the review's misses that Anki hasn't heard.
- * Syncing uses it too, for the items it finds in wrap-up.
+ * Syncing uses it too, for the items it finds in wrap-up. Returns how many.
  */
 export async function queueUnheard(
     stub: Stub,
     review: ReviewState,
     seen: number,
-): Promise<void> {
+): Promise<number> {
     const unheard = await unheardCount(stub, review, seen);
-    if (unheard <= 0) return;
+    if (unheard <= 0) return 0;
     // `updatedAt` changes with anything that touches the review, so it can't
     // date the misses: they are placed a ms apart, the last just before `seen`,
     // skipping a time that a waiting answer of the review already has (its
@@ -102,6 +108,7 @@ export async function queueUnheard(
             }),
         ),
     );
+    return unheard;
 }
 
 /** The misses of each review already told as ignored, by review id. */
@@ -122,14 +129,17 @@ export async function ignoreUnheard(
     stub: Stub,
     review: ReviewState,
     seen: number,
-): Promise<string | null> {
+): Promise<(FoundNotice & { recover: Recover }) | null> {
     const unheard = await unheardCount(stub, review, seen);
     const told = toldIgnored();
     const fresh = unheard - (told.get(review.id) ?? 0);
     if (fresh <= 0) return null;
     told.set(review.id, unheard);
     saveIgnored(told);
-    return `${stub.name}: ${wrapupNotice(fresh, false)}`;
+    return {
+        text: `${stub.name}: ${wrapupNotice(fresh, false)}`,
+        recover: { ...ignoredOf(stub.name, review), kind: "wrapup" },
+    };
 }
 
 /** Forgets what was told for a review that left its wrap-up, so a later one is told again. */

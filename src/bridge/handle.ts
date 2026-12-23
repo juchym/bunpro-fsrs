@@ -14,7 +14,12 @@ import {
 import type { HistoryEntry } from "@/bunpro/history";
 import { fetchReviewsFor, type ItemRef } from "@/bunpro/items";
 import { addReview, removeReview, setStreak } from "@/bunpro/streak";
-import { type FoundPart, loadExperiments, saveAnswer } from "@/storage";
+import {
+    type FoundPart,
+    loadExperiments,
+    type Recover,
+    saveAnswer,
+} from "@/storage";
 
 import type {
     AddBack,
@@ -36,6 +41,8 @@ export interface Notice {
     kind: "notice";
     level: "ok" | "warn";
     text: string;
+    /** For ignored answers: what its Recover button needs. */
+    recover?: Recover;
 }
 
 /** Follows the new review, as Link existing would; the notice to show. */
@@ -64,6 +71,19 @@ export const handleCounts = (stub: Stub, event: RecordCounts): Promise<void> =>
 
 /** Where a found answer was recovered from: the Experiments switch that sent it. */
 type Source = "last24h" | "lastSession" | "older";
+
+/**
+ * Found answers without the first one if Anki has it: the oldest closes the
+ * attempt still open in `rows` (the card's review-log rows), so an Again there
+ * is one Anki already heard.
+ */
+export function dropHeardAgain<T extends { grade: 1 | 3 }>(
+    found: T[],
+    rows: readonly ReviewRow[],
+): T[] {
+    const { open } = answersSince(rows, 0);
+    return open > 0 && found[0]?.grade === 1 ? found.slice(1) : found;
+}
 
 /**
  * Answers Bunpro has that the stub never got (see detect.ts): queued like any
@@ -130,18 +150,17 @@ export async function handleFoundAnswers(
         olderCount === 0 ? [] : misses > takenMisses ? [1, 3] : [3];
     // The totals can count more misses than there are older reviews (past 100).
     const missed = Math.min(olderCount, Math.max(0, misses - takenMisses));
-    const queued: { grade: 1 | 3; hour?: number; source: Source }[] = [];
+    const lacked: { grade: 1 | 3; hour?: number; source: Source }[] = [];
     if (experiments.older)
         for (const grade of olderGrades)
-            queued.push({ grade, source: "older" });
+            lacked.push({ grade, source: "older" });
     for (const entry of [...sent].reverse()) {
         const { correct, hour } = entry;
         const source = sourceOf(entry);
-        if (!correct) queued.push({ grade: 1, hour, source });
-        queued.push({ grade: 3, hour, source });
+        if (!correct) lacked.push({ grade: 1, hour, source });
+        lacked.push({ grade: 3, hour, source });
     }
-    const { open } = answersSince(rows, 0);
-    if (open > 0 && queued[0]?.grade === 1) queued.shift();
+    const queued = dropHeardAgain(lacked, rows);
     // A history entry not sent counts under the last session if it has it.
     const leftOf = (source: Source) =>
         notSent.filter(
@@ -187,10 +206,11 @@ export async function handleFoundAnswers(
     if (queued.length === 0) {
         await writeCounts(stub.noteId, countsOf(review));
         // Nothing was sent, so no answer tells what was found: say it here.
-        return foundNotices(sources(), review).map((text) => ({
+        return foundNotices(sources(), review, stub.name).map((notice) => ({
+            ...notice,
             kind: "notice",
             level: "ok",
-            text: `${stub.name}: ${text}`,
+            text: `${stub.name}: ${notice.text}`,
         }));
     }
     // Inferred answers are older than every history entry: they take the ms

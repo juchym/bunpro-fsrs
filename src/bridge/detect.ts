@@ -97,7 +97,7 @@ function notFoundProblem(stub: DetectInput["stub"]): Problem {
  * know what setting a stage does to it: never touch it. Keyed by the stub's
  * review ID, as a new review isn't followed either.
  */
-function fsrsProblem(
+export function fsrsProblem(
     stub: DetectInput["stub"],
     review: ReviewState,
 ): Problem | null {

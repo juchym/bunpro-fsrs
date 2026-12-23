@@ -428,6 +428,12 @@ label.check input {
     min-width: 0;
     overflow-wrap: anywhere;
 }
+.notifications .recover {
+    flex: none;
+    margin-left: auto;
+    padding: 2px 8px;
+    font-size: 12px;
+}
 .kind {
     flex: none;
     line-height: 0;

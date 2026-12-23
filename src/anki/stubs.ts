@@ -329,7 +329,7 @@ async function findStubCard(
 }
 
 /** The stub for an item, if there is one. */
-export const findStub = (link: AnkiLink, item: Item) =>
+export const findStub = (link: AnkiLink, item: ItemRef) =>
     findStubCard(
         link,
         `"ReviewableType:${item.type}" "ReviewableId:${item.id}"`,

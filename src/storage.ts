@@ -522,12 +522,37 @@ function onSaved(keys: readonly string[], onChange: () => void) {
     return () => ids.forEach((id) => GM_removeValueChangeListener(id));
 }
 
+const recoverShape = {
+    reviewId: z.number(),
+    item: z.object({ type: z.enum(REVIEWABLE_TYPES), id: z.number() }),
+    /** The stub's name, to tell what became of them. */
+    name: z.string(),
+    /** Bunpro's counts when the answers were ignored: changed, they aren't sent. */
+    counts: z.object({ studied: z.number(), misses: z.number() }),
+};
+
+/**
+ * What a log entry's Recover button needs to send the answers it says were
+ * ignored: those one source found by syncing, or misses still in wrap-up.
+ */
+const RecoverSchema = z.union([
+    z.object({
+        ...recoverShape,
+        kind: z.enum(["found"]),
+        source: z.enum(["lastSession", "last24h", "older"]),
+        part: FoundPartSchema,
+    }),
+    z.object({ ...recoverShape, kind: z.enum(["wrapup"]) }),
+]);
+export type Recover = z.infer<typeof RecoverSchema>;
+
 const LogEntrySchema = z.object({
     id: z.number(),
     /** ms since epoch. */
     at: z.number(),
     kind: z.enum(["ok", "warn", "error"]),
     text: z.string(),
+    recover: z.optional(RecoverSchema),
 });
 export type LogEntry = z.infer<typeof LogEntrySchema>;
 
@@ -544,12 +569,40 @@ export const notificationLog = stored<LogEntry[]>(
 );
 const logReadTo = stored(LOG_READ_KEY, z.number(), 0);
 
-export function addNotification(kind: LogEntry["kind"], text: string): void {
+export function addNotification(
+    kind: LogEntry["kind"],
+    text: string,
+    recover?: Recover,
+): void {
     const entries = notificationLog.load();
     // Above what was read, even after a Clear: else the entry would count as read.
     const id = Math.max(entries.at(-1)?.id ?? 0, logReadTo.load()) + 1;
-    const entry = { id, at: Date.now(), kind, text };
+    const entry = {
+        id,
+        at: Date.now(),
+        kind,
+        text,
+        ...(recover ? { recover } : {}),
+    };
     notificationLog.save([...entries, entry].slice(-LOG_KEPT));
+}
+
+/** What the Recover button of the log entry `id` needs, if it still has one. */
+export const loadRecover = (id: number): Recover | undefined =>
+    notificationLog.load().find((entry) => entry.id === id)?.recover;
+
+/**
+ * Takes the Recover button off a log entry. Read, changed and saved in one go,
+ * so entries added meanwhile (by a sync or another tab) stay.
+ */
+export function removeRecover(id: number): void {
+    notificationLog.save(
+        notificationLog.load().map((entry) => {
+            if (entry.id !== id) return entry;
+            const { recover: _, ...rest } = entry;
+            return rest;
+        }),
+    );
 }
 
 /** How many errors and warnings haven't been seen yet; "ok" ones never count. */

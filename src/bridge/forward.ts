@@ -373,8 +373,12 @@ async function tell(
     } else if (run.wrapup) {
         notify("ok", `${stub.name}: ${wrapupNotice(run.wrapup.misses, true)}`);
     } else if (last.found?.sources) {
-        for (const text of foundNotices(last.found.sources, last.review))
-            notify("ok", `${stub.name}: ${text}`);
+        for (const { text, recover } of foundNotices(
+            last.found.sources,
+            last.review,
+            stub.name,
+        ))
+            notify("ok", `${stub.name}: ${text}`, recover);
     } else if (last.found) {
         // Stored before the sources were kept: told by its totals.
         const { fromHistory, skipped = 0 } = last.found;

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Answers ignored because their Experiments switch was off can still be sent to Anki, with
+  the Recover button on their entry in Settings → Log, unless the item changed since.
 - Items Bunpro schedules with its own FSRS are left to Bunpro: they can't be bridged, and a
   bridged one that switches to it is no longer moved, removed or added back there; it is
   reported once, so you can unbridge it.

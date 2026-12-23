@@ -1,0 +1,69 @@
+// @vitest-environment happy-dom
+/** The Recover button on Settings → Log's entries. */
+import { cleanup, fireEvent, render, screen } from "@testing-library/preact";
+import { h } from "preact";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { D, DAY0, resetWorld, setup, world } from "./fakes/world";
+import { load } from "./load";
+import { viWaitFor } from "./waitFor";
+
+// The real notices: the log entries are what is recovered from.
+vi.unmock("@/ui/notice");
+
+const NOW = new Date(2026, 11, 13, 10, 0).getTime();
+
+beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    resetWorld();
+    const t = await load();
+    setup([
+        {
+            gp: 20,
+            studied: 11,
+            acc: 90,
+            counts: "10/1",
+            due: DAY0 + 3,
+            next: NOW + D,
+        },
+    ]);
+    t.saveExperiments({ ...t.loadExperiments(), older: false });
+    await t.full();
+    const { Notifications } = await import("@/ui/Notifications");
+    render(h(Notifications, {}));
+});
+afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+});
+
+const button = () =>
+    screen.queryByRole<HTMLButtonElement>("button", { name: "Recover" });
+
+describe("the log's Recover button", () => {
+    it("is disabled while it runs, and leaves the entry without it", async () => {
+        const shown = button();
+        if (!shown) throw new Error("no button");
+
+        fireEvent.click(shown);
+
+        await viWaitFor(() => expect(shown.disabled).toBe(true));
+        await viWaitFor(() => expect(button()).toBeNull());
+        expect(screen.getByText(/^gp20: Detected /)).toBeTruthy();
+        await screen.findByText(/^gp20: Recovered /);
+        expect(world().anki).toContain("answer 2000 3");
+    });
+
+    it("can be pressed again after it failed", async () => {
+        world().failPaths.set("/reviews/hydrate_reviewables", 500);
+        const shown = button();
+        if (!shown) throw new Error("no button");
+
+        fireEvent.click(shown);
+
+        await screen.findByText(/^gp20: couldn't recover the answers: /);
+        await viWaitFor(() => expect(button()?.disabled).toBe(false));
+    });
+});

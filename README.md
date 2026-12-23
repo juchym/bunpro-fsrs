@@ -125,8 +125,10 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
 - **Each way of recovering answers has a switch under Experiments in Settings, all
   on:** "Recover answers from unfinished wrap-ups", "…from the last session", "…from the
   last 24 hours" and "Recover answers older than 24 hours". Turning one off means those answers aren't
-  sent to Anki; Anki keeps its schedule. With the wrap-ups switch off, a miss given
-  elsewhere whose wrap-up you then pass here reaches Anki as Good only.
+  sent to Anki; Anki keeps its schedule. What was ignored this way can still be sent with
+  Recover on its entry in Settings → Log, unless the item changed since. With the wrap-ups
+  switch off, a miss given elsewhere whose wrap-up you then pass here reaches Anki as Good
+  only.
 - **Each miss is its own Again.** Missing a wrap-up re-ask several times in the
   browser reaches Anki as several Agains. So do misses given elsewhere that are still
   in wrap-up: when a review page opens here, the script reads the misses Bunpro counts

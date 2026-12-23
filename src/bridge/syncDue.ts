@@ -81,6 +81,7 @@ import {
     loadLink,
     loadAnswers,
     loadExperiments,
+    type Recover,
     reportedProblems,
     stageRule,
 } from "@/storage";
@@ -122,6 +123,12 @@ export interface SyncReport {
     kind: "ok" | "warn" | "error";
     text: string;
 }
+
+type Report = (
+    kind: SyncReport["kind"],
+    text: string,
+    recover?: Recover,
+) => void;
 
 /** Calls of syncDue in progress, from the moment each is made. */
 let calls = 0;
@@ -192,10 +199,11 @@ async function syncOnce(
     facts: CheckFacts,
 ): Promise<SyncReport[]> {
     const reports: SyncReport[] = [];
-    const report = (kind: SyncReport["kind"], text: string) => {
+    const report: Report = (kind, text, recover) => {
         reports.push({ kind, text });
-        // A manual run is shown whole: the user asked for it.
-        if (!options.quiet) notify(kind, text);
+        // A manual run is shown whole: the user asked for it. What can be
+        // recovered is logged anyway, as its button is only there.
+        if (!options.quiet || recover) notify(kind, text, recover);
     };
     const link = loadLink();
     if (!link) {
@@ -258,7 +266,7 @@ async function sync(
         /** A second look at reset items (see the end). */
         recheck?: boolean;
     },
-    report: (kind: SyncReport["kind"], text: string) => void,
+    report: Report,
     /** Filled for the debug line; a nested check has none of its own. */
     facts: Partial<CheckFacts> = {},
 ): Promise<void> {
@@ -363,7 +371,8 @@ async function sync(
     let inStep = 0;
     /** The review IDs this check speaks for: those asked about and those of the stubs it looks at. */
     const looked = new Set(only);
-    const tell = (notice: Notice) => report(notice.level, notice.text);
+    const tell = (notice: Notice) =>
+        report(notice.level, notice.text, notice.recover);
     for (const stub of stubs) {
         if (await waiting(stub)) continue;
         looked.add(stub.reviewId);
@@ -417,12 +426,13 @@ async function sync(
                         if (loadExperiments().wrapups)
                             await queueUnheard(stub, step.review, now);
                         else {
-                            const text = await ignoreUnheard(
+                            const ignored = await ignoreUnheard(
                                 stub,
                                 step.review,
                                 now,
                             );
-                            if (text) report("ok", text);
+                            if (ignored)
+                                report("ok", ignored.text, ignored.recover);
                         }
                         break;
                     case "bunproReset":

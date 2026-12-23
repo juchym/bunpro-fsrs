@@ -3,8 +3,9 @@
  * (an Experiments switch) that had any. Shared by forward.ts, which tells what
  * it sent, and handle.ts, which tells what was left out when nothing was sent.
  */
+import { countsOf } from "@/anki/stubs";
 import type { ReviewState } from "@/bunpro/items";
-import type { FoundPart, StoredAnswer } from "@/storage";
+import type { FoundPart, Recover, StoredAnswer } from "@/storage";
 import { plural } from "@/util";
 
 /** The grades of answers sent, as "Good; Again, Good": a miss is Again, then Good for its wrap-up. */
@@ -89,24 +90,52 @@ function olderNotice(part: FoundPart, overHundred: boolean): string {
     return `${part.sent > 0 ? "Recovered" : "Detected"} ${plural(n, "review")} older than 24 hours${counts}; ${lost}.${caveat} ${outcome(part)}`;
 }
 
+/** A notice; with `recover`, it tells of answers that can still be sent. */
+export interface FoundNotice {
+    text: string;
+    recover?: Recover;
+}
+
+/** What recovering ignored answers of the review needs, whichever way they were found. */
+export const ignoredOf = (name: string, review: ReviewState) => ({
+    reviewId: review.id,
+    item: review.item,
+    name,
+    counts: countsOf(review),
+});
+
 /**
  * Tells answers found by syncing, one notice for each source (an Experiments
  * switch) that had any, whether sent or left out.
  */
 export function foundNotices(
-    { last24h, lastSession, older }: FoundSources,
+    sources: FoundSources,
     review: ReviewState | undefined,
-): string[] {
-    const notices: string[] = [];
-    for (const [source, part] of [
-        ["lastSession", lastSession],
-        ["last24h", last24h],
-    ] as const) {
-        if (part.sent > 0 || part.left > 0)
-            notices.push(historyNotice(part, source));
+    name: string,
+): FoundNotice[] {
+    const overHundred = (review?.timesStudied ?? 0) > 100;
+    const notices: FoundNotice[] = [];
+    for (const source of ["lastSession", "last24h", "older"] as const) {
+        const part = sources[source];
+        if (part.sent === 0 && part.left === 0) continue;
+        const text =
+            source === "older"
+                ? olderNotice(part, overHundred)
+                : historyNotice(part, source);
+        notices.push({
+            text,
+            ...(part.left > 0 && review
+                ? {
+                      recover: {
+                          ...ignoredOf(name, review),
+                          kind: "found",
+                          source,
+                          part,
+                      },
+                  }
+                : {}),
+        });
     }
-    if (older.sent > 0 || older.left > 0)
-        notices.push(olderNotice(older, (review?.timesStudied ?? 0) > 100));
     return notices;
 }
 

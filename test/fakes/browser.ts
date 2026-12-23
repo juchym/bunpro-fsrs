@@ -5,11 +5,13 @@
  */
 import { vi } from "vitest";
 
+import type { Recover } from "@/storage";
+
 import { world } from "./world";
 
 vi.mock("@/ui/notice", () => ({
-    notify: (kind: string, text: string) => {
-        world().notices.push({ kind, text });
+    notify: (kind: string, text: string, recover?: Recover) => {
+        world().notices.push({ kind, text, ...(recover ? { recover } : {}) });
     },
 }));
 

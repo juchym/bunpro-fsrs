@@ -2,6 +2,7 @@
 import { CircleAlert, CircleCheck, CircleX } from "lucide-preact";
 import { useEffect, useState } from "preact/hooks";
 
+import { recover } from "@/bridge/recover";
 import {
     type LogEntry,
     markNotificationsRead,
@@ -24,6 +25,20 @@ function when(at: number): string {
     return `${date.toLocaleDateString(undefined, { dateStyle: "short" })} ${time}`;
 }
 
+/** Sends the answers an entry says were ignored; what happens is logged. */
+function Recover({ id }: { id: number }) {
+    const [busy, setBusy] = useState(false);
+    const run = () => {
+        setBusy(true);
+        void recover(id).finally(() => setBusy(false));
+    };
+    return (
+        <button class="recover" disabled={busy} onClick={run}>
+            Recover
+        </button>
+    );
+}
+
 function Entry({ entry }: { entry: LogEntry }) {
     const [name, Icon] = KINDS[entry.kind];
     return (
@@ -33,6 +48,7 @@ function Entry({ entry }: { entry: LogEntry }) {
                 <Icon size={16} />
             </span>
             <span class="text">{entry.text}</span>
+            {entry.recover && <Recover id={entry.id} />}
         </li>
     );
 }

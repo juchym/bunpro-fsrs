@@ -11,6 +11,8 @@
  */
 import { IDBFactory } from "fake-indexeddb";
 
+import type { Recover } from "@/storage";
+
 export const H = 3600e3;
 export const D = 86400e3;
 /** Anki's day number today. */
@@ -115,7 +117,7 @@ export interface World {
     bunpro: string[];
     /** Anki writes, e.g. "answer 100 3", "counts 101 6/0". */
     anki: string[];
-    notices: { kind: string; text: string }[];
+    notices: { kind: string; text: string; recover?: Recover }[];
     /** Value-change listeners by id: the key and the callback. */
     gmListeners: Map<number, [string, ValueListener]>;
     gmListenerIds: number;
