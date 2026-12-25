@@ -315,7 +315,7 @@ describe("a queue that can't be read", () => {
         afterFull();
         world().failPaths.set("/user_stats/review_queue", 404);
         await minute();
-        // Rule 1 still ran.
+        // Rule 4 was still checked.
         expect(review(475).next).toBeLessThanOrEqual(NOW);
         expect(warn).toHaveBeenCalledTimes(1);
         expect(warn).toHaveBeenCalledWith(

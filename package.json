@@ -17,6 +17,7 @@
     "test": "vitest run --config test/vitest.config.ts",
     "test:anki": "vitest run --config test/vitest.anki.config.ts",
     "test:bunpro": "vitest run --config test/vitest.live.config.ts",
+    "test:bunpro:write": "vitest run --config test/vitest.live-write.config.ts",
     "coverage": "vitest run --config test/vitest.config.ts --coverage",
     "mutate": "stryker run",
     "lint": "eslint .",

@@ -3,6 +3,9 @@
  * with a default, so a renamed one would go unnoticed: here each must be there.
  * A problem names the field and types, never the value (the account's data).
  */
+import { ReviewRecord } from "@/bunpro/items";
+
+import { WHITELIST, whitelisted } from "./whitelist";
 
 interface Kind {
     name: string;
@@ -119,6 +122,47 @@ export const settingsProblems = (reply: unknown): string[] =>
             allow_recurring_mastered_vocab: boolean,
         },
     );
+
+/** `total_due_vocab` of `GET /user/due`, wherever the reply nests it. */
+export const totalDueVocab = (reply: unknown): unknown =>
+    at(findHolder(reply, "total_due_vocab"), "total_due_vocab");
+
+/**
+ * `GET /reviews/quiz_index?only_review=Vocab` while the whitelisted items are
+ * due. Other items are only counted: they may be any of the account's.
+ */
+export function sessionProblems(reply: unknown): string[] {
+    const problems = check(reply, {
+        review_session_id: number,
+        pending_attempt: array,
+        pending_wrapup: array,
+        total_pending_attempt_count: number,
+        total_pending_wrapup_count: number,
+    });
+    const items = ["pending_attempt", "pending_wrapup"]
+        .flatMap((path): unknown[] => {
+            const list = at(reply, path);
+            return Array.isArray(list) ? list : [];
+        })
+        .map((entry, i) => {
+            const record = ReviewRecord.safeParse(at(entry, "data"));
+            if (!record.success)
+                problems.push(`entry ${i}: not a review record`);
+            return record.success
+                ? whitelisted(
+                      record.data.attributes.reviewable_type,
+                      record.data.attributes.reviewable_id,
+                  )
+                : undefined;
+        });
+    const others = items.filter((item) => item === undefined).length;
+    if (others > 0) problems.push(`${others} entries aren't whitelisted items`);
+    for (const item of WHITELIST) {
+        if (!items.includes(item))
+            problems.push(`${item.title} isn't in either list`);
+    }
+    return problems;
+}
 
 /** `POST /reviews/hydrate_reviewables`, for items that are in reviews. */
 export const recordProblems = (reply: unknown): string[] =>

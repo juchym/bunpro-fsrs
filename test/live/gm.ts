@@ -1,14 +1,17 @@
 /**
  * Tampermonkey's API (`$`) for `pnpm test:bunpro`: storage in memory, and
- * requests to the real Bunpro, limited to the ones that only read.
+ * requests to the real Bunpro, limited to the ones that only read. The write
+ * run (`pnpm test:bunpro:write`) may allow more: see guard.ts.
  */
+import { type WriteGuard, writeGuard } from "./guard";
 
 const ORIGIN = "https://api.bunpro.jp";
 const BASE = "/api/frontend";
 
 /**
  * What may be sent, as paths under BASE: anything else is refused. Never
- * `/reviews/quiz_index` (it opens a review session) or a PATCH.
+ * `/reviews/quiz_index` (it opens a review session) or a PATCH, unless
+ * allowWrites was called.
  */
 const ALLOWED = new Map([
     [
@@ -75,24 +78,44 @@ interface Request {
     ontimeout: () => void;
 }
 
-/** The URL to send and its route; throws unless the request is in ALLOWED. */
-function allow(method: string, raw: string): { url: URL; route: string } {
+let writes: WriteGuard | null = null;
+
+/** Only for the write run: lets through what the new guard allows. */
+export function allowWrites(): WriteGuard {
+    writes = writeGuard();
+    return writes;
+}
+
+export function forbidWrites(): void {
+    writes = null;
+}
+
+/** The URL to send and its route; throws unless the request may be sent. */
+function allow(
+    method: string,
+    raw: string,
+    body: string | undefined,
+): { url: URL; route: string } {
     // Checked and sent in its normalised form, with any ".." resolved.
     const url = new URL(raw);
     const path = url.pathname.slice(BASE.length);
-    if (
-        url.origin !== ORIGIN ||
-        !url.pathname.startsWith(`${BASE}/`) ||
+    const reads =
+        url.origin === ORIGIN &&
+        url.pathname.startsWith(`${BASE}/`) &&
         // A server may read an encoded slash as another path.
-        /%2f|%5c/i.test(path) ||
-        !ALLOWED.get(method)?.test(path)
-    )
-        throw new Error(`Not allowed: ${method} ${url.origin}${url.pathname}`);
+        !/%2f|%5c/i.test(path) &&
+        ALLOWED.get(method)?.test(path);
+    if (!reads) {
+        const refused = `Not allowed: ${method} ${url.origin}${url.pathname}`;
+        if (!writes) throw new Error(refused);
+        const reason = writes.refusal(method, raw, body);
+        if (reason !== null) throw new Error(`${refused} (${reason})`);
+    }
     return { url, route: `${method} ${path}` };
 }
 
 export function GM_xmlhttpRequest(req: Request): void {
-    const { url, route } = allow(req.method, req.url);
+    const { url, route } = allow(req.method, req.url, req.data);
     // An account API token gets a 401 without this (checked 2026-12-25); the
     // token in the browser's cookie, which the script uses, needs none.
     url.searchParams.set("dangerously_authenticate_using_api_token", "true");

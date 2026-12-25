@@ -1,4 +1,4 @@
-/** syncDue: Bunpro follows Anki one way, by four rules. */
+/** syncDue: Bunpro follows Anki one way, by the rules of INVARIANTS.md. */
 import {
     afterEach,
     beforeEach,
@@ -62,7 +62,7 @@ const nexts = (before: number | null, after: number | null) => {
     return `next review ${date(before)} → ${then}`;
 };
 
-describe("rule 1: due in Anki → due on Bunpro", () => {
+describe("rule 4: due in Anki → due on Bunpro", () => {
     it("lowers an item Bunpro shows later by one stage, due now", async () => {
         setup([{ gp: 1, isDue: true, next: NOW + D }]);
         const out = await t.quick();
@@ -278,7 +278,7 @@ describe("rule 1: due in Anki → due on Bunpro", () => {
     });
 });
 
-describe("rule 2: not due in Anki → not due on Bunpro", () => {
+describe("rules 5 and 6: not due in Anki → not due on Bunpro, at the interval's stage", () => {
     it("raises a stage that is too low, with one write", async () => {
         // 10 d: stage 7 (12 d) is the lowest of at least 10 d.
         setup([{ gp: 5, streak: 3, due: DAY0 + 3, next: NOW + D }]);
@@ -2434,7 +2434,7 @@ describe("a change made on Bunpro's page", () => {
             action = t.syncAfterAction([review(351).id]);
         };
         await t.syncDue();
-        expect(world().bunpro).toEqual([]); // the quick check leaves rule 2
+        expect(world().bunpro).toEqual([]); // the quick check leaves rules 5 and 6
         await action;
         expect(world().bunpro).toHaveLength(1);
         expect(review(351).streak).toBeGreaterThan(5);
@@ -2467,7 +2467,7 @@ describe("a change made on Bunpro's page", () => {
             action = t.syncAfterAction(null);
         };
         await t.syncDue();
-        expect(world().bunpro).toEqual([]); // the quick check leaves rule 2
+        expect(world().bunpro).toEqual([]); // the quick check leaves rules 5 and 6
         await action;
         expect(review(353).streak).toBeGreaterThan(5);
     });
@@ -2740,7 +2740,7 @@ describe("runs", () => {
             manual = t.full();
         };
         await t.syncDue();
-        expect(world().bunpro).toEqual([]); // the quick check leaves rule 2
+        expect(world().bunpro).toEqual([]); // the quick check leaves rules 5 and 6
         expect(texts((await manual) ?? [])).toContain("gp50: stage 5 → ");
         expect(review(50).streak).toBeGreaterThan(5);
     });
@@ -2992,7 +2992,7 @@ describe("syncsSettled", () => {
     });
 });
 
-describe("rule 4: new in Anki → removed from Bunpro's reviews", () => {
+describe("rule 2: new in Anki → removed from Bunpro's reviews", () => {
     const forgotten = { queue: 0, due: 1, streak: 6, next: NOW + 9 * D };
 
     it.each(["quick", "full"] as const)(

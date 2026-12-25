@@ -39,8 +39,8 @@ export async function setStreak(
 /**
  * Bunpro's own "remove from reviews" action. Tested 2026-12-21 (review
  * 63066856): 200 with the SAME review id, streak 0, next_review null,
- * complete false; the item shows up in Lessons again. Returns the review as
- * the reply has it, if it does (its shape wasn't checked).
+ * complete false; the item shows up in Lessons again. Seen live 2026-12-25: the
+ * reply holds the review, like set_streak's. Returns it; null if it isn't there.
  */
 export async function removeReview(
     reviewId: number,

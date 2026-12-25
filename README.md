@@ -92,6 +92,10 @@ the stage errs. Both count your interval modifier.
   passed. Its misses still reach Anki.
 - An item with an answer still on its way to Bunpro or Anki waits for the next check.
 - An item Bunpro schedules with its own FSRS is left alone (see below).
+- A stub that was never scheduled in Anki (the tab closed while it was being made) is only
+  reported: rule 2 doesn't remove its item. Unbridge the item and bridge it again.
+- Several answers from elsewhere that are no longer in Bunpro's history (the last 24 hours
+  and the last session) reach Anki as one: a miss if any of them was missed.
 - Answers from elsewhere aren't sent if you turned off their switch under _Experiments_ in
   Settings (see below).
 - A suspended or buried stub counts as not due in Anki. An answer to its item isn't sent
@@ -225,15 +229,18 @@ The script changes data on Bunpro and in Anki, so here is what is checked, and w
   the simulated ones do.
 - **Against the real Bunpro, by hand before a release:** the script's own read requests are
   sent to Bunpro and the replies checked, field by field. It only reads.
+- **Writing to the real Bunpro, by hand:** a second run sets stages, adds and removes, and
+  opens a review session, on three chosen words of the author's account only, then puts
+  them back.
 - **On a real Bunpro account, by hand:** setting up, bridging and unbridging, reviews on
   the computer and on a phone, and changes made on Bunpro's page. A separate read-only
   script (not in this repository) compares every bridged item in Bunpro and Anki with the
   six rules.
 
-**What isn't covered:** no automated test changes anything on the real Bunpro, or runs the
-script in a browser on its pages. The script uses Bunpro's internal API, which can change
-without notice. It checks the format of the main data it reads and stops the sync if that
-doesn't fit, but it can't recognise every change.
+**What isn't covered:** no automated test changes anything on the real Bunpro (only that
+run by hand does), or runs the script in a browser on its pages. The script uses Bunpro's
+internal API, which can change without notice. It checks the format of the main data it
+reads and stops the sync if that doesn't fit, but it can't recognise every change.
 It's developed and used in Zen (Firefox-based) on Linux, with Tampermonkey; other setups
 are less tested.
 
@@ -252,6 +259,7 @@ pnpm lint          # ESLint: typescript-eslint + @eslint-react
 pnpm test          # Vitest: syncing and forwarding against fake Bunpro and Anki
 pnpm test:anki     # opt-in, Linux: the script and AnkiConnect scenarios on a throwaway real Anki
 pnpm test:bunpro   # opt-in: read-only check of the real Bunpro; needs BUNPRO_TOKEN (in .env)
+pnpm test:bunpro:write  # CHANGES 銀行, です and を (vocab) on the real account; close all Bunpro tabs
 pnpm knip          # unused files, exports and dependencies
 pnpm depcruise     # the layers: bunpro/ < anki/ < bridge/ < ui/, no cycles
 pnpm coverage      # fails unless every line and branch runs (coverage/index.html)

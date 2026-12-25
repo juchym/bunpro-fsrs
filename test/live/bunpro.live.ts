@@ -4,8 +4,9 @@
  * account, its Master+ settings, the review queue, review records, the answer
  * history, items and decks.
  *
- * Not covered: the write route (set stage, add, remove), the review page's own
- * requests, and signing in with the cookie token (an account API token is used).
+ * Not covered: the write route (set stage, add, remove: see bunpro.write.ts),
+ * the review page's own requests, and signing in with the cookie token (an
+ * account API token is used).
  *
  * The queue changing between its two reads (an answer or a lesson meanwhile)
  * fails the run: an acceptable flake, run it again.

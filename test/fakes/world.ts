@@ -914,6 +914,9 @@ export function bunpro(
         body.action_type === "set_streak"
     ) {
         const id = only(body.review_ids);
+        // What Bunpro does with a stage it doesn't have isn't known: the script
+        // mustn't send one.
+        if (STAGE[body.new_streak] === undefined) return [422, null];
         if (w.failSet.has(id) || w.failStage.has(body.new_streak))
             return [500, null];
         const data: unknown[] = [];
