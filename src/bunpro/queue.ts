@@ -9,7 +9,7 @@
 import * as z from "@/schema";
 import { queueCache } from "@/storage";
 
-import { bunproRequestIfChanged } from "./api";
+import { BunproChangedError, bunproRequestIfChanged } from "./api";
 
 const Queue = z.array(
     z.object({
@@ -50,7 +50,9 @@ export async function readReviewQueue(): Promise<{
     if (!reply) return { entries: cached.entries, unchanged: true };
     const parsed = Queue.safeParse(reply.body);
     if (!parsed.success)
-        throw new Error("its reply doesn't have the format we know");
+        throw new BunproChangedError(
+            "its reply doesn't have the format we know",
+        );
     const entries = parsed.data.map((entry) => ({
         type: entry.reviewable.data.attributes.type_pascal,
         id: entry.reviewable.data.attributes.id,

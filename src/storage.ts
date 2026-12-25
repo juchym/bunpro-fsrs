@@ -57,6 +57,7 @@ const LINK_EVENT = "bunpro-fsrs:linked";
 function forgetSyncMemory(): void {
     lastSyncRunAt.save(0);
     lastFullSyncAt.save(0);
+    syncFailure.save(null);
     reportedProblems.save([]);
     ignoredWrapups.save([]);
 }
@@ -488,6 +489,22 @@ export const stageRule = stored<StageRule>(
 export const lastSyncRunAt = stored("syncLastRun", z.number(), 0);
 /** When a full check last got through; the next one is an hour after it. */
 export const lastFullSyncAt = stored("syncLastFull", z.number(), 0);
+/**
+ * Set while syncs fail, until a full check gets through: when the first and the
+ * last one failed, and what the Log was told (null: nothing yet; "lasting": a
+ * failure that may pass; "changed": Bunpro changed). See syncDue.ts.
+ */
+export const syncFailure = stored(
+    "syncFailure",
+    z.nullable(
+        z.object({
+            since: z.number(),
+            last: z.number(),
+            told: z.nullable(z.enum(["lasting", "changed"])),
+        }),
+    ),
+    null,
+);
 /** When Bunpro's review queue was last read (any tab): one read a minute. */
 export const lastQueueReadAt = stored("queueLastRead", z.number(), 0);
 /**

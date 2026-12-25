@@ -63,6 +63,9 @@
  * the reviews it names only, by all six rules as in a full check. That
  * doesn't count as a full check. A request found while another sync runs
  * waits for it.
+ *
+ * A failed automatic run is logged once, until a full check gets through: at
+ * once if Bunpro changed, else after an hour. A manual run always says.
  */
 import { anki } from "@/anki/connect";
 import { STATE_FIELD, UPGRADE_HINT } from "@/anki/stub";
@@ -78,6 +81,7 @@ import {
     pausedForAccount,
     strictIntervalModifier,
 } from "@/bunpro/account";
+import { BunproChangedError, BunproSignedOutError } from "@/bunpro/api";
 import { fetchHistory, type HistoryEntry } from "@/bunpro/history";
 import { fetchRecordsFor, type ItemRef, itemKey } from "@/bunpro/items";
 import {
@@ -91,8 +95,9 @@ import {
     type Recover,
     reportedProblems,
     stageRule,
+    syncFailure,
 } from "@/storage";
-import { markSynced, tracked } from "@/status";
+import { getStatus, markSynced, tracked } from "@/status";
 import { notify } from "@/ui/notice";
 import { onPathChange } from "@/ui/page";
 import { refreshDueCounts } from "@/bunpro/answers";
@@ -254,12 +259,58 @@ async function syncOnce(
         // Anki not running or Bunpro unreachable: Bunpro keeps its own schedule meanwhile.
         console.warn("[bunpro-fsrs] sync skipped:", error);
         facts.ended = `failed: ${messageOf(error)}`;
-        if (options.manual)
-            report("error", `Couldn't sync: ${messageOf(error)}`);
+        tellFailure(error, !!options.manual, report);
     } finally {
         if (current === mine) current = null;
     }
     return reports;
+}
+
+/** Logs a failed run, if it should be, and remembers it for the next ones. */
+function tellFailure(error: unknown, manual: boolean, report: Report): void {
+    const message = messageOf(error);
+    if (manual) report("error", `Couldn't sync: ${message}`);
+    // Not faults of syncing: the status icon shows that Anki can't be reached,
+    // and signing in is up to the user.
+    if (getStatus().ankiUnreachable || error instanceof BunproSignedOutError)
+        return;
+    const now = Date.now();
+    const before = syncFailure.load();
+    const told = before?.told ?? null;
+    // Failures far apart say nothing of the time between (the computer slept,
+    // no tab was open): the hour starts over.
+    const since =
+        before && now - before.last <= FULL_EVERY_MS ? before.since : now;
+    const changed = error instanceof BunproChangedError;
+    // A change in Bunpro is worth telling even after a failure that may pass.
+    const due = changed
+        ? told !== "changed"
+        : told === null && now - since > FULL_EVERY_MS;
+    if (!manual && due) {
+        const sentence = message.replace(/\.?$/, ".");
+        if (changed)
+            report(
+                "error",
+                `Syncing stopped: ${sentence} The script may need an update: Bunpro seems to have changed. Until then Bunpro keeps its own schedule.`,
+            );
+        else
+            report(
+                "warn",
+                `Syncing has failed for over an hour: ${sentence} It's tried again every minute.`,
+            );
+    }
+    syncFailure.save({
+        since,
+        last: now,
+        told:
+            manual || due ? (changed ? "changed" : (told ?? "lasting")) : told,
+    });
+}
+
+/** A full check got through: the next is an hour after it, and a failure is over. */
+function fullCheckPassed(now: number): void {
+    lastFullSyncAt.save(now);
+    syncFailure.save(null);
 }
 
 async function sync(
@@ -307,7 +358,7 @@ async function sync(
     // Recorded once Anki answered: a run cut short by a page load doesn't count.
     lastSyncRunAt.save(now);
     if (cards.length === 0) {
-        if (counted) lastFullSyncAt.save(now);
+        if (counted) fullCheckPassed(now);
         if (manual) report("ok", "No bridged items to sync.");
         return;
     }
@@ -501,7 +552,7 @@ async function sync(
     await flushPending();
 
     // A full check counts once it got through (the next is an hour after it).
-    if (counted) lastFullSyncAt.save(now);
+    if (counted) fullCheckPassed(now);
 
     // Bunpro's review button and badge show the new due counts at once. Rules
     // 1, 2 and 4 to 6 change them; rule 3 doesn't: an item answered elsewhere

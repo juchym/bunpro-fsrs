@@ -22,7 +22,7 @@ export default defineConfig({
         // `pnpm coverage`: which lines and branches no test runs.
         coverage: {
             provider: "v8",
-            include: ["src/**"],
+            include: ["src/**/*.{ts,tsx}"],
             reporter: ["text-summary", "text", "html"],
             reportsDirectory: "coverage",
             // Every line and branch: a gap fails the run.

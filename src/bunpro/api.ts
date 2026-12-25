@@ -11,6 +11,19 @@ export class BunproError extends Error {
     override name = "BunproError";
 }
 
+/**
+ * Bunpro answered in a way the script doesn't expect (another format, or it
+ * refused the request): trying again won't help.
+ */
+export class BunproChangedError extends BunproError {
+    override name = "BunproChangedError";
+}
+
+/** No token, or Bunpro doesn't take it: up to the user to sign in. */
+export class BunproSignedOutError extends BunproError {
+    override name = "BunproSignedOutError";
+}
+
 /** The reply to a request; anything but success (or 304, "unchanged") throws. */
 async function bunproCall(
     method: "GET" | "POST" | "PATCH",
@@ -19,7 +32,7 @@ async function bunproCall(
     headers: Record<string, string> = {},
 ): Promise<JsonResponse> {
     const token = readCookie(TOKEN_COOKIE);
-    if (!token) throw new BunproError("Not signed in to Bunpro.");
+    if (!token) throw new BunproSignedOutError("Not signed in to Bunpro.");
     const res = await requestJson({
         method,
         url: API_BASE + path,
@@ -32,9 +45,16 @@ async function bunproCall(
         timeout: 60_000,
     });
     if (res.status === 401)
-        throw new BunproError("Bunpro says you're signed out.");
+        throw new BunproSignedOutError("Bunpro says you're signed out.");
     if (res.status !== 304 && (res.status < 200 || res.status >= 300)) {
-        throw new BunproError(`Bunpro ${path} responded ${res.status}`);
+        // A 4xx refuses the request as it is, except those that may pass: a
+        // block (403, as bot protection gives), a timeout or a rate limit.
+        const refused =
+            res.status >= 400 &&
+            res.status < 500 &&
+            ![403, 408, 429].includes(res.status);
+        const Failure = refused ? BunproChangedError : BunproError;
+        throw new Failure(`Bunpro ${path} responded ${res.status}`);
     }
     return res;
 }

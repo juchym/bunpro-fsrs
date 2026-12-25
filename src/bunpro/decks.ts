@@ -5,7 +5,7 @@
  */
 import * as z from "@/schema";
 
-import { bunproRequest, BunproError } from "./api";
+import { bunproRequest, BunproChangedError } from "./api";
 import type { Item } from "./items";
 import { isReviewableType } from "./reviews";
 
@@ -32,7 +32,9 @@ export async function fetchDeck(code: string): Promise<DeckInfo> {
     );
     const parsed = DeckResponse.safeParse(raw);
     if (!parsed.success)
-        throw new BunproError("Bunpro's deck data has an unexpected format.");
+        throw new BunproChangedError(
+            "Bunpro's deck data has an unexpected format.",
+        );
     const a = parsed.data.deck.data.attributes;
     return {
         code: a.deck_code,
@@ -101,7 +103,7 @@ export async function fetchDeckItems(
         }),
     );
     if (!matches.success)
-        throw new BunproError(
+        throw new BunproChangedError(
             "Bunpro's deck unit list has an unexpected format.",
         );
     const units = matches.data.unit_counts.filter((u) => u.count > 0);
@@ -120,7 +122,7 @@ export async function fetchDeckItems(
                 }),
             );
             if (!parsed.success)
-                throw new BunproError(
+                throw new BunproChangedError(
                     "Bunpro's deck contents have an unexpected format.",
                 );
             pages = parsed.data.pagy?.pages ?? 1;

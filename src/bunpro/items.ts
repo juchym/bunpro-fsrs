@@ -1,7 +1,7 @@
 /** One item and the user's review of it. */
 import * as z from "@/schema";
 
-import { bunproRequest, BunproError } from "./api";
+import { bunproRequest, BunproChangedError } from "./api";
 import { isReviewableType, type ReviewableType } from "./reviews";
 import { chunks } from "@/util";
 
@@ -57,7 +57,9 @@ export async function fetchItem(
     );
     const parsed = ItemResponse.safeParse(raw);
     if (!parsed.success)
-        throw new BunproError("Bunpro's item data has an unexpected format.");
+        throw new BunproChangedError(
+            "Bunpro's item data has an unexpected format.",
+        );
     const { id, attributes } = parsed.data.data;
     return {
         type,
@@ -199,7 +201,7 @@ export async function fetchRecordsFor(
         );
         const parsed = HydrateResponse.safeParse(raw);
         if (!parsed.success) {
-            throw new BunproError(
+            throw new BunproChangedError(
                 "Bunpro's review data has an unexpected format.",
             );
         }

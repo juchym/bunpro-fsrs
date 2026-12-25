@@ -179,6 +179,8 @@ export interface World {
     requireApikey: boolean;
     /** The collection's scheduler setting. */
     fsrs: boolean;
+    /** Bunpro's /user reply as given, instead of the account's. */
+    userReply: unknown;
     /** Bunpro's Master+ switches. */
     masterPlus: { grammar: boolean; vocab: boolean };
     /** Bunpro's /user/advanced_settings reply as given, instead of masterPlus's. */
@@ -361,6 +363,7 @@ export function resetWorld(): World {
         fsrs: true,
         masterPlus: { grammar: false, vocab: false },
         settingsReply: undefined,
+        userReply: undefined,
         failPaths: new Map(),
         hydrateExtra: [],
         hydrateReply: undefined,
@@ -850,6 +853,8 @@ export function bunpro(
                 },
             },
         ];
+    if (path === "/user" && w.userReply !== undefined)
+        return [200, w.userReply];
     if (path === "/user")
         return [
             200,

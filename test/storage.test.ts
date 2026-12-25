@@ -93,6 +93,7 @@ describe("the link", () => {
         expect(await st.loadInflight()).toEqual([]);
         expect([...world().gm.keys()].sort()).toEqual([
             "ankiLink",
+            "syncFailure",
             "syncIgnoredWrapups",
             "syncLastFull",
             "syncLastRun",
@@ -577,12 +578,14 @@ describe("what syncing remembers", () => {
     const remember = () => {
         st.lastSyncRunAt.save(1);
         st.lastFullSyncAt.save(2);
+        st.syncFailure.save({ since: 3, last: 4, told: "lasting" });
         st.reportedProblems.save(["10:removed"]);
         st.ignoredWrapups.save([{ reviewId: 10, misses: 1 }]);
     };
     const remembered = () => [
         st.lastSyncRunAt.load(),
         st.lastFullSyncAt.load(),
+        st.syncFailure.load(),
         st.reportedProblems.load(),
         st.ignoredWrapups.load(),
     ];
@@ -602,7 +605,7 @@ describe("what syncing remembers", () => {
         const stop = st.onLinkChanged(() => (heard = remembered()));
         await change();
         stop();
-        expect(heard).toEqual([0, 0, [], []]);
+        expect(heard).toEqual([0, 0, null, [], []]);
     });
 
     it("is kept when the account is added to the link", () => {
@@ -611,6 +614,7 @@ describe("what syncing remembers", () => {
         expect(remembered()).toEqual([
             1,
             2,
+            { since: 3, last: 4, told: "lasting" },
             ["10:removed"],
             [{ reviewId: 10, misses: 1 }],
         ]);

@@ -5,7 +5,7 @@
  */
 import * as z from "@/schema";
 
-import { bunproRequest } from "./api";
+import { BunproChangedError, bunproRequest } from "./api";
 import type { ReviewableType } from "./reviews";
 import { type AnkiLink, saveLink } from "@/storage";
 
@@ -45,7 +45,12 @@ function currentAccount(): Promise<BunproAccount> {
     const asked = {
         at: now,
         account: bunproRequest<unknown>("GET", "/user").then((raw) => {
-            const a = UserResponse.parse(raw).user.data.attributes;
+            const parsed = UserResponse.safeParse(raw);
+            if (!parsed.success)
+                throw new BunproChangedError(
+                    "Bunpro's account data has an unexpected format.",
+                );
+            const a = parsed.data.user.data.attributes;
             return {
                 id: a.id,
                 username: a.username,

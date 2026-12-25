@@ -7,7 +7,7 @@
  */
 import * as z from "@/schema";
 
-import { bunproRequest, BunproError } from "./api";
+import { bunproRequest, BunproChangedError } from "./api";
 
 /** One answer in Bunpro's history. */
 export interface HistoryEntry {
@@ -60,7 +60,9 @@ async function fetchHistoryOf(route: string): Promise<Listed> {
         await bunproRequest<unknown>("GET", `/summary/${route}`),
     );
     if (!parsed.success)
-        throw new BunproError("Bunpro's history has an unexpected format.");
+        throw new BunproChangedError(
+            "Bunpro's history has an unexpected format.",
+        );
     // Other types (self-study, and whatever Bunpro adds) have ids of their own.
     const reviews = parsed.data.history_objects.filter(
         (o) => o.type === "review",
@@ -68,7 +70,9 @@ async function fetchHistoryOf(route: string): Promise<Listed> {
     const entries = reviews.map((o) => {
         const hour = parseTime(o.time);
         if (hour === null)
-            throw new BunproError("Bunpro's history has an unexpected time.");
+            throw new BunproChangedError(
+                "Bunpro's history has an unexpected time.",
+            );
         return { reviewId: o.id, correct: o.status, hour };
     });
     return {

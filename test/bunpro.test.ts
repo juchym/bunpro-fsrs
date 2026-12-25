@@ -64,6 +64,23 @@ describe("the API", () => {
             "Bunpro /user responded 503",
         );
     });
+
+    it.each([
+        [400, "BunproChangedError"],
+        [404, "BunproChangedError"],
+        [422, "BunproChangedError"],
+        [401, "BunproSignedOutError"],
+        [403, "BunproError"],
+        [408, "BunproError"],
+        [429, "BunproError"],
+        [500, "BunproError"],
+    ])("tells what a %i means: %s", async (status, name) => {
+        world().failPaths.set("/user", status);
+        const { bunproRequest } = await api();
+        await expect(bunproRequest("GET", "/user")).rejects.toMatchObject({
+            name,
+        });
+    });
 });
 
 describe("the account", () => {
