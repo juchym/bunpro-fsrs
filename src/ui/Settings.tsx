@@ -60,6 +60,9 @@ const retentionOf = (preset: Preset) =>
 
 export type SettingsTab = "general" | "experiments" | "notifications";
 
+/** The tabs while no deck is linked, or one is being set up again. */
+type SetupTab = "create" | "link" | "log";
+
 export function Settings({
     onClose,
     tab = "general",
@@ -68,7 +71,11 @@ export function Settings({
     tab?: SettingsTab;
 }) {
     const [link, setLink] = useState<AnkiLink | null>(loadLink);
-    const [settingUp, setSettingUp] = useState(link === null);
+    // The tab setting up starts on; null while not setting up.
+    const [settingUp, setSettingUp] = useState<SetupTab | null>(() => {
+        if (link) return null;
+        return tab === "notifications" ? "log" : "create";
+    });
     const [unlinking, setUnlinking] = useState(false);
 
     return (
@@ -76,15 +83,16 @@ export function Settings({
             <h2>Bunpro FSRS</h2>
             {settingUp ? (
                 <Setup
+                    initial={settingUp}
                     onDone={(created) => {
                         const replaced = loadLink()?.deckId ?? null;
                         saveLink(created);
                         notify("ok", linkedEntry(created.deckId, replaced));
                         setLink(created);
-                        setSettingUp(false);
+                        setSettingUp(null);
                     }}
                     // With no link there is no step to go back from: × closes.
-                    onCancel={link ? () => setSettingUp(false) : undefined}
+                    onCancel={link ? () => setSettingUp(null) : undefined}
                 />
             ) : link && unlinking ? (
                 <Unlink
@@ -92,7 +100,7 @@ export function Settings({
                     onDone={() => {
                         setUnlinking(false);
                         setLink(null);
-                        setSettingUp(true);
+                        setSettingUp("create");
                     }}
                     onCancel={() => setUnlinking(false)}
                 />
@@ -102,7 +110,7 @@ export function Settings({
                         link={link}
                         initial={tab}
                         onUnlink={() => setUnlinking(true)}
-                        onSetUp={() => setSettingUp(true)}
+                        onSetUp={() => setSettingUp("create")}
                     />
                 )
             )}
@@ -118,6 +126,18 @@ const TABS: readonly (readonly [SettingsTab, string])[] = [
     ["notifications", "Log"],
 ];
 
+/** The Log tab's name, and the unread warnings and errors. */
+function LogLabel() {
+    const unread = useUnread();
+    const count = unread.errors + unread.warnings;
+    return (
+        <>
+            Log
+            {count > 0 && <span class="count">{count}</span>}
+        </>
+    );
+}
+
 /** What Settings shows for a linked deck. */
 function Tabs({
     link,
@@ -131,8 +151,6 @@ function Tabs({
     onSetUp: () => void;
 }) {
     const [tab, setTab] = useState(initial);
-    const unread = useUnread();
-    const count = unread.errors + unread.warnings;
     const bodyRef = useRef<HTMLDivElement>(null);
     // The tabs share one scrolling box: each starts at its top.
     useLayoutEffect(() => bodyRef.current?.scrollTo(0, 0), [tab]);
@@ -146,10 +164,7 @@ function Tabs({
                         aria-selected={tab === name}
                         onClick={() => setTab(name)}
                     >
-                        {label}
-                        {name === "notifications" && count > 0 && (
-                            <span class="count">{count}</span>
-                        )}
+                        {name === "notifications" ? <LogLabel /> : label}
                     </button>
                 ))}
             </div>
@@ -248,8 +263,9 @@ interface SetupProps {
     onCancel?: (() => void) | undefined;
 }
 
-function Setup(props: SetupProps) {
-    const [path, setPath] = useState<"create" | "link">("create");
+function Setup({ initial, ...props }: SetupProps & { initial: SetupTab }) {
+    const [path, setPath] = useState<SetupTab>(initial);
+    const { onCancel } = props;
     return (
         <>
             <div class="tabs" role="tablist">
@@ -267,15 +283,36 @@ function Setup(props: SetupProps) {
                 >
                     Link existing
                 </button>
+                <button
+                    role="tab"
+                    aria-selected={path === "log"}
+                    onClick={() => setPath("log")}
+                >
+                    <LogLabel />
+                </button>
             </div>
-            {/* One height for both, at every step. Keyed, so each starts at its top. */}
-            <div class="tab-body setup" key={path}>
-                {path === "create" ? (
-                    <CreateNew {...props} />
-                ) : (
-                    <LinkExisting {...props} />
-                )}
-            </div>
+            {/* One height for all, at every step. Keyed, so each starts at its top. */}
+            {path === "log" ? (
+                <>
+                    <div class="tab-body" key={path}>
+                        <Notifications />
+                    </div>
+                    {/* The steps' Cancel isn't here. */}
+                    {onCancel && (
+                        <Buttons>
+                            <button onClick={onCancel}>Cancel</button>
+                        </Buttons>
+                    )}
+                </>
+            ) : (
+                <div class="tab-body setup" key={path}>
+                    {path === "create" ? (
+                        <CreateNew {...props} />
+                    ) : (
+                        <LinkExisting {...props} />
+                    )}
+                </div>
+            )}
         </>
     );
 }

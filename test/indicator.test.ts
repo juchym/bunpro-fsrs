@@ -127,7 +127,9 @@ const openTab = async (name: RegExp) => {
 };
 /** The Log, oldest first. */
 const entries = async () =>
-    (await (await import("@/storage")).loadNotifications()).reverse();
+    (
+        await (await import("@/storage")).loadNotifications("", Infinity)
+    ).entries.reverse();
 const logged = async () => (await entries()).map((e) => `${e.kind}: ${e.text}`);
 const settle = async () => {
     await vi.advanceTimersByTimeAsync(0);
@@ -376,12 +378,18 @@ describe("the notifications log", () => {
         expect(await logged()).toEqual(["warn: Early"]);
     });
 
-    it("shows the newest 200", async () => {
+    it("gives the newest asked for, and says whether there are more", async () => {
         const { notify } = await load();
-        for (let i = 1; i <= 201; i++) notify("ok", `n${i}`);
-        const texts = await logged();
-        expect(texts).toHaveLength(200);
-        expect([texts[0], texts.at(-1)]).toEqual(["ok: n2", "ok: n201"]);
+        for (let i = 1; i <= 101; i++) notify("ok", `n${i}`);
+        const storage = await import("@/storage");
+        const { entries: newest, more } = await storage.loadNotifications(
+            "",
+            100,
+        );
+        expect(newest).toHaveLength(100);
+        expect([newest[0]?.text, newest.at(-1)?.text]).toEqual(["n101", "n2"]);
+        expect(more).toBe(true);
+        expect((await storage.loadNotifications("", 101)).more).toBe(false);
     });
 
     it("skips a stored entry that doesn't fit", async () => {
@@ -446,8 +454,8 @@ describe("the notifications log", () => {
         );
         expect([shown[0], shown.at(-1), shown.length]).toEqual([
             "n250",
-            "n51",
-            200,
+            "n151",
+            100,
         ]);
     });
 
@@ -577,12 +585,16 @@ describe("the Log tab", () => {
         notify("warn", "Gone soon");
         await start();
         await viaIndicator();
-        fireEvent.click(inSettings().getByRole("button", { name: "Clear" }));
+        fireEvent.click(
+            inSettings().getByRole("button", { name: "Clear the Log" }),
+        );
+        await settle();
+        fireEvent.click(inSettings().getByRole("button", { name: "Delete" }));
         await settle();
         expect(await logged()).toEqual([]);
         expect(inSettings().getByText("Nothing logged yet.")).toBeTruthy();
         expect(
-            inSettings().queryByRole("button", { name: "Clear" }),
+            inSettings().queryByRole("button", { name: "Clear the Log" }),
         ).toBeNull();
     });
 });

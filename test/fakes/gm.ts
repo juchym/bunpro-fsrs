@@ -51,6 +51,8 @@ export function GM_deleteValue(key: string): void {
     world().gm.delete(key);
 }
 
+export const GM_info = { script: { version: "9.8.7" } };
+
 /** The modern API object: present unless a test takes it away (a stale dev loader). */
 export let GM: object | undefined = {};
 export function removeGM(): void {

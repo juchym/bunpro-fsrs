@@ -37,7 +37,8 @@ or a deck, a crossed-out link for a bridged item, a broken link for one not in y
 reviews or after an error. A click on it opens or closes its panel. A green dot on the
 status icon marks a bridged item, a red one a bridge button that failed. All messages
 (what was moved, each answer's new date, warnings and errors) are listed in _Settings →
-Log_, which marks them read, and go to the browser console too.
+Log_, which marks them read, and go to the browser console too. The Log can be searched, and
+_Export_ saves all of it, with Bunpro's and Anki's numbers, as a JSON file.
 
 _In Anki ✓_ on an item page shows both schedules side by side and has _Unbridge…_,
 which deletes the stub and hands the item back to Bunpro's own schedule. Deck pages can

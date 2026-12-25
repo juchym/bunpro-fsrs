@@ -289,7 +289,8 @@ const stats = (
 let t: Awaited<ReturnType<typeof load>>;
 
 /** The Log as stored, oldest first. */
-const logged = async () => (await t.loadNotifications()).reverse();
+const logged = async () =>
+    (await t.loadNotifications("", Infinity)).entries.reverse();
 
 /** The review as Bunpro has it now. */
 const onBunpro = async (gp = 1): Promise<ReviewState> => {
@@ -1128,7 +1129,7 @@ describe("the stored Log", () => {
         await logDatabase(() => ({
             entries: [old],
             written: () => {},
-        })).newest(1);
+        })).all();
         expect(await logged()).toEqual([
             { id: 1, at: NOW, kind: "ok", text: "moved" },
         ]);

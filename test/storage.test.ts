@@ -635,8 +635,9 @@ describe("the Log", () => {
         vi.resetModules();
         return import("@/storage");
     };
-    const ids = async (from = st) =>
-        (await from.loadNotifications()).map((e) => e.id);
+    const newest = async (from = st) =>
+        (await from.loadNotifications("", Infinity)).entries;
+    const ids = async (from = st) => (await newest(from)).map((e) => e.id);
     /** The Log's database itself. */
     const logDb = () =>
         new Promise<IDBDatabase>((done) => {
@@ -649,7 +650,7 @@ describe("the Log", () => {
         world().gm.set("notifications", old);
         world().gm.set("notificationsReadTo", 200);
 
-        expect(await st.loadNotifications()).toEqual([...old].reverse());
+        expect(await newest()).toEqual([...old].reverse());
         expect(world().gm.has("notifications")).toBe(false);
         expect(await st.unreadCounts()).toEqual({ errors: 0, warnings: 4 });
         st.addNotification("error", "Next");
@@ -722,7 +723,7 @@ describe("the Log", () => {
             this.add(value);
             return this.add(value);
         });
-        await expect(st.loadNotifications()).rejects.toThrow();
+        await expect(newest()).rejects.toThrow();
         expect(world().gm.has("notifications")).toBe(true);
         vi.restoreAllMocks();
         expect(await ids()).toEqual([1]);
@@ -732,7 +733,10 @@ describe("the Log", () => {
     it("keeps the newest 10,000", async () => {
         world().gm.set("notifications", range(1, 10_000));
         for (const text of ["a", "b", "c"]) st.addNotification("ok", text);
-        expect((await ids())[0]).toBe(10_003);
+        // Each once, though read in batches.
+        expect(await ids()).toEqual(
+            Array.from({ length: 10_000 }, (_, i) => 10_003 - i),
+        );
 
         const db = await logDb();
         const objects = db.transaction("entries").objectStore("entries");
@@ -749,9 +753,9 @@ describe("the Log", () => {
         other.addNotification("error", "Theirs");
         st.addNotification("ok", "Mine again");
 
-        const seen = await other.loadNotifications();
+        const seen = await newest(other);
         expect(seen.map((e) => e.id)).toEqual([3, 2, 1]);
-        expect(await st.loadNotifications()).toEqual(seen);
+        expect(await newest()).toEqual(seen);
     });
 
     it("tells every tab after each write", async () => {
@@ -792,7 +796,7 @@ describe("the Log", () => {
         await st.clearNotifications();
         await st.removeRecover(1);
         expect(await st.loadRecover(1)).toBeUndefined();
-        await expect(st.loadNotifications()).rejects.toThrow();
+        await expect(newest()).rejects.toThrow();
         await expect(st.unreadCounts()).rejects.toThrow();
         expect(warn.mock.calls).toEqual([
             [

@@ -591,7 +591,7 @@ describe("tabs", () => {
         openTab("Experiments");
         expect(rows()).toEqual([]);
         openTab(/^Log/);
-        await button("Clear");
+        await button("Clear the Log");
         expect(rows()).toEqual([]);
     });
 
@@ -692,10 +692,10 @@ describe("tabs", () => {
         });
     });
 
-    it("aren't shown while setting up", async () => {
+    it("give way to setting up's own while setting up", async () => {
         await open(null);
         await button("Create");
-        expect(tabs()).toEqual(["Create new", "Link existing"]);
+        expect(tabs()).toEqual(["Create new", "Link existing", "Log"]);
     });
 
     // The stylesheet gives a dialog with a .tab-body one height, scrolling that part.

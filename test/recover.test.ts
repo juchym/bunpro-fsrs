@@ -47,7 +47,8 @@ afterEach(() => {
 
 const answers = () => world().anki.filter((a) => a.startsWith("answer"));
 /** The Log, oldest first. */
-const log = async () => (await t.loadNotifications()).reverse();
+const log = async () =>
+    (await t.loadNotifications("", Infinity)).entries.reverse();
 const texts = async () => (await log()).map((e) => e.text);
 const buttons = async () => (await log()).filter((e) => e.recover);
 

@@ -9,6 +9,8 @@ import { database } from "@/idb";
 const DB_NAME = "bunpro-fsrs-log";
 const DB_VERSION = 1;
 const STORE = "entries";
+/** How many ids one read of a search covers. */
+const BATCH = 500;
 
 /** What a new database starts with, and what to do once that is written. */
 export interface Seed {
@@ -54,18 +56,50 @@ export function logDatabase(seed: () => Seed) {
                     );
                 return () => undefined;
             }),
-        /** Up to `limit` entries, newest first. */
-        newest: (limit: number): Promise<unknown[]> =>
+        /**
+         * Up to `limit` of the entries `pick` returns (null: not one), newest
+         * first. Read in batches, as Firefox's cursors are slow over
+         * thousands of entries.
+         */
+        newest: <T>(
+            limit: number,
+            pick: (entry: unknown) => T | null,
+        ): Promise<T[]> =>
             run("readonly", (objects) => {
-                const found: unknown[] = [];
-                const request = objects.openCursor(null, "prev");
-                request.onsuccess = () => {
-                    const cursor = request.result;
-                    if (!cursor || found.length >= limit) return;
-                    found.push(cursor.value);
-                    cursor.continue();
+                const found: T[] = [];
+                const first = objects.getKey(IDBKeyRange.lowerBound(0));
+                const last = objects.openKeyCursor(null, "prev");
+                /** The batch ending at `top`, then those below it. */
+                const read = (top: number) => {
+                    const bottom = top - BATCH + 1;
+                    const request = objects.getAll(
+                        IDBKeyRange.bound(bottom, top),
+                    );
+                    request.onsuccess = () => {
+                        const batch: unknown[] = request.result;
+                        for (const entry of batch.reverse()) {
+                            if (found.length >= limit) return;
+                            const picked = pick(entry);
+                            if (picked !== null) found.push(picked);
+                        }
+                        // Ids start high after a Clear: stop at the lowest.
+                        if (bottom > Number(first.result)) read(bottom - 1);
+                    };
+                };
+                // Requests finish in order, so `first` is read by now.
+                last.onsuccess = () => {
+                    if (last.result) read(Number(last.result.key));
                 };
                 return () => found;
+            }),
+        /** Every entry, oldest first. */
+        all: (): Promise<unknown[]> =>
+            run("readonly", (objects) => {
+                const request = objects.getAll();
+                return () => {
+                    const entries: unknown[] = request.result;
+                    return entries;
+                };
             }),
         /** The entry `id`, or undefined. */
         get: (id: number): Promise<unknown> =>

@@ -5,10 +5,13 @@
 - Unlinking no longer offers to delete the stubs, whose review history would go with them: they
   stay in Anki, so the deck can be linked again. To remove them, delete their notes in Anki.
   Linking and unlinking are now listed in the Log, with how many waiting answers unlinking dropped.
-- The Log keeps the newest 10,000 entries instead of 200 (the tab still shows the newest 200).
-  The existing entries are kept.
+- The Log keeps the newest 10,000 entries instead of 200. The existing entries are kept. The tab
+  shows the newest 100, and _Show more_ adds 100 more.
+- The Log can be searched, across all entries, and exported to a JSON file.
+- Clearing the Log (now an icon button at the top of the tab) asks first.
+- The Log is also there while no deck is linked, as a tab beside the two ways of setting up.
 - Each Log entry about an item now also stores Bunpro's numbers for the review and Anki's for
-  the card (not shown in the tab).
+  the card (in the exported file, not in the tab).
 - The Log now has one entry for each item and event, saying what happened and why, instead of one
   line for a whole batch. A move on Bunpro gives the stage and the next review's date and time
   before and after it, each answer sent to Anki gets an entry, and so does re-parking after an

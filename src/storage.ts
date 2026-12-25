@@ -8,6 +8,7 @@ import {
     GM_addValueChangeListener,
     GM_deleteValue,
     GM_getValue,
+    GM_info,
     GM_removeValueChangeListener,
     GM_setValue,
 } from "$";
@@ -681,7 +682,6 @@ const LOG_READ_KEY = "notificationsReadTo";
 /** Saved anew after each write to the Log, which tells every tab. */
 const LOG_CHANGED_KEY = "logChanged";
 const LOG_KEPT = 10_000;
-const LOG_SHOWN = 200;
 
 const logReadTo = stored(LOG_READ_KEY, z.number(), 0);
 
@@ -746,9 +746,35 @@ export function addNotification(
     void log.add(entry, LOG_KEPT).then(logChanged, logFailed);
 }
 
-/** The newest entries, newest first. */
-export const loadNotifications = async (): Promise<LogEntry[]> =>
-    readEntries(await log.newest(LOG_SHOWN));
+/** Only the text a search looks at: checking a whole entry takes far longer. */
+const TextSchema = z.object({ text: z.string() });
+
+/**
+ * The newest `limit` entries whose text has every word of `query`, ignoring
+ * case (a blank query: all), newest first, and whether there are more.
+ */
+export async function loadNotifications(
+    query: string,
+    limit: number,
+): Promise<{ entries: LogEntry[]; more: boolean }> {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const matching = (raw: unknown): LogEntry | null => {
+        const parsed = TextSchema.safeParse(raw);
+        if (!parsed.success) return null;
+        const text = parsed.data.text.toLowerCase();
+        if (!words.every((word) => text.includes(word))) return null;
+        return readEntries([raw])[0] ?? null;
+    };
+    // One more than asked for tells whether there are more.
+    const found = await log.newest(limit + 1, matching);
+    return { entries: found.slice(0, limit), more: found.length > limit };
+}
+
+/** Every entry, oldest first. */
+export const loadAllNotifications = async (): Promise<LogEntry[]> =>
+    readEntries(await log.all());
+
+export const scriptVersion = (): string => GM_info.script.version;
 
 export const clearNotifications = (): Promise<void> =>
     log.clear().then(logChanged, logFailed);
