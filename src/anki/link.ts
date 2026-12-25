@@ -111,7 +111,7 @@ export async function checkDeck(deck: {
         check.noteType = { name, id };
         stubs = list;
     } else {
-        // No stubs (all unbridged, or unlinked with "delete stubs"): link the
+        // No stubs (all unbridged, or deleted in Anki): link the
         // collection's one stub note type, if there is exactly one.
         const found = await stubNoteTypes(noteTypes);
         const [only] = found;

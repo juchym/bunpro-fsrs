@@ -25,7 +25,7 @@ import {
     type Item,
     type ReviewState,
 } from "@/bunpro/items";
-import { bridgeItem, unbridge as unbridgeStubs } from "@/bridge/bridgeItems";
+import { bridgeItem, unbridgeItem } from "@/bridge/bridgeItems";
 import type { ReviewableType } from "@/bunpro/reviews";
 import { accountMismatch, intervalModifier } from "@/bunpro/account";
 import { MASTER_STAGE } from "@/bunpro/stages";
@@ -268,7 +268,7 @@ export function Bridge({
 
     const unbridge = (item: Item, stub: Stub) => {
         setState({ kind: "unbridging" });
-        unbridgeStubs(item.title, [stub]).then(
+        unbridgeItem(item.title, stub).then(
             () => load(),
             (error: unknown) => fail(String(error)),
         );

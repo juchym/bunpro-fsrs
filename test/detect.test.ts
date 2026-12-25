@@ -3,19 +3,11 @@
  */
 import { describe, expect, it } from "vitest";
 
-import type { AnkiDay } from "@/anki/stubs";
 import type { ReviewState } from "@/bunpro/items";
 import { type DetectInput, detect } from "@/bridge/detect";
 import type { Step } from "@/bridge/events";
 
 const NOW = new Date(2026, 11, 13, 10, 0).getTime();
-/** Day 100 is today; the next one starts at 4 AM. */
-const TODAY: AnkiDay = {
-    nextDayAt: new Date(2026, 11, 14, 4).getTime(),
-    number: 100,
-};
-/** Anki wants a stub due on day 101 when day 101 starts. */
-const WANTED = TODAY.nextDayAt;
 const HOUR = 60 * 60 * 1000;
 
 const review = (state: Partial<ReviewState> = {}): ReviewState => ({
@@ -45,7 +37,6 @@ function input(
             counts: { studied: 4, misses: 1 },
             newer: false,
             cardType: 2,
-            due: 101,
             // Stage 5 is 4 d: invariant 6 holds for the default review.
             interval: 4,
         },
@@ -56,7 +47,6 @@ function input(
         now: NOW,
         modifier: 1,
         stageRule: "later",
-        today: TODAY,
         ...over,
     };
 }
@@ -84,15 +74,15 @@ describe("a stub with newer state", () => {
         expect(plan).toEqual({
             kind: "problem",
             key: "10:newer",
-            text: "Stub (its bridge state was written by a newer version of this script: update the script)",
+            reason: "its stub was written by a newer version of this script; update the script",
         });
     });
 });
 
 describe("without a record of the item", () => {
     it("is a problem, whether or not the card is new", () => {
-        const text = "Stub (not found on Bunpro; unbridge it from its page)";
-        const problem = { kind: "problem", key: "10:removed", text };
+        const reason = "not found on Bunpro; unbridge it from its page";
+        const problem = { kind: "problem", key: "10:removed", reason };
         expect(detect(input({ review: null }))).toEqual(problem);
         const stub = { ...input().stub, cardType: 0 };
         expect(detect(input({ review: null, stub }))).toEqual(problem);
@@ -103,7 +93,7 @@ describe("an item Bunpro schedules with its own FSRS", () => {
     const problem = {
         kind: "problem",
         key: "10:fsrs",
-        text: "Stub (Bunpro schedules it with FSRS now; unbridge it from its page)",
+        reason: "Bunpro schedules it with FSRS now; unbridge it from its page",
     };
     const fsrs = { fsrs: true };
 
@@ -132,7 +122,6 @@ describe("an item removed from reviews on Bunpro", () => {
     const stubOf = (cardType: number, over = {}) => ({
         ...input().stub,
         cardType,
-        due: 101,
         ...over,
     });
     const removed = (stub: DetectInput["stub"], over = {}) =>
@@ -140,30 +129,25 @@ describe("an item removed from reviews on Bunpro", () => {
 
     it("is added back and parked when a review card isn't due in Anki", () => {
         expect(stepsOf(removed(stubOf(2)))).toEqual([
-            { kind: "addBack", park: { stage: 5, wanted: WANTED } },
+            { kind: "addBack", review: review(gone), park: { stage: 5 } },
         ]);
     });
     it("is added back and parked at the stage of the Anki setting", () => {
         const stub = stubOf(2, { interval: 10 });
         expect(stepsOf(removed(stub, { stageRule: "earlier" }))).toEqual([
-            { kind: "addBack", park: { stage: 6, wanted: WANTED } },
-        ]);
-    });
-    it("is parked without a date if Anki's day is unknown", () => {
-        expect(stepsOf(removed(stubOf(2), { today: null }))).toEqual([
-            { kind: "addBack", park: { stage: 5, wanted: null } },
+            { kind: "addBack", review: review(gone), park: { stage: 6 } },
         ]);
     });
     it("is added back, not parked, when due in Anki", () => {
         expect(stepsOf(removed(stubOf(2), { dueInAnki: true }))).toEqual([
-            { kind: "addBack", park: null },
+            { kind: "addBack", review: review(gone), park: null },
         ]);
     });
     it.each([1, 3])(
         "is added back, not parked, while (re)learning in Anki (type %i)",
         (cardType) => {
             expect(stepsOf(removed(stubOf(cardType)))).toEqual([
-                { kind: "addBack", park: null },
+                { kind: "addBack", review: review(gone), park: null },
             ]);
         },
     );
@@ -175,9 +159,9 @@ describe("an item removed from reviews on Bunpro", () => {
     it("ignores the counts Bunpro kept", () => {
         const kept = { ...gone, timesStudied: 0, accuracy: 100 };
         const stub = stubOf(2, { counts: { studied: 9, misses: 2 } });
-        expect(
-            kinds(input({ removed: true, stub, today: TODAY }, kept)),
-        ).toEqual(["addBack"]);
+        expect(kinds(input({ removed: true, stub }, kept))).toEqual([
+            "addBack",
+        ]);
     });
 });
 
@@ -196,7 +180,7 @@ describe("due status", () => {
         expect(kinds(input({ dueInAnki }, { nextReview }))).toEqual(expected);
     });
 
-    it("lowers by the review, and parks to when Anki wants it", () => {
+    it("lowers by the review, and parks to its interval's stage", () => {
         const r = review({ nextReview: iso(NOW - HOUR) });
         expect(
             stepsOf(
@@ -209,7 +193,7 @@ describe("due status", () => {
             },
         ]);
         expect(stepsOf(input({}, { nextReview: r.nextReview }))).toEqual([
-            { kind: "park", review: r, stage: 5, wanted: WANTED },
+            { kind: "park", review: r, stage: 5 },
         ]);
     });
 
@@ -253,9 +237,10 @@ describe("an item mid-wrap-up on Bunpro", () => {
         expect(
             kinds(input({ dueInAnki: true }, { ...open, streak: 0 })),
         ).toEqual(["unheardMisses", "inStep"]);
-        expect(
-            kinds(input({ today: null }, { ...open, nextReview: past })),
-        ).toEqual(["unheardMisses", "inStep"]);
+        expect(kinds(input({}, { ...open, nextReview: past }))).toEqual([
+            "unheardMisses",
+            "inStep",
+        ]);
     });
     it("still has its counts recorded", () => {
         const stub = { ...input().stub, counts: null };
@@ -301,33 +286,6 @@ describe("an item mid-wrap-up on Bunpro", () => {
     });
 });
 
-describe("when Anki wants the stub", () => {
-    const due = iso(NOW - HOUR);
-    it("is the start of its due day", () => {
-        const stub = { ...input().stub, due: 100 };
-        const steps = stepsOf(input({ stub }, { nextReview: due }));
-        expect(steps).toEqual([
-            {
-                kind: "park",
-                review: review({ nextReview: due }),
-                stage: 5,
-                wanted: new Date(2026, 11, 13, 4).getTime(),
-            },
-        ]);
-    });
-    it.each([
-        ["no day", null],
-        ["a day without a number", { nextDayAt: WANTED, number: null }],
-    ])(
-        "is unknown without Anki's day (%s), but it is still parked",
-        (_, today) => {
-            expect(
-                stepsOf(input({ today }, { nextReview: due })),
-            ).toMatchObject([{ kind: "park", stage: 5, wanted: null }]);
-        },
-    );
-});
-
 describe("a stub not due in Anki", () => {
     const due = { nextReview: iso(NOW - HOUR) };
     const soon = { nextReview: iso(NOW + 60 * 1000) };
@@ -336,7 +294,6 @@ describe("a stub not due in Anki", () => {
     const stubOf = (cardType: number) => ({
         ...input().stub,
         cardType,
-        due: 100,
     });
 
     it("is moved when it is due on Bunpro", () => {
@@ -355,11 +312,7 @@ describe("a stub not due in Anki", () => {
     );
     it("is moved to its interval's stage when a review card, suspended or buried or not", () => {
         expect(stepsOf(input({ stub: stubOf(2) }, due))).toMatchObject([
-            {
-                kind: "park",
-                stage: 5,
-                wanted: new Date(2026, 11, 13, 4).getTime(),
-            },
+            { kind: "park", stage: 5 },
         ]);
     });
     it("is new in Anki when of card type 0, in whatever queue", () => {
@@ -385,7 +338,7 @@ describe("the stage for the interval", () => {
     ])("is parked when %s and not due on Bunpro", (_, streak) => {
         expect(
             stepsOf(input({}, { streak, nextReview: future })),
-        ).toMatchObject([{ kind: "park", stage: 5, wanted: WANTED }]);
+        ).toMatchObject([{ kind: "park", stage: 5 }]);
     });
     it("is parked at the highest stage no longer than the interval under Earlier", () => {
         expect(
@@ -444,16 +397,6 @@ describe("the stage for the interval", () => {
         expect(
             kinds(input({ dueInAnki: true }, { streak: 2, nextReview: past })),
         ).toEqual(["inStep"]);
-    });
-    it("is parked without a date in Anki when its day is unknown", () => {
-        expect(stepsOf(input({ today: null }, { streak: 2 }))).toEqual([
-            {
-                kind: "park",
-                review: review({ streak: 2 }),
-                stage: 5,
-                wanted: null,
-            },
-        ]);
     });
 });
 
@@ -638,7 +581,7 @@ describe("a drop in answers", () => {
 });
 
 describe("a stub that is new in Anki", () => {
-    const fresh = { ...input().stub, cardType: 0, due: 3 };
+    const fresh = { ...input().stub, cardType: 0 };
     it("has its review removed, whatever the due dates say", () => {
         const r = review();
         expect(stepsOf(input({ stub: fresh }))).toEqual([
@@ -663,7 +606,7 @@ describe("a stub that is new in Anki", () => {
             {
                 kind: "problem",
                 key: "10:unscheduled",
-                text: "Stub (its stub was never scheduled in Anki; unbridge it and bridge it again)",
+                reason: "its stub was never scheduled in Anki; unbridge it and bridge it again",
             },
         ]);
     });

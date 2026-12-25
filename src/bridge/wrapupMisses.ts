@@ -26,16 +26,11 @@ import {
     type Stub,
 } from "@/anki/stubs";
 import type { ReviewState } from "@/bunpro/items";
-import {
-    ignoredWrapups,
-    loadAnswers,
-    loadLink,
-    type Recover,
-    saveAnswer,
-} from "@/storage";
+import { ignoredWrapups, loadAnswers, loadLink, saveAnswer } from "@/storage";
 
+import type { Notice } from "./entries";
 import { flushPending } from "./forward";
-import { type FoundNotice, ignoredOf, wrapupNotice } from "./foundNotices";
+import { ignoredOf } from "./handle";
 
 /**
  * Queues the Agains Anki lacks for these reviews, and sends the waiting
@@ -77,12 +72,14 @@ async function unheardCount(
 
 /**
  * Stores one Again for each of the review's misses that Anki hasn't heard.
- * Syncing uses it too, for the items it finds in wrap-up. Returns how many.
+ * Syncing uses it too, for the items it finds in wrap-up, and the Log's
+ * Recover button (`recovered`). Returns how many.
  */
 export async function queueUnheard(
     stub: Stub,
     review: ReviewState,
     seen: number,
+    recovered = false,
 ): Promise<number> {
     const unheard = await unheardCount(stub, review, seen);
     if (unheard <= 0) return 0;
@@ -99,13 +96,14 @@ export async function queueUnheard(
     for (let at = seen - 1; times.length < unheard; at--)
         if (!taken.has(at)) times.unshift(at);
     await Promise.all(
-        times.map((at, i) =>
+        times.map((at) =>
             saveAnswer({
                 reviewId: review.id,
                 grade: 1,
                 at,
                 review,
-                ...(i === unheard - 1 ? { wrapup: { misses: unheard } } : {}),
+                source: { kind: "wrapup" },
+                ...(recovered ? { recovered } : {}),
             }),
         ),
     );
@@ -130,7 +128,7 @@ export async function ignoreUnheard(
     stub: Stub,
     review: ReviewState,
     seen: number,
-): Promise<(FoundNotice & { recover: Recover }) | null> {
+): Promise<Notice | null> {
     const unheard = await unheardCount(stub, review, seen);
     const told = toldIgnored();
     const fresh = unheard - (told.get(review.id) ?? 0);
@@ -138,7 +136,9 @@ export async function ignoreUnheard(
     told.set(review.id, unheard);
     saveIgnored(told);
     return {
-        text: `${stub.name}: ${wrapupNotice(fresh, false)}`,
+        kind: "notSent",
+        source: "wrapups",
+        grades: Array<1>(fresh).fill(1),
         recover: { ...ignoredOf(stub.name, review), kind: "wrapup" },
     };
 }

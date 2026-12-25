@@ -11,9 +11,9 @@
  */
 import { isDeepStrictEqual } from "node:util";
 
-import { IDBFactory } from "fake-indexeddb";
+import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 
-import type { Recover } from "@/storage";
+import type { ItemStats, Recover } from "@/storage";
 
 export const H = 3600e3;
 export const D = 86400e3;
@@ -77,6 +77,8 @@ interface Stub {
     reps: number;
     lapses: number;
     factor: number;
+    /** FSRS's memory state as cards.get gives it; default: none. */
+    memory?: { stability: number; difficulty: number };
     /** Its Name and ReviewableType fields. */
     name: string;
     type: string;
@@ -119,7 +121,12 @@ export interface World {
     bunpro: string[];
     /** Anki writes, e.g. "answer 100 3", "counts 101 6/0". */
     anki: string[];
-    notices: { kind: string; text: string; recover?: Recover }[];
+    notices: {
+        kind: string;
+        text: string;
+        recover?: Recover;
+        stats?: ItemStats[];
+    }[];
     /** Value-change listeners by id: the key and the callback. */
     gmListeners: Map<number, [string, ValueListener]>;
     gmListenerIds: number;
@@ -192,6 +199,8 @@ export interface World {
     /** Raw records added to every hydrate reply; `hydrateReply` replaces it. */
     hydrateExtra: unknown[];
     hydrateReply: unknown;
+    /** The reply to a change on Bunpro as given, instead of the changed review. */
+    changeReply: unknown;
     /** Answers given elsewhere, as Bunpro's history lists them (see answeredElsewhere). */
     history: HistoryRecord[];
     /** How many times either history route was asked. */
@@ -309,6 +318,12 @@ export function resetWorld(): World {
         configurable: true,
         writable: true,
     });
+    // The factory's own: Node has none, and it takes no other.
+    Object.defineProperty(globalThis, "IDBKeyRange", {
+        value: IDBKeyRange,
+        configurable: true,
+        writable: true,
+    });
     globalThis.__world = {
         gm: new Map(),
         menu: new Map(),
@@ -370,6 +385,7 @@ export function resetWorld(): World {
         failPaths: new Map(),
         hydrateExtra: [],
         hydrateReply: undefined,
+        changeReply: undefined,
         history: [],
         historyFetches: 0,
         historyReply: undefined,
@@ -538,6 +554,13 @@ export function atHydrate(n: number, act: () => void): void {
         else world().onHydrate = hook;
     };
     world().onHydrate = hook;
+}
+
+/** Runs `hook` on the first card read after the next answer Anki is sent. */
+export function atReadAfterAnswer(hook: () => unknown): void {
+    world().before.answerCards = () => {
+        world().before["cards.get"] = hook;
+    };
 }
 
 /** Counts as the script stores them; "s/m" or "s/m at" for short. */
@@ -881,43 +904,7 @@ export function bunpro(
         w.hydrated.push(...body.reviewables.map(([, id]) => id));
         const data = body.reviewables.flatMap(([t, id]) => {
             const r = w.reviews.get(id);
-            if (!r) return [];
-            return [
-                {
-                    id: String(r.id),
-                    attributes: {
-                        reviewable_type: t,
-                        reviewable_id: id,
-                        streak: r.streak,
-                        next_review:
-                            r.next === null
-                                ? null
-                                : new Date(r.next).toISOString(),
-                        times_studied: r.studied,
-                        accuracy: r.acc,
-                        complete: !r.removed,
-                        is_fsrs: r.fsrs ?? false,
-                        ...(r.recurringMastered
-                            ? { is_recurring_mastered: true }
-                            : {}),
-                        ...(r.updated
-                            ? {
-                                  updated_at: new Date(r.updated).toISOString(),
-                              }
-                            : {}),
-                        ...(r.started
-                            ? {
-                                  started_studying_at: new Date(
-                                      r.started,
-                                  ).toISOString(),
-                              }
-                            : {}),
-                        ...(r.misses === undefined
-                            ? {}
-                            : { review_misses: r.misses }),
-                    },
-                },
-            ];
+            return r ? [reviewRecord(t, id, r)] : [];
         });
         if (w.hydrateReply !== undefined) return [200, w.hydrateReply];
         return [200, { data: [...data, ...w.hydrateExtra] }];
@@ -929,7 +916,8 @@ export function bunpro(
         const id = only(body.review_ids);
         if (w.failSet.has(id) || w.failStage.has(body.new_streak))
             return [500, null];
-        for (const r of w.reviews.values()) {
+        const data: unknown[] = [];
+        for (const [gp, r] of w.reviews) {
             if (r.id !== id) continue;
             const raise = body.new_streak > r.streak;
             r.streak = body.new_streak;
@@ -938,8 +926,9 @@ export function bunpro(
                 : Date.now() - 1000;
             if (r.updated) r.updated = Date.now();
             w.bunpro.push(`set ${id} ${r.streak}`);
+            data.push(reviewRecord("GrammarPoint", gp, r));
         }
-        return [200, {}];
+        return [200, w.changeReply ?? { data }];
     }
     if (
         path === "/reviews/update_via_action_type" &&
@@ -959,7 +948,10 @@ export function bunpro(
             started: Date.now(),
         });
         w.bunpro.push(`remove ${id}`);
-        return [200, bunproChange(r)];
+        return [
+            200,
+            w.changeReply ?? { data: [reviewRecord("GrammarPoint", gp, r)] },
+        ];
     }
     if (
         path === "/reviews/update_via_action_type" &&
@@ -980,25 +972,35 @@ export function bunpro(
             started: Date.now(),
         });
         w.bunpro.push(`add ${r.id}`);
-        return [200, bunproChange(r)];
+        return [
+            200,
+            w.changeReply ?? { data: [reviewRecord("GrammarPoint", gp, r)] },
+        ];
     }
     return [404, null];
 }
 
-/** The reply to add and remove: the review as it is now. */
-function bunproChange(r: Review): { data: unknown[] } {
+/** A review as hydrate and the replies to changes send it. */
+function reviewRecord(type: string, gp: number, r: Review) {
+    const iso = (ms: number) => new Date(ms).toISOString();
     return {
-        data: [
-            {
-                id: String(r.id),
-                attributes: {
-                    streak: r.streak,
-                    next_review:
-                        r.next === null ? null : new Date(r.next).toISOString(),
-                    complete: !r.removed,
-                },
-            },
-        ],
+        id: String(r.id),
+        type: "review",
+        attributes: {
+            reviewable_type: type,
+            reviewable_id: gp,
+            streak: r.streak,
+            next_review: r.next === null ? null : iso(r.next),
+            times_studied: r.studied,
+            accuracy: r.acc,
+            complete: !r.removed,
+            is_fsrs: r.fsrs ?? false,
+            ...(r.recurringMastered ? { is_recurring_mastered: true } : {}),
+            ...(r.updated ? { updated_at: iso(r.updated) } : {}),
+            ...(r.started ? { started_studying_at: iso(r.started) } : {}),
+            ...(r.misses === undefined ? {} : { review_misses: r.misses }),
+        },
+        relationships: {},
     };
 }
 
@@ -1526,7 +1528,12 @@ function scheduling(s: Stub) {
         intervalDays: s.goodIvl,
         due: { kind: "day", day: s.due },
         ...counts,
-        fsrsMemory: null,
+        fsrsMemory: s.memory
+            ? {
+                  stabilityDays: s.memory.stability,
+                  difficulty: s.memory.difficulty,
+              }
+            : null,
     };
 }
 

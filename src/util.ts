@@ -21,28 +21,18 @@ export const pageRoot = (): HTMLElement | null => document.documentElement;
 export const plural = (n: number, one: string, many = `${one}s`) =>
     `${n} ${n === 1 ? one : many}`;
 
-/** How many entries a notice lists before it says "and N more". */
-const LISTED = 3;
-
-/** The first few entries; a longer list says how many more and where to find them. */
-const shortList = (items: string[], separator: string) =>
-    items.length <= LISTED
-        ? items.join(separator)
-        : `${items.slice(0, LISTED).join(separator)} and ${items.length - LISTED} more; all in the console`;
-
 /**
- * A notice listing items. A long list is shortened in the notice, and the full
- * text goes to the console.
+ * The date and time, two digits each, so that all are equally long: the Log's
+ * own, and every date in its entries.
  */
-export function listed(
-    items: string[],
-    separator: string,
-    text: (list: string) => string,
-): string {
-    const short = text(shortList(items, separator));
-    const full = text(items.join(separator));
-    if (short !== full) console.info(`[bunpro-fsrs] ${full}`);
-    return short;
+export function when(at: number): string {
+    return new Date(at).toLocaleString(undefined, {
+        day: "2-digit",
+        month: "2-digit",
+        year: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+    });
 }
 
 /** An error's message, for notices; anything else thrown as text. */

@@ -5,7 +5,9 @@
  * kept, and only while the item is as it was then.
  */
 import {
+    ankiDayOrNull,
     blockedBy,
+    cardStatsOf,
     countsOf,
     findStub,
     reviewRows,
@@ -14,7 +16,6 @@ import {
 import { accountMismatch } from "@/bunpro/account";
 import { fetchReviewsFor, type ReviewState } from "@/bunpro/items";
 import {
-    type FoundPart,
     loadAnswers,
     loadLink,
     loadRecover,
@@ -26,44 +27,67 @@ import { notify } from "@/ui/notice";
 import { messageOf } from "@/util";
 
 import { fsrsProblem } from "./detect";
+import { itemStats, notRecoveredEntry } from "./entries";
 import { afterAnswers, flushPending } from "./forward";
 import { dropHeardAgain } from "./handle";
 import { forgetIgnored, queueUnheard } from "./wrapupMisses";
 
+/** What was read of the item, for the Log. */
+interface Read {
+    stub?: Stub;
+    review?: ReviewState;
+}
+
+/** Logs why the answers `data` stands for weren't sent. */
+async function tellNotRecovered(
+    kind: "warn" | "error",
+    { name, item, reviewId }: Recover,
+    why: string,
+    { stub, review }: Read,
+): Promise<void> {
+    const card = stub ? cardStatsOf(stub, await ankiDayOrNull()) : null;
+    notify(kind, notRecoveredEntry(name, why), {
+        stats: itemStats(
+            item,
+            reviewId,
+            { before: review ?? null },
+            { before: card },
+        ),
+    });
+}
+
 /** Recovers what the log entry `id` says was ignored. Never rejects: it tells why it couldn't. */
 export async function recover(id: number): Promise<void> {
-    const name = loadRecover(id)?.name;
-    if (name === undefined) return;
+    const data = await loadRecover(id);
+    if (!data) return;
+    const read: Read = {};
     try {
-        await afterAnswers(() => recoverEntry(id));
+        await afterAnswers(() => recoverEntry(id, read));
     } catch (error) {
-        notify(
-            "error",
-            `${name}: couldn't recover the answers: ${messageOf(error)}`,
-        );
+        await tellNotRecovered("error", data, messageOf(error), read);
     }
 }
 
 /** Under the lock, the waiting answers sent (afterAnswers). */
-async function recoverEntry(id: number): Promise<void> {
+async function recoverEntry(id: number, read: Read): Promise<void> {
     // Read again: another tab may have recovered it while we waited.
-    const data = loadRecover(id);
+    const data = await loadRecover(id);
     if (!data) return;
-    const item = await readItem(data);
-    if ("text" in item) {
-        if (item.gone) removeRecover(id);
-        notify("warn", item.text);
+    const item = await readItem(data, read);
+    if ("why" in item) {
+        if (item.gone) await removeRecover(id);
+        await tellNotRecovered("warn", data, item.why, read);
         return;
     }
     const { stub, review } = item;
     const queued =
         data.kind === "found"
             ? await queueFound(stub, review, data)
-            : (await queueUnheard(stub, review, Date.now())) > 0;
+            : (await queueUnheard(stub, review, Date.now(), true)) > 0;
     // Only now that the answers are stored: before, they could be lost.
-    removeRecover(id);
+    await removeRecover(id);
     if (!queued) {
-        notify("warn", changed(data.name).text);
+        await tellNotRecovered("warn", data, CHANGED.why, read);
         return;
     }
     // Anki hears these misses now, so later ones are counted from none again.
@@ -73,57 +97,49 @@ async function recoverEntry(id: number): Promise<void> {
 
 /** Why nothing is sent. */
 interface Refusal {
-    text: string;
+    why: string;
     /** The answers can never be sent now: the button goes too. */
     gone: boolean;
 }
 
-const notRecovered = (name: string, why: string, gone: boolean): Refusal => ({
-    text: `${name}: not recovered${why}`,
-    gone,
-});
+const refused = (why: string, gone: boolean): Refusal => ({ why, gone });
 
-const changed = (name: string) =>
-    notRecovered(name, ", this item has changed since.", true);
+const CHANGED = refused("this item has changed since", true);
 
 /** The item's stub and review as they are now, or why nothing can be sent to it. */
-async function readItem({
-    name,
-    item,
-    reviewId,
-}: Recover): Promise<Refusal | { stub: Stub; review: ReviewState }> {
+async function readItem(
+    { item, reviewId }: Recover,
+    read: Read,
+): Promise<Refusal | { stub: Stub; review: ReviewState }> {
     const link = loadLink();
-    if (!link) return notRecovered(name, ", not linked to Anki.", false);
+    if (!link) return refused("not linked to Anki", false);
     const mismatch = await accountMismatch(link);
-    if (mismatch) return notRecovered(name, `. ${mismatch}`, false);
+    if (mismatch) return refused(mismatch, false);
     const stub = await findStub(link, item);
-    if (!stub) return notRecovered(name, ", it isn't bridged any more.", true);
+    if (!stub) return refused("it isn't bridged any more", true);
+    read.stub = stub;
     if (stub.newer)
-        return notRecovered(
-            name,
-            ", its bridge state was written by a newer version of this script. Update the script.",
+        return refused(
+            "its stub was written by a newer version of this script; update the script",
             false,
         );
     const [review] = await fetchReviewsFor([item]);
-    if (review?.id !== reviewId || stub.reviewId !== reviewId)
-        return changed(name);
+    if (review) read.review = review;
+    if (review?.id !== reviewId || stub.reviewId !== reviewId) return CHANGED;
     const fsrs = fsrsProblem(stub, review);
-    if (fsrs) return { text: `Not recovered: ${fsrs.text}`, gone: false };
+    if (fsrs) return refused(fsrs.reason, false);
     // Before the blocked check: a suspended new card is new too.
-    if (stub.cardType === 0)
-        return notRecovered(name, ", it's new in Anki.", true);
+    if (stub.cardType === 0) return refused("it's new in Anki", true);
     // Queued, the answers would be dropped as refused.
     const blocked = blockedBy(stub.queue);
     if (blocked)
-        return notRecovered(
-            name,
-            `, its stub is ${blocked} in Anki. Unsuspend or unbury it, then try again.`,
+        return refused(
+            `its card is ${blocked} in Anki; unsuspend or unbury it, then try again`,
             false,
         );
     if ((await loadAnswers()).some((a) => a.reviewId === reviewId))
-        return notRecovered(
-            name,
-            " yet, an earlier answer is still waiting for Anki. Try again once it's sent.",
+        return refused(
+            "an earlier answer is still waiting for Anki; try again once it's sent",
             false,
         );
     return { stub, review };
@@ -157,17 +173,10 @@ async function queueFound(
         part.grades.map((grade) => ({ grade })),
         rows,
     ).map(({ grade }) => grade);
-    const none: FoundPart = { sent: 0, left: 0, grades: [] };
-    const found = {
-        answered: part.left,
-        fromHistory: source === "older" ? 0 : part.left,
-        sources: {
-            lastSession: none,
-            last24h: none,
-            older: none,
-            [source]: { ...part, sent: part.left, left: 0, grades },
-        },
-    };
+    const answerSource =
+        source === "older"
+            ? { kind: source, reviews: part.left, missed: part.missed }
+            : { kind: source };
     const first = Date.now() - grades.length;
     await Promise.all(
         grades.map((grade, i) =>
@@ -176,7 +185,8 @@ async function queueFound(
                 grade,
                 at: first + i,
                 review,
-                ...(i === grades.length - 1 ? { found } : {}),
+                source: answerSource,
+                recovered: true,
             }),
         ),
     );

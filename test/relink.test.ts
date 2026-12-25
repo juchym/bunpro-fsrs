@@ -74,7 +74,9 @@ describe("linking a deck", () => {
         ]);
         expect(t.lastSyncRun()).toBe(NOW);
         // An automatic run: what it changed is logged.
-        expect(texts(world().notices)).toContain("Moved 1 item on Bunpro");
+        expect(texts(world().notices)).toContain(
+            "Reason: its Anki interval is 10 d.",
+        );
     });
 
     it("says nothing when there is nothing to change", async () => {
@@ -114,7 +116,9 @@ describe("linking a deck", () => {
         for (let i = 0; i < 2; i++) {
             t.saveLink(linkNow());
             await t.syncsSettled();
-            expect(texts(world().notices)).toContain("gp2 (not found");
+            expect(texts(world().notices)).toContain(
+                "gp2: not synced. Reason: not found",
+            );
             world().notices.length = 0;
         }
     });

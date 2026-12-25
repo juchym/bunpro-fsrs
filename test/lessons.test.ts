@@ -1,8 +1,18 @@
 /** New lessons: bridged automatically after their lesson answer, if switched on. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { resetWorld, review, setup, stub, world } from "./fakes/world";
+import {
+    nextOf,
+    resetWorld,
+    review,
+    setup,
+    stub,
+    world,
+    atReadAfterAnswer,
+} from "./fakes/world";
 import { load } from "./load";
+
+import { when } from "@/util";
 
 let t: Awaited<ReturnType<typeof load>>;
 const NOW = new Date(2026, 11, 13, 10, 0).getTime();
@@ -142,29 +152,23 @@ describe("bridging a new lesson", () => {
         expect(world().anki.filter((a) => a.startsWith("counts"))).toEqual(
             Array(4).fill("counts 9501 1/0"),
         );
-        expect(world().notices.map((n) => n.kind)).toEqual([
-            "ok",
-            "ok",
-            "ok",
-            "ok",
-            "ok",
-        ]);
+        expect(world().notices.map((n) => n.kind)).toEqual(Array(6).fill("ok"));
         expect(await t.loadAnswers()).toEqual([]);
         // 10 d: stage 7 (12 d) is the lowest of at least 10 d.
         const stage = 7;
         const told = world().notices.map((n) => n.text);
         expect(told).toEqual([
-            "gp95: new lesson bridged.",
+            "gp95: bridged at stage 1, new in Anki. Reason: lesson done on Bunpro.",
             expect.stringMatching(
-                /^gp95: Again \(write-up\) → \w+, next step /,
+                /^gp95: Again sent to Anki → \w+, next step .*\. Reason: read the lesson\.$/,
             ),
-            expect.stringMatching(
-                /^gp95: Again \(miss\) → relearning, next step /,
+            ...Array<unknown>(2).fill(
+                expect.stringMatching(
+                    /^gp95: Again sent to Anki → relearning, next step .*\. Reason: Missed in the lesson quiz\.$/,
+                ),
             ),
-            expect.stringMatching(
-                /^gp95: Again \(miss\) → relearning, next step /,
-            ),
-            `gp95: Good → review, 10 d · Bunpro stage ${stage}`,
+            "gp95: Good sent to Anki → review, 10 d. Reason: finished the lesson on Bunpro.",
+            `gp95: stage 1 → ${stage}, next review ${when(NOW + 4 * 3600e3)} → ${when(nextOf(95))}. Reason: its Anki interval is 10 d.`,
         ]);
         expect(review(95).streak).toBe(stage);
         // Read once to make the stub and count the answers, once to move.
@@ -179,9 +183,13 @@ describe("bridging a new lesson", () => {
         expect(answers()).toEqual(["answer 9600 1", "answer 9600 1"]);
         expect(world().bunpro).toEqual([]);
         expect(world().notices.map((n) => n.text)).toEqual([
-            "gp96: new lesson bridged.",
-            expect.stringMatching(/^gp96: Again \(write-up\) → /),
-            expect.stringMatching(/^gp96: Again → relearning, next step /),
+            "gp96: bridged at stage 1, new in Anki. Reason: lesson done on Bunpro.",
+            expect.stringMatching(
+                /^gp96: Again sent to Anki → .*Reason: read the lesson\.$/,
+            ),
+            expect.stringMatching(
+                /^gp96: Again sent to Anki → relearning, next step .*Reason: Missed in the lesson quiz\.$/,
+            ),
         ]);
     });
 
@@ -209,7 +217,8 @@ describe("bridging a new lesson", () => {
         expect(world().notices).toEqual([
             {
                 kind: "ok",
-                text: "gp530: not bridged, because Bunpro schedules it with its own FSRS.",
+                stats: expect.any(Array) as unknown,
+                text: "gp530: not bridged. Reason: Bunpro schedules it with its own FSRS.",
             },
         ]);
         expect(await t.loadAnswers()).toEqual([]);
@@ -239,10 +248,12 @@ describe("bridging a new lesson", () => {
         await answer(100, true);
         expect(answers()).toEqual(["answer 10000 1"]);
         // The rest waits, and goes after the write-up when Anki takes it.
-        // The write-up's notice is told now, as the run ends; its source isn't, for the run isn't done.
         expect(world().notices.map((n) => n.text)).toEqual([
-            "gp100: Anki refused Good (card open in Anki's reviewer?). Will retry.",
-            expect.stringMatching(/^gp100: Again \(write-up\) → /),
+            "gp100: bridged at stage 1, new in Anki. Reason: lesson done on Bunpro.",
+            expect.stringMatching(
+                /^gp100: Again sent to Anki → .*Reason: read the lesson\.$/,
+            ),
+            "gp100: Good not sent to Anki yet. Reason: Anki refused it (card open in Anki's reviewer?); it will be retried.",
         ]);
         expect((await t.loadAnswers()).map((a) => a.grade)).toEqual([3]);
         world().answersLeft = Infinity;
@@ -251,18 +262,27 @@ describe("bridging a new lesson", () => {
         expect(await t.loadAnswers()).toEqual([]);
     });
 
+    it("answers a new stub whose card couldn't be read back", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        newLesson(103);
+        // The first read of its card: after the addNote, before the answers.
+        world().before.addNote = () => {
+            world().before.cardsInfo = () => {
+                throw new Error("busy");
+            };
+        };
+        await answer(103, true);
+        expect(answers()).toEqual(["answer 10300 1", "answer 10300 3"]);
+    });
+
     it("warns when the new stub can't be followed on Bunpro", async () => {
         newLesson(102);
-        // Fails the write-up's read and the last answer's (the first and third
-        // reads of a card; a hook runs once, so it arms itself again).
-        let reads = 0;
+        // Fails the card read after each answer: the write-up's and the last.
         const fail = () => {
-            reads++;
-            world().before["cards.get"] = fail;
-            if (reads === 1 || reads === 3) throw new Error("no such card");
-            return undefined;
+            atReadAfterAnswer(fail);
+            throw new Error("no such card");
         };
-        world().before["cards.get"] = fail;
+        atReadAfterAnswer(fail);
         await answer(102, true);
         expect(world().notices.map((n) => n.kind)).toEqual([
             "ok",
@@ -270,9 +290,9 @@ describe("bridging a new lesson", () => {
             "error",
         ]);
         expect(world().notices.map((n) => n.text)).toEqual([
-            "gp102: new lesson bridged.",
-            "gp102: Again (write-up) sent to Anki, but couldn't read the card: AnkiError: AnkiConnect cards.get: no such card",
-            "gp102: Good sent to Anki, but couldn't follow it on Bunpro: AnkiError: AnkiConnect cards.get: no such card",
+            "gp102: bridged at stage 1, new in Anki. Reason: lesson done on Bunpro.",
+            "gp102: Again sent to Anki → ? (couldn't read the card: AnkiConnect cards.get: no such card). Reason: read the lesson.",
+            "gp102: Good sent to Anki → ? (couldn't read the card: AnkiConnect cards.get: no such card). Reason: finished the lesson on Bunpro.",
         ]);
     });
 
@@ -284,7 +304,7 @@ describe("bridging a new lesson", () => {
         await answer(101, true);
         expect(world().anki).toEqual([]);
         expect(notices()).toBe(
-            "gp101: couldn't bridge the new lesson (AnkiError: AnkiConnect addNote: collection is locked). Bridge it from its page.",
+            "gp101: not bridged. Reason: AnkiConnect addNote: collection is locked; bridge it from its page.",
         );
     });
 });
@@ -319,10 +339,15 @@ describe("a lesson of an item that already has a stub", () => {
         ]);
         expect(counts()).toEqual(Array(3).fill("counts 11001 1/0"));
         expect(told()).toEqual([
-            expect.stringMatching(/^gp110: Again \(write-up\) → /),
-            expect.stringMatching(/^gp110: Again \(miss\) → /),
             expect.stringMatching(
-                /^gp110: Good → review, 10 d · Bunpro stage 7$/,
+                /^gp110: Again sent to Anki → .*Reason: read the lesson\.$/,
+            ),
+            expect.stringMatching(
+                /^gp110: Again sent to Anki → .*Reason: Missed in the lesson quiz\.$/,
+            ),
+            "gp110: Good sent to Anki → review, 10 d. Reason: finished the lesson on Bunpro.",
+            expect.stringMatching(
+                /^gp110: stage 1 → 7, .* Reason: its Anki interval is 10 d\.$/,
             ),
         ]);
         expect([...world().stubs.keys()]).toEqual([11000]);
@@ -341,7 +366,9 @@ describe("a lesson of an item that already has a stub", () => {
         await answer(111, true);
         expect(answers()).toEqual(["answer 11100 1", "answer 11100 3"]);
         expect(counts()).toEqual(Array(2).fill("counts 11101 1/0"));
-        expect(told()[0]).toMatch(/^gp111: Again \(write-up\) → /);
+        expect(told()[0]).toMatch(
+            /^gp111: Again sent to Anki → .*Reason: read the lesson\.$/,
+        );
     });
 
     it("sends the answers of an item Bunpro schedules with its own FSRS", async () => {
@@ -394,9 +421,11 @@ describe("a lesson of an item that already has a stub", () => {
             "answer 11400 3",
         ]);
         expect(counts()).toEqual(Array(3).fill("counts 11401 1/0"));
-        // The later flush knows nothing of the lesson: plain labels.
-        expect(told().at(-2)).toMatch(/^gp114: Again → /);
-        expect(notices()).not.toContain("new lesson bridged");
+        // Each answer says where it's from, in whichever flush it went.
+        expect(told()).toContainEqual(
+            expect.stringMatching(/Reason: Missed in the lesson quiz\.$/),
+        );
+        expect(notices()).not.toContain("lesson done on Bunpro");
     });
 
     it("counts no miss in a later flush that can't read the review", async () => {

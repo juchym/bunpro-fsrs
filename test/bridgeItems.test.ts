@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
     DAY0,
+    dayStart,
     holdAnki,
     resetWorld,
     review,
@@ -10,6 +11,7 @@ import {
     stub,
     world,
 } from "./fakes/world";
+import { when } from "@/util";
 import { load } from "./load";
 
 const NOW = new Date(2026, 11, 13, 10, 0).getTime();
@@ -82,6 +84,8 @@ function unbridged(
         };
     });
 }
+
+const GP1 = { type: "GrammarPoint" as const, id: 1 };
 
 const only = <T>(list: T[]) => {
     const [x] = list;
@@ -163,7 +167,7 @@ describe("a card read as new by a sync in another browser", () => {
     it("is removed from reviews if it's still new", async () => {
         const report = await meanwhile(() => {});
         expect(world().bunpro).toEqual(["remove 10"]);
-        expect(report).toContain("removed from your Bunpro reviews");
+        expect(report).toContain("removed from Bunpro reviews");
     });
 });
 
@@ -269,30 +273,83 @@ describe("bridging a big deck", () => {
     });
 
     it.each([
-        [1, "Bridged 2 items. 1 was already bridged."],
-        [2, "Bridged 1 item. 2 were already bridged."],
-        [3, "Bridged 0 items. 3 were already bridged."],
-    ])("leaves out %i bridged since the deck was read", async (made, text) => {
-        const entries = unbridged(3);
-        for (const entry of entries.slice(0, made))
-            await items.bridgeItem(link(), entry);
-        world().anki.length = 0;
-        const result = await items.bridgeDeck(link(), "N5", entries, () => {});
-        expect(result.text).toBe(text);
-        expect(world().anki.filter((l) => l.startsWith("add"))).toHaveLength(
-            3 - made,
-        );
-        expect(world().notices).toEqual([{ kind: "ok", text: `N5: ${text}` }]);
-    });
+        [
+            1,
+            "Bridged 2 items. 1 was already bridged.",
+            "N5: bridged 2 items, 1 was already bridged.",
+        ],
+        [
+            2,
+            "Bridged 1 item. 2 were already bridged.",
+            "N5: bridged 1 item, 2 were already bridged.",
+        ],
+        [
+            3,
+            "Bridged 0 items. 3 were already bridged.",
+            "N5: bridged 0 items, 3 were already bridged.",
+        ],
+    ])(
+        "leaves out %i bridged since the deck was read",
+        async (made, text, logged) => {
+            const entries = unbridged(3);
+            for (const entry of entries.slice(0, made))
+                await items.bridgeItem(link(), entry);
+            world().anki.length = 0;
+            const result = await items.bridgeDeck(
+                link(),
+                "N5",
+                entries,
+                () => {},
+            );
+            expect(result.text).toBe(text);
+            expect(
+                world().anki.filter((l) => l.startsWith("add")),
+            ).toHaveLength(3 - made);
+            // The items bridged one by one before, then the deck: one entry.
+            expect(world().notices.at(-1)).toEqual({
+                kind: "ok",
+                text: logged,
+                // No new stubs, no statistics.
+                ...(made < 3 ? { stats: expect.any(Array) as unknown } : {}),
+            });
+            expect(world().notices).toHaveLength(made + 1);
+        },
+    );
 });
 
 describe("the Log", () => {
     const notices = () => world().notices;
 
-    it("says nothing of one item bridged or unbridged", async () => {
+    it("says one item was bridged, and unbridged", async () => {
         await items.bridgeItem(link(), only(unbridged(1)));
-        await items.unbridge("gp1", [{ noteId: 101, reviewId: 10 }]);
-        expect(notices()).toEqual([]);
+        await items.unbridgeItem("gp1", {
+            noteId: 101,
+            reviewId: 10,
+            item: GP1,
+        });
+        expect(notices()).toEqual([
+            {
+                kind: "ok",
+                stats: expect.any(Array) as unknown,
+                text: `gp1: bridged at stage 5, due in Anki ${when(dayStart(DAY0 + 2))}, interval 4 d. Reason: you bridged it.`,
+            },
+            {
+                kind: "ok",
+                stats: expect.any(Array) as unknown,
+                text: `gp1: unbridged at stage 5, was due in Anki ${when(dayStart(DAY0 + 2))}, interval 4 d. Reason: you unbridged it.`,
+            },
+        ]);
+    });
+
+    it("says how many of a deck were unbridged", async () => {
+        await items.unbridge("N5", [{ noteId: 101, reviewId: 10, item: GP1 }]);
+        expect(world().notices).toEqual([
+            {
+                kind: "ok",
+                stats: expect.any(Array) as unknown,
+                text: "N5: unbridged 1 item.",
+            },
+        ]);
     });
 
     it("has a failure to bridge one item", async () => {
@@ -304,7 +361,8 @@ describe("the Log", () => {
         expect(notices()).toEqual([
             {
                 kind: "error",
-                text: "gp1: couldn't bridge it: Couldn't create the stub: Anki didn't add the note.",
+                stats: expect.any(Array) as unknown,
+                text: "gp1: not bridged. Reason: Couldn't create the stub: Anki didn't add the note.",
             },
         ]);
     });
@@ -314,33 +372,33 @@ describe("the Log", () => {
             throw new Error("busy");
         };
         await expect(
-            items.unbridge("N5", [{ noteId: 101, reviewId: 10 }]),
+            items.unbridge("N5", [{ noteId: 101, reviewId: 10, item: GP1 }]),
         ).rejects.toThrow("busy");
         expect(notices()).toEqual([
             {
                 kind: "error",
-                text: "N5: couldn't unbridge it: AnkiConnect deleteNotes: busy",
+                stats: expect.any(Array) as unknown,
+                text: "N5: not unbridged. Reason: AnkiConnect deleteNotes: busy.",
             },
         ]);
     });
 
-    it("names the items of a deck that failed, with their reasons", async () => {
-        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    it("names each item of a deck that failed, with its reason", async () => {
         world().before.setSpecificValueOfCard = () => [false];
         const entries = unbridged(5);
         world().before.setDueDate = () => [false];
         await items.bridgeDeck(link(), "N5", entries, () => {});
-        const failed = (gp: number) => `gp${gp} (its scheduling didn't stick)`;
         expect(notices()).toEqual([
-            {
+            ...[1, 2, 3, 4, 5].map((gp) => ({
                 kind: "warn",
-                text: `N5: Bridged 0 items. 5 failed: ${[1, 2, 3].map(failed).join(", ")} and 2 more; all in the console.`,
+                stats: expect.any(Array) as unknown,
+                text: `gp${gp}: not bridged. Reason: its scheduling didn't stick.`,
+            })),
+            {
+                kind: "ok",
+                text: "N5: bridged 0 items.",
             },
         ]);
-        expect(info).toHaveBeenCalledWith(
-            `[bunpro-fsrs] N5: Bridged 0 items. 5 failed: ${[1, 2, 3, 4, 5].map(failed).join(", ")}.`,
-        );
-        info.mockRestore();
     });
 
     it("says how many were bridged before a deck stopped", async () => {
@@ -356,6 +414,7 @@ describe("the Log", () => {
         expect(notices()).toEqual([
             {
                 kind: "error",
+                stats: expect.any(Array) as unknown,
                 text: "N5: bridging stopped after 50 items: AnkiConnect cardsInfo: collection closed",
             },
         ]);

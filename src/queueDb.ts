@@ -5,6 +5,7 @@
  * Web Lock handoff); IndexedDB has no such copy, and each tab's transactions
  * see the others' at once. Values are validated by storage.ts, not here.
  */
+import { database } from "@/idb";
 import { messageOf } from "@/util";
 
 const DB_NAME = "bunpro-fsrs";
@@ -27,56 +28,18 @@ export class QueueStorageError extends Error {
     }
 }
 
-let opened: Promise<IDBDatabase> | null = null;
+const run = database(DB_NAME, DB_VERSION, (db) => {
+    for (const store of STORES) db.createObjectStore(store);
+});
 
-function connect(): Promise<IDBDatabase> {
-    return new Promise((resolve, reject) => {
-        // Throws at once where IndexedDB is missing or refused.
-        const request = indexedDB.open(DB_NAME, DB_VERSION);
-        request.onupgradeneeded = () => {
-            for (const store of STORES) request.result.createObjectStore(store);
-        };
-        request.onsuccess = () => {
-            const db = request.result;
-            // Let a later version upgrade the database, as this one waited for none.
-            db.onversionchange = () => {
-                db.close();
-                opened = null;
-            };
-            resolve(db);
-        };
-        request.onerror = () => reject(new Error(String(request.error)));
-    });
-}
-
-/** The database, opened once per page; a failed attempt is tried again next time. */
-function open(): Promise<IDBDatabase> {
-    opened ??= connect().catch((error: unknown) => {
-        opened = null;
-        throw error;
-    });
-    return opened;
-}
-
-/**
- * Runs `act` in a transaction of its own on `stores`; it makes its requests and
- * returns how to read the result, which is given once the transaction has
- * completed (written, for a write).
- */
+/** A transaction of its own on `stores` (see `database`). */
 async function transactOn<T>(
     stores: readonly Store[],
     mode: IDBTransactionMode,
     act: (transaction: IDBTransaction) => () => T,
 ): Promise<T> {
     try {
-        const transaction = (await open()).transaction([...stores], mode);
-        const result = act(transaction);
-        return await new Promise<T>((resolve, reject) => {
-            transaction.oncomplete = () => resolve(result());
-            // A failed request aborts the transaction, with its error.
-            transaction.onabort = () =>
-                reject(new Error(String(transaction.error)));
-        });
+        return await run(stores, mode, act);
     } catch (error) {
         throw new QueueStorageError(error);
     }

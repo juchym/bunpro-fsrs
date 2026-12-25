@@ -46,14 +46,23 @@ afterEach(() => {
 });
 
 const answers = () => world().anki.filter((a) => a.startsWith("answer"));
-const log = () => t.notificationLog.load();
-const texts = () => log().map((e) => e.text);
-const buttons = () => log().filter((e) => e.recover);
+/** The Log, oldest first. */
+const log = async () => (await t.loadNotifications()).reverse();
+const texts = async () => (await log()).map((e) => e.text);
+const buttons = async () => (await log()).filter((e) => e.recover);
+
+/** Why each answer was sent, as the Log says it. */
+const reasonsSent = async () =>
+    (await texts()).flatMap((text) => {
+        const [, reason] = / sent to Anki → .*?Reason: (.*)$/.exec(text) ?? [];
+        return reason ? [reason] : [];
+    });
 
 /** The id of the `n`th entry with a button. */
-function button(n = 0): number {
-    const entry = buttons()[n];
-    if (!entry) throw new Error(`no button ${n}: ${texts().join(" | ")}`);
+async function button(n = 0): Promise<number> {
+    const entry = (await buttons())[n];
+    if (!entry)
+        throw new Error(`no button ${n}: ${(await texts()).join(" | ")}`);
     return entry.id;
 }
 
@@ -81,7 +90,7 @@ async function ignoredMiss() {
     elsewhere(11, 2);
     off("older");
     await t.full();
-    return button();
+    return await button();
 }
 
 /** Two misses still in wrap-up, ignored: their button. */
@@ -90,7 +99,7 @@ async function ignoredWrapup() {
     off("wrapups");
     await t.full();
     expect(answers()).toEqual([]);
-    return button();
+    return await button();
 }
 
 describe("answers ignored as their switch was off", () => {
@@ -102,6 +111,10 @@ describe("answers ignored as their switch was off", () => {
             misses: 2,
             history: () => answeredElsewhere(20, 30, false),
             sent: [1, 3],
+            reasons: [
+                "Missed on another device in the last session; exact time unknown, recovered from the Log.",
+                "passed its wrap-up on another device in the last session; exact time unknown, recovered from the Log.",
+            ],
         },
         {
             name: "the older reviews",
@@ -110,31 +123,30 @@ describe("answers ignored as their switch was off", () => {
             misses: 2,
             history: () => {},
             sent: [1, 3],
+            reasons: Array<string>(2).fill(
+                "2 reviews on another device, older than 24 hours (1 Correct, 1 Missed), sent as one; times and order unknown, recovered from the Log.",
+            ),
         },
     ])(
         "sends what $name gave, in order, once",
-        async ({ key, studied, misses, history, sent }) => {
+        async ({ key, studied, misses, history, sent, reasons }) => {
             elsewhere(studied, misses);
             history();
             off(key);
             await t.full();
             expect(answers()).toEqual([]);
-            expect(buttons()).toHaveLength(1);
+            expect(await buttons()).toHaveLength(1);
 
-            await recover(button());
+            await recover(await button());
 
             expect(answers()).toEqual(sent.map((g) => `answer 2000 ${g}`));
             expect(stub(20).counts).toBe(countsJson(`${studied}/${misses}`));
-            expect(buttons()).toEqual([]);
-            expect(texts()).toContainEqual(
-                expect.stringMatching(
-                    /^gp20: Recovered .*Sent 2 answers not yet in Anki \(Again, Good\)\.$/,
-                ),
-            );
+            expect(await buttons()).toEqual([]);
+            expect(await reasonsSent()).toEqual(reasons);
             expect(await t.loadAnswers()).toEqual([]);
             await t.full();
             expect(answers()).toHaveLength(sent.length);
-            expect(buttons()).toEqual([]);
+            expect(await buttons()).toEqual([]);
         },
     );
 
@@ -145,11 +157,11 @@ describe("answers ignored as their switch was off", () => {
         off("last24h");
         await t.full();
         expect(answers()).toEqual(["answer 2000 3"]);
-        expect(buttons().map((e) => e.recover)).toMatchObject([
+        expect((await buttons()).map((e) => e.recover)).toMatchObject([
             { kind: "found", source: "last24h" },
         ]);
 
-        await recover(button());
+        await recover(await button());
 
         expect(answers()).toEqual([
             "answer 2000 3",
@@ -171,11 +183,11 @@ describe("answers ignored as their switch was off", () => {
             answeredElsewhere(20, 1, true, LATEST);
             off("lastSession", "last24h", "older");
             await t.full();
-            expect(buttons()).toHaveLength(3);
+            expect(await buttons()).toHaveLength(3);
 
-            for (const pick of picks) await recover(button(pick));
+            for (const pick of picks) await recover(await button(pick));
 
-            expect(buttons()).toEqual([]);
+            expect(await buttons()).toEqual([]);
             expect(answers().sort()).toEqual([
                 "answer 2000 1",
                 "answer 2000 3",
@@ -197,7 +209,7 @@ describe("answers ignored as their switch was off", () => {
         await t.full();
         expect(answers()).toEqual([]);
 
-        await recover(button());
+        await recover(await button());
 
         expect(answers()).toEqual(["answer 2000 1", "answer 2000 3"]);
     });
@@ -213,26 +225,25 @@ describe("answers ignored as their switch was off", () => {
 
     it("says it changed if Anki has all of it", async () => {
         await ignoredMiss();
-        const data = log().find((e) => e.recover)?.recover;
+        const data = (await log()).find((e) => e.recover)?.recover;
         if (data?.kind !== "found") throw new Error("no found button");
         t.addNotification("ok", "Only an Again", {
-            ...data,
-            part: { ...data.part, grades: [1] },
+            recover: { ...data, part: { ...data.part, grades: [1] } },
         });
         world().reviewLog.push({ cardId: 2000, id: NOW - 100, ease: 1 });
 
-        await recover(button(1));
+        await recover(await button(1));
 
         expect(answers()).toEqual([]);
-        expect(buttons()).toHaveLength(1);
-        expect(texts().at(-1)).toBe(
-            "gp20: not recovered, this item has changed since.",
+        expect(await buttons()).toHaveLength(1);
+        expect((await texts()).at(-1)).toBe(
+            "gp20: not recovered. Reason: this item has changed since.",
         );
     });
 });
 
 describe("since the answers were ignored", () => {
-    const changed = "gp20: not recovered, this item has changed since.";
+    const changed = "gp20: not recovered. Reason: this item has changed since.";
 
     it.each([
         ["Bunpro counted an answer", () => (review(20).studied += 1), changed],
@@ -266,7 +277,7 @@ describe("since the answers were ignored", () => {
             () => {
                 world().stubs.clear();
             },
-            "gp20: not recovered, it isn't bridged any more.",
+            "gp20: not recovered. Reason: it isn't bridged any more.",
         ],
     ])("sends nothing once %s", async (_, change, told) => {
         const id = await ignoredMiss();
@@ -276,8 +287,11 @@ describe("since the answers were ignored", () => {
 
         expect(answers()).toEqual([]);
         expect(await t.loadAnswers()).toEqual([]);
-        expect(buttons()).toEqual([]);
-        expect(log().at(-1)).toMatchObject({ kind: "warn", text: told });
+        expect(await buttons()).toEqual([]);
+        expect((await log()).at(-1)).toMatchObject({
+            kind: "warn",
+            text: told,
+        });
     });
 
     it("sends nothing after an answer given here", async () => {
@@ -288,7 +302,7 @@ describe("since the answers were ignored", () => {
         await recover(id);
 
         expect(answers()).toEqual(["answer 2000 3"]);
-        expect(texts()).toContain(changed);
+        expect(await texts()).toContain(changed);
     });
 });
 
@@ -308,14 +322,14 @@ describe.each([
 
         expect(answers()).toEqual([]);
         expect(await t.loadAnswers()).toEqual([]);
-        expect(buttons()).toHaveLength(1);
-        expect(texts().at(-1)).toBe(
-            `gp20: not recovered, its stub is ${state} in Anki. Unsuspend or unbury it, then try again.`,
+        expect(await buttons()).toHaveLength(1);
+        expect((await texts()).at(-1)).toBe(
+            `gp20: not recovered. Reason: its card is ${state} in Anki; unsuspend or unbury it, then try again.`,
         );
         stub(20).queue = before;
         await recover(id);
         expect(answers()).toHaveLength(2);
-        expect(buttons()).toEqual([]);
+        expect(await buttons()).toEqual([]);
     });
 
     it("wait while an earlier answer of the review does", async () => {
@@ -326,9 +340,9 @@ describe.each([
         await recover(id);
 
         expect((await t.loadAnswers()).map((a) => a.grade)).toEqual([3]);
-        expect(buttons()).toHaveLength(1);
-        expect(texts().at(-1)).toBe(
-            "gp20: not recovered yet, an earlier answer is still waiting for Anki. Try again once it's sent.",
+        expect(await buttons()).toHaveLength(1);
+        expect((await texts()).at(-1)).toBe(
+            "gp20: not recovered. Reason: an earlier answer is still waiting for Anki; try again once it's sent.",
         );
     });
 
@@ -340,8 +354,10 @@ describe.each([
 
         expect(answers()).toEqual([]);
         expect(await t.loadAnswers()).toEqual([]);
-        expect(buttons()).toEqual([]);
-        expect(texts().at(-1)).toBe("gp20: not recovered, it's new in Anki.");
+        expect(await buttons()).toEqual([]);
+        expect((await texts()).at(-1)).toBe(
+            "gp20: not recovered. Reason: it's new in Anki.",
+        );
     });
 });
 
@@ -352,16 +368,18 @@ describe("two sources ignored in one find", () => {
         off("lastSession", "last24h", "older");
         await t.full();
         world().refuse.add(2000);
-        await recover(button());
-        const second = button();
+        await recover(await button());
+        const second = await button();
 
         await recover(second);
 
-        expect(buttons()).toHaveLength(1);
-        expect(texts().at(-1)).toMatch(/^gp20: not recovered yet, /);
+        expect(await buttons()).toHaveLength(1);
+        expect((await texts()).at(-1)).toMatch(
+            /^gp20: not recovered\. Reason: an earlier answer /,
+        );
         world().refuse.clear();
         await recover(second);
-        expect(buttons()).toEqual([]);
+        expect(await buttons()).toEqual([]);
         expect(answers()).toHaveLength(3);
         expect(await t.loadAnswers()).toEqual([]);
     });
@@ -372,17 +390,17 @@ describe("kept for later", () => {
         [
             "not linked",
             () => world().gm.set("ankiLink", null),
-            "gp20: not recovered, not linked to Anki.",
+            "gp20: not recovered. Reason: not linked to Anki.",
         ],
         [
             "a newer script's stub",
             () => (stub(20).counts = '{"v":2}'),
-            "gp20: not recovered, its bridge state was written by a newer version of this script. Update the script.",
+            "gp20: not recovered. Reason: its stub was written by a newer version of this script; update the script.",
         ],
         [
             "scheduled by Bunpro's FSRS",
             () => (review(20).fsrs = true),
-            "Not recovered: gp20 (Bunpro schedules it with FSRS now; unbridge it from its page)",
+            "gp20: not recovered. Reason: Bunpro schedules it with FSRS now; unbridge it from its page.",
         ],
     ])("when %s: a warning, and the button stays", async (_, change, told) => {
         const id = await ignoredMiss();
@@ -391,8 +409,11 @@ describe("kept for later", () => {
         await recover(id);
 
         expect(answers()).toEqual([]);
-        expect(buttons()).toHaveLength(1);
-        expect(log().at(-1)).toMatchObject({ kind: "warn", text: told });
+        expect(await buttons()).toHaveLength(1);
+        expect((await log()).at(-1)).toMatchObject({
+            kind: "warn",
+            text: told,
+        });
     });
 
     it("when another account is signed in: a warning, and the button stays", async () => {
@@ -403,9 +424,9 @@ describe("kept for later", () => {
         await (await page()).recover(id);
 
         expect(answers()).toEqual([]);
-        expect(buttons()).toHaveLength(1);
-        expect(texts().at(-1)).toMatch(
-            /^gp20: not recovered\. You're signed in to Bunpro as /,
+        expect(await buttons()).toHaveLength(1);
+        expect((await texts()).at(-1)).toMatch(
+            /^gp20: not recovered\. Reason: You're signed in to Bunpro as /,
         );
     });
 
@@ -434,15 +455,15 @@ describe("kept for later", () => {
 
         await recover(id);
 
-        expect(buttons()).toHaveLength(1);
-        expect(log().at(-1)?.kind).toBe("error");
-        expect(texts().at(-1)).toMatch(
-            /^gp20: couldn't recover the answers: ./,
+        expect(await buttons()).toHaveLength(1);
+        expect((await log()).at(-1)?.kind).toBe("error");
+        expect((await texts()).at(-1)).toMatch(
+            /^gp20: not recovered\. Reason: ./,
         );
         mend();
         await recover(id);
         expect(answers()).toEqual(["answer 2000 1", "answer 2000 3"]);
-        expect(buttons()).toEqual([]);
+        expect(await buttons()).toEqual([]);
     });
 });
 
@@ -470,7 +491,7 @@ describe("recovering", () => {
         await recover(id);
 
         expect(answers()).toEqual(["answer 2000 1", "answer 2000 3"]);
-        expect(texts().filter((x) => /not recovered|couldn't/.test(x))).toEqual(
+        expect((await texts()).filter((x) => /not recovered/.test(x))).toEqual(
             [],
         );
     });
@@ -482,7 +503,7 @@ describe("recovering", () => {
         await Promise.all([recover(id), other.recover(id)]);
 
         expect(answers()).toEqual(["answer 2000 1", "answer 2000 3"]);
-        expect(texts().filter((x) => /not recovered|couldn't/.test(x))).toEqual(
+        expect((await texts()).filter((x) => /not recovered/.test(x))).toEqual(
             [],
         );
     });
@@ -496,7 +517,7 @@ describe("recovering", () => {
         await recover(id);
 
         expect(await t.loadAnswers()).toHaveLength(2);
-        expect(buttons()).toEqual([]);
+        expect(await buttons()).toEqual([]);
         delete world().before.answerCards;
         await t.settled();
         expect(answers()).toEqual(["answer 2000 1", "answer 2000 3"]);
@@ -508,8 +529,8 @@ describe("recovering", () => {
 
         await recover(id);
 
-        expect(texts()).toContain("Meanwhile");
-        expect(buttons()).toEqual([]);
+        expect(await texts()).toContain("Meanwhile");
+        expect(await buttons()).toEqual([]);
     });
 });
 
@@ -518,15 +539,17 @@ describe("misses still in wrap-up, ignored", () => {
         await recover(await ignoredWrapup());
 
         expect(answers()).toEqual(["answer 2000 1", "answer 2000 1"]);
-        expect(buttons()).toEqual([]);
-        expect(texts()).toContainEqual(
-            expect.stringMatching(
-                /^gp20: Recovered 2 misses still in wrap-up /,
+        expect(await buttons()).toEqual([]);
+        expect(await reasonsSent()).toEqual(
+            Array(2).fill(
+                "Missed on another device, still in wrap-up; exact time unknown, recovered from the Log.",
             ),
         );
         review(20).misses = 3;
         await t.full();
-        expect(texts().at(-1)).toMatch(/^gp20: Detected 1 miss still/);
+        expect((await texts()).at(-1)).toMatch(
+            /^gp20: 1 answer not sent to Anki \(Again\)\. Reason: "Recover answers from unfinished wrap-ups/,
+        );
     });
 
     it.each([
@@ -545,9 +568,9 @@ describe("misses still in wrap-up, ignored", () => {
         await recover(id);
 
         expect(answers()).toEqual([]);
-        expect(buttons()).toEqual([]);
-        expect(texts().at(-1)).toBe(
-            "gp20: not recovered, this item has changed since.",
+        expect(await buttons()).toEqual([]);
+        expect((await texts()).at(-1)).toBe(
+            "gp20: not recovered. Reason: this item has changed since.",
         );
     });
 });
@@ -556,7 +579,9 @@ describe("the button's log entry", () => {
     it("is logged by a quiet sync, which logs nothing else", async () => {
         await ignoredMiss();
 
-        expect(texts()).toEqual([expect.stringMatching(/^gp20: Detected /)]);
+        expect(await texts()).toEqual([
+            expect.stringMatching(/^gp20: 2 answers not sent to Anki /),
+        ]);
     });
 
     it("is logged once by a sync that shows its notices", async () => {
@@ -565,35 +590,52 @@ describe("the button's log entry", () => {
 
         await t.syncDue({ manual: true });
 
-        expect(texts().filter((x) => x.includes("Detected"))).toHaveLength(1);
-        expect(buttons()).toHaveLength(1);
+        expect(
+            (await texts()).filter((x) => x.includes("not sent")),
+        ).toHaveLength(1);
+        expect(await buttons()).toHaveLength(1);
     });
 
     it("loses only its button, leaving what was read and the other entries", async () => {
         t.addNotification("warn", "Before");
         const id = await ignoredMiss();
-        t.markNotificationsRead();
+        t.markNotificationsRead((await log()).at(-1)?.id ?? 0);
         t.addNotification("warn", "After");
-        const before = log();
+        const before = await log();
 
-        t.removeRecover(id);
+        await t.removeRecover(id);
 
-        expect(log()).toEqual(before.map(({ recover: _, ...entry }) => entry));
-        expect(t.unreadCounts()).toEqual({ errors: 0, warnings: 1 });
+        expect(await log()).toEqual(
+            before.map(({ recover: _, ...entry }) => entry),
+        );
+        expect(await t.unreadCounts()).toEqual({ errors: 0, warnings: 1 });
     });
 
-    it("loads beside entries stored without one", () => {
+    it("loads beside entries stored without one", async () => {
         const old = { id: 1, at: NOW, kind: "ok", text: "Old" };
         world().gm.set("notifications", [old]);
 
-        expect(log()).toEqual([old]);
+        expect(await log()).toEqual([old]);
     });
 
-    it("is no worse with a broken one than with any broken entry", () => {
+    it("is skipped with a broken one, like any broken entry", async () => {
         const old = { id: 1, at: NOW, kind: "ok", text: "Old" };
         const broken = { ...old, id: 2, recover: { kind: "found" } };
         world().gm.set("notifications", [old, broken]);
 
-        expect(log()).toEqual([]);
+        expect(await log()).toEqual([old]);
+    });
+
+    it("stays gone when another tab logs while it is taken off", async () => {
+        const id = await ignoredMiss();
+        const other = await page();
+
+        const removed = t.removeRecover(id);
+        other.addNotification("warn", "Meanwhile");
+        await removed;
+
+        expect(await buttons()).toEqual([]);
+        expect((await texts()).at(-1)).toBe("Meanwhile");
+        expect(await t.loadRecover(id)).toBeUndefined();
     });
 });

@@ -29,6 +29,7 @@ import {
 } from "./fakes/world";
 
 import { checkLine } from "@/bridge/checkLine";
+import { when } from "@/util";
 
 import { load, texts } from "./load";
 import { viWaitFor } from "./waitFor";
@@ -54,6 +55,12 @@ afterEach(() => {
 });
 
 const answers = () => world().anki.filter((a) => a.startsWith("answer"));
+/** A move's "next review A → B". */
+const nexts = (before: number | null, after: number | null) => {
+    const date = (ms: number | null) => (ms === null ? "none" : when(ms));
+    const then = date(after);
+    return `next review ${date(before)} → ${then}`;
+};
 
 describe("rule 1: due in Anki → due on Bunpro", () => {
     it("lowers an item Bunpro shows later by one stage, due now", async () => {
@@ -61,51 +68,70 @@ describe("rule 1: due in Anki → due on Bunpro", () => {
         const out = await t.quick();
         expect(review(1).streak).toBe(4);
         expect(nextOf(1)).toBeLessThanOrEqual(Date.now());
-        expect(texts(out)).toContain("Made 1 item due");
+        expect(texts(out)).toBe(
+            `gp1: stage 5 → 4, ${nexts(NOW + D, nextOf(1))}. Reason: due in Anki.`,
+        );
         expect(world().refreshes).toBe(1);
     });
 
-    it("logs what Bunpro reported before and right after lowering", async () => {
-        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    it("keeps what Bunpro reported before and right after lowering with the entry", async () => {
         setup([{ gp: 1, isDue: true, next: NOW + D }]);
         await t.quick();
-        const next = new Date(NOW + D).toISOString();
-        const lowered = new Date(nextOf(1)).toISOString();
-        expect(info).toHaveBeenCalledWith(
-            `[bunpro-fsrs] made due: gp1 (review ${review(1).id}) stage 5 → 4, next_review ${next} → ${lowered}, now ${new Date(NOW).toISOString()}`,
-        );
+        expect(world().notices[0]?.stats?.[0]).toMatchObject({
+            item: { type: "GrammarPoint", id: 1 },
+            reviewId: review(1).id,
+            review: {
+                before: {
+                    streak: 5,
+                    nextReview: new Date(NOW + D).toISOString(),
+                },
+                after: {
+                    streak: 4,
+                    nextReview: new Date(nextOf(1)).toISOString(),
+                },
+            },
+        });
+        // The reply held the review: nothing was read after the change.
+        expect(world().hydrated).toEqual([1]);
     });
 
-    it("still makes the item due when the re-read after lowering fails", async () => {
-        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    it.each([
+        ["another shape", { oops: 1 }],
+        ["no review", { data: [] }],
+        ["nothing", null],
+    ])("reads the item once when the reply holds %s", async (_, reply) => {
         setup([{ gp: 1, isDue: true, next: NOW + D }]);
-        atHydrate(2, () => {
-            world().hydrateReply = "nonsense";
-        });
+        world().changeReply = reply ?? "";
         const out = await t.quick();
-        expect(review(1).streak).toBe(4);
-        expect(texts(out)).toContain("Made 1 item due");
-        expect(info).toHaveBeenCalledWith(
-            expect.stringContaining(
-                `stage 5 → ?, next_review ${new Date(NOW + D).toISOString()} → ? (after: couldn't read (`,
-            ),
+        expect(world().hydrated).toEqual([1, 1]);
+        expect(texts(out)).toBe(
+            `gp1: stage 5 → 4, ${nexts(NOW + D, nextOf(1))}. Reason: due in Anki.`,
         );
+        expect(world().notices[0]?.stats?.[0]?.review.after?.streak).toBe(4);
     });
 
-    it("logs that the review is missing when the re-read doesn't find it", async () => {
-        const info = vi.spyOn(console, "info").mockImplementation(() => {});
-        setup([{ gp: 1, isDue: true, next: NOW + D }]);
-        atHydrate(2, () => {
-            world().reviews.clear();
-        });
-        const out = await t.quick();
-        expect(texts(out)).toContain("Made 1 item due");
-        expect(info).toHaveBeenCalledWith(
-            expect.stringContaining(
-                "(after: couldn't read (not in the reviews))",
-            ),
-        );
-    });
+    it.each([
+        ["fails", () => (world().hydrateReply = "nonsense")],
+        ["doesn't find it", () => world().reviews.clear()],
+    ])(
+        "still makes the item due when that read %s, without saying its state",
+        async (_, break_) => {
+            vi.spyOn(console, "warn").mockImplementation(() => {});
+            setup([{ gp: 1, isDue: true, next: NOW + D }]);
+            world().changeReply = { oops: 1 };
+            const id = review(1).id;
+            atHydrate(2, break_);
+            const out = await t.quick();
+            expect(world().bunpro).toEqual([`set ${id} 4`]);
+            expect(texts(out)).toBe(
+                `gp1: stage 5 → ?, next review ${when(NOW + D)} → ?. Reason: due in Anki.`,
+            );
+            expect(world().notices[0]?.stats?.[0]).toMatchObject({
+                reviewId: id,
+                review: { after: null },
+            });
+        },
+    );
 
     it("syncs the other stubs when one is deleted in Anki meanwhile", async () => {
         setup([
@@ -118,7 +144,7 @@ describe("rule 1: due in Anki → due on Bunpro", () => {
         };
         const out = await t.quick();
         expect(review(2).streak).toBe(4);
-        expect(texts(out)).toContain("Made 1 item due");
+        expect(texts(out)).toContain("Reason: due in Anki.");
         // Only what it changed: nothing about the deleted one.
         expect(world().notices.map((n) => n.text)).toEqual(
             out.map((r) => r.text),
@@ -139,8 +165,10 @@ describe("rule 1: due in Anki → due on Bunpro", () => {
         expect(world().bunpro).toEqual([`set ${id} 1`, `set ${id} 0`]);
         expect(review(3).streak).toBe(0);
         expect(nextOf(3)).toBeLessThanOrEqual(Date.now());
-        expect(texts(out)).toContain("Made 1 item due");
-        expect(texts(out)).not.toContain("stage 0");
+        // Told as one move: nothing of the raise in between.
+        expect(texts(out)).toBe(
+            `gp3: stage 0 → 0, ${nexts(NOW + H, nextOf(3))}. Reason: due in Anki.`,
+        );
     });
 
     it("does the same for a stage 0 item Bunpro has no next date for", async () => {
@@ -168,8 +196,8 @@ describe("rule 1: due in Anki → due on Bunpro", () => {
         world().failStage.add(1);
         const out = await t.quick();
         expect(world().bunpro).toEqual([]);
-        expect(texts(out)).toMatch(/gp62 \(/);
-        expect(texts(out)).not.toContain("Made");
+        expect(texts(out)).toContain("gp62: not moved to stage 0. Reason:");
+        expect(texts(out)).not.toContain("due in Anki");
     });
 
     it("lowers 1 → 0 at the next check when the lowering of a stage 0 item failed", async () => {
@@ -179,7 +207,9 @@ describe("rule 1: due in Anki → due on Bunpro", () => {
         const out = await t.quick();
         expect(world().bunpro).toEqual([`set ${id} 1`]);
         expect(review(63).streak).toBe(1);
-        expect(texts(out)).toMatch(/gp63 \(/);
+        expect(texts(out)).toMatch(
+            /^gp63: stage 0 → 1, next review .*\. Reason: moving it to stage 0 failed halfway \(.*\)\.$/,
+        );
         world().failStage.clear();
         world().bunpro.length = 0;
         await t.quick();
@@ -193,16 +223,17 @@ describe("rule 1: due in Anki → due on Bunpro", () => {
         expect(review(56).streak).toBe(4);
     });
 
-    it("lists several items made due, with no hint away from reviews", async () => {
-        location.pathname = "/grammar_points/x";
+    it("gives each of several items made due its own entry", async () => {
         setup([
             { gp: 57, isDue: true, next: NOW + D },
             { gp: 58, isDue: true, next: NOW + D },
         ]);
         const out = await t.quick();
-        location.pathname = "/dashboard";
-        expect(texts(out)).toBe(
-            "Made 2 items due on Bunpro, as in Anki (gp57, gp58).",
+        expect(out.map((r) => r.text)).toEqual(
+            [57, 58].map(
+                (gp) =>
+                    `gp${gp}: stage 5 → 4, ${nexts(NOW + D, nextOf(gp))}. Reason: due in Anki.`,
+            ),
         );
     });
 
@@ -253,7 +284,9 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
         setup([{ gp: 5, streak: 3, due: DAY0 + 3, next: NOW + D }]);
         const out = await t.full();
         expect(world().bunpro).toEqual(["set 50 7"]);
-        expect(texts(out)).toContain("Moved 1 item");
+        expect(texts(out)).toBe(
+            `gp5: stage 3 → 7, ${nexts(NOW + D, nextOf(5))}. Reason: its Anki interval is 10 d.`,
+        );
     });
 
     it("moves an item to the other rule's stage at the next full check, and back", async () => {
@@ -264,7 +297,7 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
         t.stageRule.save("earlier");
         const out = await t.full();
         expect(review(19).streak).toBe(6);
-        expect(texts(out)).toContain("Moved 1 item");
+        expect(texts(out)).toContain("gp19: stage 7 → 6, ");
         t.stageRule.save("later");
         await t.full();
         expect(review(19).streak).toBe(7);
@@ -380,7 +413,7 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
             // 30 d: stage 9 (48 d) is the lowest of at least 30 d.
             expect(review(70).streak).toBe(9);
             expect(texts(out)).toBe(
-                `Moved 1 item on Bunpro to follow Anki (gp70 → stage 9, ${blocked} in Anki).`,
+                `gp70: stage 5 → 9, ${nexts(NOW - H, nextOf(70))}. Reason: not due in Anki, where its interval is 30 d (its card is ${blocked} in Anki).`,
             );
         },
     );
@@ -406,16 +439,13 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
         expect(world().gm.get("syncLastFull")).toBe(NOW);
     });
 
-    it("shows the stage and Anki's date even when Bunpro gives no next date", async () => {
+    it("says there was none when Bunpro gave no next date", async () => {
         setup([{ gp: 59, due: DAY0 + 3, next: NOW - H }]);
         // The sync's read, then re-parking's.
         atHydrate(2, () => (review(59).next = null));
         const out = await t.full();
-        const day = new Date(dayStart(DAY0 + 3)).toLocaleDateString(undefined, {
-            dateStyle: "medium",
-        });
         expect(texts(out)).toBe(
-            `Moved 1 item on Bunpro to follow Anki (gp59 → stage 7, due in Anki ${day}).`,
+            `gp59: stage 5 → 7, ${nexts(null, nextOf(59))}. Reason: not due in Anki, where its interval is 10 d.`,
         );
     });
 
@@ -426,12 +456,8 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
         ]);
         const out = await t.full();
         expect(world().bunpro).toEqual(["set 610 9"]);
-        const day = new Date(dayStart(DAY0 + 1)).toLocaleString(undefined, {
-            dateStyle: "medium",
-            timeStyle: "short",
-        });
         expect(texts(out)).toBe(
-            `Moved 1 item on Bunpro to follow Anki (gp61 → stage 9, due in Anki ${day}).`,
+            `gp61: stage 1 → 9, ${nexts(NOW - H, nextOf(61))}. Reason: not due in Anki, where its interval is 30 d.`,
         );
     });
 
@@ -478,7 +504,7 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
         expect(nextOf(64)).toBeGreaterThanOrEqual(dayStart(DAY0 + 3));
     });
 
-    it("parks an item without a date when Anki's day can't be read", async () => {
+    it("parks an item all the same when Anki's day can't be read", async () => {
         setup([{ gp: 54, due: DAY0 + 3, next: NOW - H }]);
         world().before["statistics.getToday"] = () => {
             throw new Error("busy");
@@ -486,17 +512,17 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
         const out = await t.full();
         expect(world().bunpro).toEqual(["set 540 7"]);
         expect(texts(out)).toBe(
-            "Moved 1 item on Bunpro to follow Anki (gp54 → stage 7).",
+            `gp54: stage 5 → 7, ${nexts(NOW - H, nextOf(54))}. Reason: not due in Anki, where its interval is 10 d.`,
         );
     });
 
-    it("parks an item without a date when Anki's day number is unknown", async () => {
+    it("parks an item all the same when Anki's day number is unknown", async () => {
         setup([{ gp: 32, due: DAY0 + 3, next: NOW - H }]);
         world().dayUnknown = true;
         const out = await t.full();
         expect(world().bunpro).toEqual(["set 320 7"]);
         expect(texts(out)).toBe(
-            "Moved 1 item on Bunpro to follow Anki (gp32 → stage 7).",
+            `gp32: stage 5 → 7, ${nexts(NOW - H, nextOf(32))}. Reason: not due in Anki, where its interval is 10 d.`,
         );
     });
 
@@ -516,8 +542,8 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
         world().gm.set("syncWarned", [`${id}:masterplus`]);
         const out = await t.full();
         expect(world().bunpro).toEqual([`set ${id} 11`, `set ${id} 12`]);
-        expect(texts(out)).toMatch(
-            /^Moved 1 item on Bunpro to follow Anki \(gp80 → stage 12, due in Anki [^)]+\)\.$/,
+        expect(texts(out)).toBe(
+            `gp80: stage 12 → 12, ${nexts(NOW - H, nextOf(80))}. Reason: not due in Anki.`,
         );
         expect(world().gm.get("syncWarned")).toEqual([]);
     });
@@ -556,11 +582,48 @@ describe("rule 2: not due in Anki → not due on Bunpro", () => {
 
 describe("rule 3: answers given elsewhere reach Anki", () => {
     const notices = () => world().notices.map((n) => n.text);
-    /** An Again that put the stub into its relearning step, as told for an answer before the last. */
+    /** An answer's entry, by its reason. */
+    const sent = (gp: number, grade: "Good" | "Again", why: string): unknown =>
+        expect.stringMatching(
+            new RegExp(
+                `^gp${gp}: ${grade} sent to Anki → .*?\\. Reason: ${why.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+            ),
+        );
+    /** The entry of the move after a review's answers. */
+    const moved = (gp: number): unknown =>
+        expect.stringMatching(new RegExp(`^gp${gp}: stage \\d+ → \\d+, `));
+    /** An Again that put the stub into its relearning step. */
     const again = (name: string): unknown =>
         expect.stringMatching(
-            new RegExp(`^${name}: Again → relearning, next step `),
+            new RegExp(`^${name}: Again sent to Anki → relearning, next step `),
         );
+    /** Why an answer from Bunpro's history was sent. */
+    const inHistory = (verb: string, span = "24 hours") =>
+        `${verb} on another device in the last ${span}; exact time unknown.`;
+    const correct = inHistory("answered Correct");
+    const lastSession = inHistory("answered Correct", "session");
+    /** Why an older answer, standing for one review or several, was sent. */
+    const older = (counts: string) =>
+        `1 review on another device, older than 24 hours (${counts}); time unknown.`;
+    const olders = (n: number, counts: string) =>
+        `${n} reviews on another device, older than 24 hours (${counts}), sent as one; times and order unknown.`;
+    const CAVEAT =
+        " You've reviewed this over 100 times, so the Missed count may not be accurate.";
+    /** The switches as Settings names them, without the brackets. */
+    const SWITCHES = {
+        wrapups: "Recover answers from unfinished wrap-ups",
+        lastSession: "Recover answers from the last session",
+        last24h: "Recover answers from the last 24 hours",
+        older: "Recover answers older than 24 hours",
+    };
+    const notSent = (
+        key: keyof typeof SWITCHES,
+        ...grades: ("Good" | "Again")[]
+    ) =>
+        `gp20: ${grades.length} ${grades.length === 1 ? "answer" : "answers"} not sent to Anki (${grades.join(", ")}). Reason: "${SWITCHES[key]}" is off in Experiments.`;
+    /** What the Recover buttons of the entries hold, in order. */
+    const recoveries = () =>
+        world().notices.flatMap((n) => (n.recover ? [n.recover] : []));
 
     it("says nothing of having nothing to change after recovering an answer", async () => {
         setup([
@@ -631,8 +694,8 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         });
         expect(await t.loadAnswers()).toEqual([]);
         expect(notices()).toEqual([
-            "gp20: Recovered 1 review older than 24 hours (1 Correct); its time and number of repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
-            expect.stringContaining("gp20: Good → review"),
+            sent(20, "Good", older("Correct")),
+            moved(20),
         ]);
         expect(world().notices.map((n) => n.kind)).toEqual(["ok", "ok"]);
     });
@@ -656,9 +719,9 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
             "counts 2101 11/2",
         ]);
         expect(notices()).toEqual([
-            "gp21: Recovered 1 review older than 24 hours (1 Missed); its time and number of repeated misses unknown. Sent 2 answers not yet in Anki (Again, Good).",
-            again("gp21"),
-            expect.stringContaining("gp21: Good → review"),
+            sent(21, "Again", older("Missed")),
+            sent(21, "Good", older("Missed")),
+            moved(21),
         ]);
         // Re-parked once, after the Good.
         expect(world().bunpro).toEqual(["set 210 7"]);
@@ -678,11 +741,11 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
             "answer 2900 3",
         ]);
         expect(notices()).toEqual([
-            "gp28: Recovered 1 review older than 24 hours (1 Missed); its time and number of repeated misses unknown. Sent 2 answers not yet in Anki (Again, Good).",
-            again("gp28"),
-            expect.stringContaining("gp28: Good → review"),
-            "gp29: Recovered 1 review older than 24 hours (1 Correct); its time and number of repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
-            expect.stringContaining("gp29: Good → review"),
+            sent(28, "Again", older("Missed")),
+            sent(28, "Good", older("Missed")),
+            moved(28),
+            sent(29, "Good", older("Correct")),
+            moved(29),
         ]);
         expect(world().bunpro.filter((b) => b.startsWith("set 280"))).toEqual([
             "set 280 7",
@@ -702,11 +765,8 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         ]);
         await t.full();
         expect(answers()).toEqual(["answer 2200 3"]);
-        const found = world().notices.find((n) => n.text.includes("2 reviews"));
-        expect(found?.kind).toBe("ok");
-        expect(found?.text).toBe(
-            "gp22: Recovered 2 reviews older than 24 hours (2 Correct); their times, order and number of repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
-        );
+        expect(world().notices.map((n) => n.kind)).toEqual(["ok", "ok"]);
+        expect(notices()[0]).toEqual(sent(22, "Good", olders(2, "2 Correct")));
     });
 
     describe("with Bunpro's history", () => {
@@ -741,44 +801,35 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
             );
             expect(notices()).toEqual([
                 // The newest is in both lists: told under the last session.
-                "gp20: Recovered 1 review from the last session (Correct); its exact time and repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
-                "gp20: Recovered 2 reviews from the last 24 hours (Correct, Missed); their exact times and repeated misses unknown. Sent 3 answers not yet in Anki (Good; Again, Good).",
-                expect.stringContaining("gp20: Good → review"),
-                again("gp20"),
-                expect.stringContaining("gp20: Good → review"),
-                expect.stringContaining("gp20: Good → review"),
+                sent(20, "Good", correct),
+                sent(20, "Again", inHistory("Missed")),
+                sent(20, "Good", inHistory("passed its wrap-up")),
+                sent(20, "Good", lastSession),
+                moved(20),
             ]);
             expect(world().notices.map((n) => n.kind)).toEqual(
-                Array(6).fill("ok"),
+                Array(5).fill("ok"),
             );
             expect(world().bunpro).toEqual(["set 200 7"]);
             // Both routes, once.
             expect(world().historyFetches).toBe(2);
         });
 
-        it("counts the reviews instead of listing them past three", async () => {
-            elsewhere(20, 15, 2);
-            answeredElsewhere(20, 5, true);
-            answeredElsewhere(20, 4, true);
-            answeredElsewhere(20, 3, false);
-            answeredElsewhere(20, 2, true);
-            answeredElsewhere(20, 1, true);
-            await t.full();
-            expect(notices()[1]).toBe(
-                "gp20: Recovered 4 reviews from the last 24 hours (3 Correct, 1 Missed); their exact times and repeated misses unknown. Sent 5 answers not yet in Anki (Good; Good; Again, Good; Good).",
-            );
-        });
-
-        it("still lists three reviews one by one", async () => {
+        it("gives each answer of a miss between correct ones its own entry", async () => {
             elsewhere(20, 14, 2);
             answeredElsewhere(20, 4, true);
             answeredElsewhere(20, 3, false);
             answeredElsewhere(20, 2, true);
             answeredElsewhere(20, 1, true);
             await t.full();
-            expect(notices()[1]).toBe(
-                "gp20: Recovered 3 reviews from the last 24 hours (Correct, Missed, Correct); their exact times and repeated misses unknown. Sent 4 answers not yet in Anki (Good; Again, Good; Good).",
-            );
+            expect(notices()).toEqual([
+                sent(20, "Good", correct),
+                sent(20, "Again", inHistory("Missed")),
+                sent(20, "Good", inHistory("passed its wrap-up")),
+                sent(20, "Good", correct),
+                sent(20, "Good", lastSession),
+                moved(20),
+            ]);
         });
 
         it("times each answer by Bunpro's hour, the inferred one just before the oldest", async () => {
@@ -789,7 +840,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
             await t.full();
             const hour = Math.floor(NOW / H) * H;
             // The older answer, inferred, has no hour: it sorts just before
-            // the oldest history answer. Only the last tells the count.
+            // the oldest history answer. Each says where it's from.
             const waiting = (await t.loadAnswers()).filter(
                 (a) => a.reviewId === 200,
             );
@@ -797,14 +848,14 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 { at: hour - 5 * H - 1, grade: 3 },
                 { at: hour - 5 * H + 1, grade: 1 },
                 { at: hour - 5 * H + 2, grade: 3 },
-                {
-                    at: hour - 2 * H + 3,
-                    grade: 3,
-                    found: { answered: 3, fromHistory: 2 },
-                },
+                { at: hour - 2 * H + 3, grade: 3 },
             ]);
-            for (const i of [0, 1, 2])
-                expect(waiting[i]).not.toHaveProperty("found");
+            expect(waiting.map((w) => w.source)).toEqual([
+                { kind: "older", reviews: 1, missed: 0 },
+                { kind: "last24h" },
+                { kind: "last24h" },
+                { kind: "lastSession" },
+            ]);
         });
 
         describe("with an answer given here as well", () => {
@@ -863,10 +914,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
             answeredElsewhere(21, 1, false);
             await t.full();
             expect(answers()).toEqual(["answer 2000 3"]);
-            expect(notices()).toEqual([
-                "gp20: Recovered 1 review from the last 24 hours (Correct); its exact time and repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
-                expect.stringContaining("gp20: Good → review"),
-            ]);
+            expect(notices()).toEqual([sent(20, "Good", correct), moved(20)]);
         });
 
         it("infers the older answers the history doesn't reach, placed first", async () => {
@@ -879,14 +927,13 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 "answer 2000 3",
             ]);
             expect(world().notices.map((n) => n.kind)).toEqual(
-                Array(5).fill("ok"),
+                Array(4).fill("ok"),
             );
             expect(notices()).toEqual([
-                "gp20: Recovered 1 review from the last session (Correct); its exact time and repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
-                "gp20: Recovered 2 reviews older than 24 hours (1 Correct, 1 Missed); their times, order and number of repeated misses unknown. Sent 2 answers not yet in Anki (Again, Good).",
-                again("gp20"),
-                expect.stringContaining("gp20: Good → review"),
-                expect.stringContaining("gp20: Good → review"),
+                sent(20, "Again", olders(2, "1 Correct, 1 Missed")),
+                sent(20, "Good", olders(2, "1 Correct, 1 Missed")),
+                sent(20, "Good", lastSession),
+                moved(20),
             ]);
         });
 
@@ -938,8 +985,8 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 expect(answers()).toEqual(["answer 2000 3"]);
                 // Anki has the Again: only the Good is sent, the review is still Missed.
                 expect(notices()).toEqual([
-                    "gp20: Recovered 1 review older than 24 hours (1 Missed); its time and number of repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
-                    expect.stringContaining("gp20: Good → review"),
+                    sent(20, "Good", older("Missed")),
+                    moved(20),
                 ]);
             });
 
@@ -955,11 +1002,14 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                     "answer 2000 3",
                 ]);
                 expect(notices()).toEqual([
-                    "gp20: Recovered 1 review from the last session (Missed); its exact time and repeated misses unknown. Sent 2 answers not yet in Anki (Again, Good).",
-                    "gp20: Recovered 1 review from the last 24 hours (Missed); its exact time and repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
-                    expect.stringContaining("gp20: Good → review"),
-                    again("gp20"),
-                    expect.stringContaining("gp20: Good → review"),
+                    sent(20, "Good", inHistory("passed its wrap-up")),
+                    sent(20, "Again", inHistory("Missed", "session")),
+                    sent(
+                        20,
+                        "Good",
+                        inHistory("passed its wrap-up", "session"),
+                    ),
+                    moved(20),
                 ]);
             });
 
@@ -1010,11 +1060,19 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
             const wrapupNotices = () =>
                 world().notices.filter((n) => n.text.includes("wrap-up"));
 
-            it("sends an Again for each, tells once, and leaves the item", async () => {
+            it("sends an Again for each, an entry each, and leaves the item", async () => {
                 inWrapup(3);
                 await t.full();
                 expect(answers()).toEqual(["answer 2000 1", "answer 2000 1"]);
-                expect(wrapupNotices()).toHaveLength(1);
+                expect(wrapupNotices().map((n) => n.text)).toEqual(
+                    Array(2).fill(
+                        sent(
+                            20,
+                            "Again",
+                            "Missed on another device, still in wrap-up; exact time unknown.",
+                        ),
+                    ),
+                );
                 expect(world().bunpro).toEqual([]);
             });
 
@@ -1035,13 +1093,11 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
 
             describe("with the wrap-up switch off", () => {
                 const ignored = (n: number) =>
-                    n === 1
-                        ? "gp20: Detected 1 miss still in wrap-up from a review started on another device; its exact time unknown. Ignored: turned off in Experiments."
-                        : `gp20: Detected ${n} misses still in wrap-up from a review started on another device; their exact times unknown. Ignored: turned off in Experiments.`;
+                    notSent("wrapups", ...Array<"Again">(n).fill("Again"));
                 const told = (out: { text: string }[]) =>
                     out
                         .map((r) => r.text)
-                        .filter((t) => t.includes("Detected"));
+                        .filter((t) => t.includes("not sent"));
 
                 beforeEach(() =>
                     t.saveExperiments({
@@ -1135,21 +1191,14 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 answeredElsewhere(20, 30, true, Number.MAX_SAFE_INTEGER);
                 world().refuse.add(2000);
                 await t.full();
-                expect((await t.loadAnswers()).at(-1)?.found?.sources).toEqual({
-                    last24h: {
-                        sent: 2,
-                        left: 0,
-                        grades: [1, 3, 3],
-                        reviews: [false, true],
-                    },
-                    lastSession: {
-                        sent: 1,
-                        left: 0,
-                        grades: [3],
-                        reviews: [true],
-                    },
-                    older: { sent: 0, left: 0, grades: [], missed: 0 },
-                });
+                expect(
+                    (await t.loadAnswers()).map((a) => [a.grade, a.source]),
+                ).toEqual([
+                    [3, { kind: "lastSession" }],
+                    [1, { kind: "last24h" }],
+                    [3, { kind: "last24h" }],
+                    [3, { kind: "last24h" }],
+                ]);
             });
 
             it("tells each source apart, with no warning when everything came from the history", async () => {
@@ -1158,14 +1207,17 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 answeredElsewhere(20, 30, false, Number.MAX_SAFE_INTEGER);
                 await t.full();
                 expect(world().notices.map((n) => n.kind)).toEqual(
-                    Array(5).fill("ok"),
+                    Array(4).fill("ok"),
                 );
                 expect(notices()).toEqual([
-                    "gp20: Recovered 1 review from the last session (Missed); its exact time and repeated misses unknown. Sent 2 answers not yet in Anki (Again, Good).",
-                    "gp20: Recovered 1 review from the last 24 hours (Correct); its exact time and repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
-                    again("gp20"),
-                    expect.stringContaining("gp20: Good"),
-                    expect.stringContaining("gp20: Good"),
+                    sent(20, "Again", inHistory("Missed", "session")),
+                    sent(
+                        20,
+                        "Good",
+                        inHistory("passed its wrap-up", "session"),
+                    ),
+                    sent(20, "Good", correct),
+                    moved(20),
                 ]);
             });
 
@@ -1174,21 +1226,15 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 off("last24h");
                 world().refuse.add(2000);
                 await t.full();
-                expect((await t.loadAnswers())[0]?.found?.sources).toEqual({
-                    last24h: {
-                        sent: 0,
-                        left: 2,
-                        grades: [3, 1, 3],
-                        reviews: [true, false],
+                expect(recoveries()).toMatchObject([
+                    {
+                        source: "last24h",
+                        part: { sent: 0, left: 2, grades: [3, 1, 3] },
                     },
-                    lastSession: {
-                        sent: 1,
-                        left: 0,
-                        grades: [3],
-                        reviews: [true],
-                    },
-                    older: { sent: 0, left: 0, grades: [], missed: 0 },
-                });
+                ]);
+                expect((await t.loadAnswers()).map((a) => a.source)).toEqual([
+                    { kind: "lastSession" },
+                ]);
             });
 
             it("counts no more missed older reviews than there are", async () => {
@@ -1196,9 +1242,9 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 elsewhere(20, 12, 6);
                 world().refuse.add(2000);
                 await t.full();
-                expect(
-                    (await t.loadAnswers()).at(-1)?.found?.sources?.older,
-                ).toEqual({ sent: 2, left: 0, grades: [1, 3], missed: 2 });
+                expect((await t.loadAnswers()).map((a) => a.source)).toEqual(
+                    Array(2).fill({ kind: "older", reviews: 2, missed: 2 }),
+                );
             });
 
             it("counts the older answers left out under their own switch", async () => {
@@ -1207,18 +1253,15 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 off("older");
                 world().refuse.add(2000);
                 await t.full();
-                expect((await t.loadAnswers())[0]?.found?.sources).toEqual({
-                    last24h: { sent: 0, left: 0, grades: [], reviews: [] },
-                    lastSession: {
-                        sent: 1,
-                        left: 0,
-                        grades: [3],
-                        reviews: [true],
+                expect(recoveries()).toMatchObject([
+                    {
+                        source: "older",
+                        part: { sent: 0, left: 2, grades: [1, 3], missed: 1 },
                     },
-                    older: { sent: 0, left: 2, grades: [1, 3], missed: 1 },
-                });
-                // Kept for tabs running the previous version.
-                expect((await t.loadAnswers())[0]?.found?.skipped).toBe(2);
+                ]);
+                expect((await t.loadAnswers()).map((a) => a.source)).toEqual([
+                    { kind: "lastSession" },
+                ]);
             });
 
             it("says what each switch that is off left out, and what it would have sent", async () => {
@@ -1228,17 +1271,14 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 answeredElsewhere(20, 1, true);
                 off("last24h", "older");
                 await t.full();
-                expect(world().notices.map((n) => n.kind)).toEqual([
-                    "ok",
-                    "ok",
-                    "ok",
-                    "ok",
-                ]);
+                expect(world().notices.map((n) => n.kind)).toEqual(
+                    Array(4).fill("ok"),
+                );
                 expect(notices()).toEqual([
-                    "gp20: Recovered 1 review from the last session (Correct); its exact time and repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
-                    "gp20: Detected 2 reviews from the last 24 hours (Correct, Missed); their exact times and repeated misses unknown. Ignored: turned off in Experiments.",
-                    "gp20: Detected 1 review older than 24 hours (1 Correct); its time and number of repeated misses unknown. Ignored: turned off in Experiments.",
-                    expect.stringContaining("gp20: Good"),
+                    notSent("last24h", "Good", "Again", "Good"),
+                    notSent("older", "Good"),
+                    sent(20, "Good", lastSession),
+                    moved(20),
                 ]);
             });
 
@@ -1248,9 +1288,9 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 await t.full();
                 expect(answers()).toEqual(["answer 2000 3"]);
                 expect(notices()).toEqual([
-                    "gp20: Recovered 1 review from the last session (Correct); its exact time and repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
-                    "gp20: Detected 2 reviews from the last 24 hours (Correct, Missed); their exact times and repeated misses unknown. Ignored: turned off in Experiments.",
-                    expect.stringContaining("gp20: Good"),
+                    notSent("last24h", "Good", "Again", "Good"),
+                    sent(20, "Good", lastSession),
+                    moved(20),
                 ]);
             });
 
@@ -1263,9 +1303,9 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 await t.full();
                 expect(answers()).toEqual(["answer 2000 3"]);
                 expect(notices()).toEqual([
-                    "gp20: Detected 1 review from the last session (Correct); its exact time and repeated misses unknown. Ignored: turned off in Experiments.",
-                    "gp20: Recovered 1 review from the last 24 hours (Correct); its exact time and repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
-                    expect.stringContaining("gp20: Good"),
+                    notSent("lastSession", "Good"),
+                    sent(20, "Good", correct),
+                    moved(20),
                 ]);
             });
 
@@ -1276,19 +1316,19 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 const out = await t.full();
                 expect(answers()).toEqual([]);
                 expect(out.map((r) => r.text)).toEqual([
-                    "gp20: Detected 1 review from the last session (Correct); its exact time and repeated misses unknown. Ignored: turned off in Experiments.",
+                    notSent("lastSession", "Good"),
                 ]);
             });
 
-            it("tells an answer of both lists as recovered from the last 24 hours when only the last session is off", async () => {
+            it("says an answer of both lists is from the last 24 hours when only the last session is off", async () => {
                 elsewhere(20, 11, 1);
                 answeredElsewhere(20, 1, true);
                 off("lastSession");
                 await t.full();
                 expect(answers()).toEqual(["answer 2000 3"]);
                 expect(notices()).toEqual([
-                    "gp20: Recovered 1 review from the last 24 hours (Correct); its exact time and repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
-                    expect.stringContaining("gp20: Good"),
+                    sent(20, "Good", correct),
+                    moved(20),
                 ]);
             });
 
@@ -1298,12 +1338,12 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 await t.full();
                 expect(answers()).toEqual(["answer 2000 3"]);
                 expect(notices()).toEqual([
-                    "gp20: Recovered 1 review from the last session (Correct); its exact time and repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
-                    expect.stringContaining("gp20: Good"),
+                    sent(20, "Good", lastSession),
+                    moved(20),
                 ]);
             });
 
-            it("tells an answer only the last 24 hours list as detected under them when they are off", async () => {
+            it("tells an answer only the last 24 hours list as not sent from them when they are off", async () => {
                 elsewhere(20, 12, 1);
                 answeredElsewhere(20, 2, true);
                 // A later session within the 24 hours, so the last session lacks it.
@@ -1312,9 +1352,9 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 await t.full();
                 expect(answers()).toEqual(["answer 2000 3"]);
                 expect(notices()).toEqual([
-                    "gp20: Recovered 1 review from the last session (Correct); its exact time and repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
-                    "gp20: Detected 1 review from the last 24 hours (Correct); its exact time and repeated misses unknown. Ignored: turned off in Experiments.",
-                    expect.stringContaining("gp20: Good"),
+                    notSent("last24h", "Good"),
+                    sent(20, "Good", lastSession),
+                    moved(20),
                 ]);
             });
 
@@ -1340,24 +1380,21 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 await t.full();
                 expect(answers()).toEqual(["answer 2000 3"]);
                 expect(notices()).toEqual([
-                    "gp20: Recovered 1 review from the last session (Correct); its exact time and repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
-                    "gp20: Detected 2 reviews older than 24 hours (1 Correct, 1 Missed); their times, order and number of repeated misses unknown. Ignored: turned off in Experiments.",
-                    expect.stringContaining("gp20: Good"),
+                    notSent("older", "Again", "Good"),
+                    sent(20, "Good", lastSession),
+                    moved(20),
                 ]);
             });
 
-            it("notes no skipped count when everything is sent", async () => {
+            it("leaves nothing out when every switch is on", async () => {
                 elsewhere(20, 11, 1);
                 answeredElsewhere(20, 1, true);
                 world().refuse.add(2000);
                 await t.full();
-                expect((await t.loadAnswers())[0]?.found).toMatchObject({
-                    answered: 1,
-                    fromHistory: 1,
-                });
-                expect((await t.loadAnswers())[0]?.found).not.toHaveProperty(
-                    "skipped",
-                );
+                expect(recoveries()).toEqual([]);
+                expect((await t.loadAnswers()).map((a) => a.source)).toEqual([
+                    { kind: "lastSession" },
+                ]);
             });
 
             it("copes with an attempt left open when nothing is queued", async () => {
@@ -1374,7 +1411,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 expect(world().anki).toEqual(["counts 2001 11/1"]);
             });
 
-            it("sends nothing and records the counts when all are off, telling each source as detected and ignored", async () => {
+            it("sends nothing and records the counts when all are off, telling each source as not sent", async () => {
                 // One older answer besides the three the history lists.
                 elsewhere(20, 14, 2);
                 answeredElsewhere(20, 3, true);
@@ -1388,13 +1425,13 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 expect(out.map((r) => r.kind)).toEqual(["ok", "ok", "ok"]);
                 // No re-park: nothing was sent, so the item isn't followed.
                 expect(out.map((r) => r.text)).toEqual([
-                    "gp20: Detected 1 review from the last session (Correct); its exact time and repeated misses unknown. Ignored: turned off in Experiments.",
-                    "gp20: Detected 2 reviews from the last 24 hours (Correct, Missed); their exact times and repeated misses unknown. Ignored: turned off in Experiments.",
-                    "gp20: Detected 1 review older than 24 hours (1 Correct); its time and number of repeated misses unknown. Ignored: turned off in Experiments.",
+                    notSent("lastSession", "Good"),
+                    notSent("last24h", "Good", "Again", "Good"),
+                    notSent("older", "Good"),
                 ]);
                 // Found once: the counts match Bunpro's now.
                 world().anki.length = 0;
-                expect(texts(await t.full())).not.toContain("Detected");
+                expect(texts(await t.full())).not.toContain("not sent");
                 expect(world().anki).toEqual([]);
             });
 
@@ -1408,7 +1445,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 expect(await t.loadAnswers()).toEqual([]);
                 expect(world().anki).toEqual(["counts 2001 11/1"]);
                 expect(out.map((r) => r.text)).toEqual([
-                    "gp20: Detected 1 review from the last session (Correct); its exact time and repeated misses unknown. Ignored: turned off in Experiments.",
+                    notSent("lastSession", "Good"),
                 ]);
             });
 
@@ -1421,18 +1458,18 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 const out = await t.full();
                 expect(answers()).toEqual([]);
                 expect(out.map((r) => r.text)).toEqual([
-                    "gp20: Detected 1 review from the last session (Correct); its exact time and repeated misses unknown. Ignored: turned off in Experiments.",
-                    "gp20: Detected 1 review from the last 24 hours (Correct); its exact time and repeated misses unknown. Ignored: turned off in Experiments.",
+                    notSent("lastSession", "Good"),
+                    notSent("last24h", "Good"),
                 ]);
             });
 
-            it("says the Missed count may not be accurate for older answers left out past 100", async () => {
+            it("counts the answers, not the reviews, of older ones left out past 100", async () => {
                 elsewhere(20, 101, 2);
                 off("lastSession", "last24h", "older");
                 const out = await t.full();
                 expect(answers()).toEqual([]);
                 expect(out.map((r) => r.text)).toEqual([
-                    "gp20: Detected 91 reviews older than 24 hours (90 Correct, 1 Missed); their times, order and number of repeated misses unknown. You've reviewed this over 100 times, so the Missed count may not be accurate. Ignored: turned off in Experiments.",
+                    notSent("older", "Again", "Good"),
                 ]);
             });
         });
@@ -1444,13 +1481,12 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 await t.full();
                 expect(answers()).toEqual(["answer 2000 3", "answer 2000 3"]);
                 expect(world().notices.map((n) => n.kind)).toEqual(
-                    Array(4).fill("ok"),
+                    Array(3).fill("ok"),
                 );
                 expect(notices()).toEqual([
-                    "gp20: Recovered 1 review from the last session (Correct); its exact time and repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
-                    "gp20: Recovered 1 review older than 24 hours (1 Correct); its time and number of repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
-                    expect.stringContaining("gp20: Good"),
-                    expect.stringContaining("gp20: Good"),
+                    sent(20, "Good", older("Correct")),
+                    sent(20, "Good", lastSession),
+                    moved(20),
                 ]);
             });
 
@@ -1462,8 +1498,8 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                     "ok",
                 ]);
                 expect(notices()).toEqual([
-                    "gp20: Recovered 1 review older than 24 hours (1 Correct); its time and number of repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
-                    expect.stringContaining("gp20: Good"),
+                    sent(20, "Good", older("Correct")),
+                    moved(20),
                 ]);
             });
 
@@ -1474,9 +1510,9 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                     Array(3).fill("ok"),
                 );
                 expect(notices()).toEqual([
-                    "gp20: Recovered 3 reviews older than 24 hours (2 Correct, 1 Missed); their times, order and number of repeated misses unknown. Sent 2 answers not yet in Anki (Again, Good).",
-                    again("gp20"),
-                    expect.stringContaining("gp20: Good"),
+                    sent(20, "Again", olders(3, "2 Correct, 1 Missed")),
+                    sent(20, "Good", olders(3, "2 Correct, 1 Missed")),
+                    moved(20),
                 ]);
             });
 
@@ -1494,105 +1530,41 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
             it("warns when Bunpro can't be followed, even when everything came from the history", async () => {
                 elsewhere(20, 11, 1);
                 answeredElsewhere(20, 1, true);
-                // The hook runs once: let the check of the item's date through.
-                world().before["cards.get"] = () => {
-                    world().before["cards.get"] = () => {
-                        throw new Error("no such card");
-                    };
-                };
+                world().failSet.add(200);
                 await t.full();
-                // Only the notice of the following is a warning.
+                // Only the entry of the move that failed is an error.
                 expect(world().notices.map((n) => n.kind)).toEqual([
                     "ok",
                     "error",
                 ]);
-                expect(notices()[0]).not.toContain("follow");
-                expect(notices()[1]).toContain("couldn't follow it on Bunpro");
-            });
-
-            it("leaves out the misses when the answer lacks them", async () => {
-                setup([{ gp: 20, due: DAY0 + 3, next: NOW + 3 * D }]);
-                const part = { sent: 0, left: 0, grades: [] };
-                await t.saveAnswer({
-                    reviewId: 200,
-                    grade: 3,
-                    at: NOW,
-                    found: {
-                        answered: 1,
-                        fromHistory: 0,
-                        sources: {
-                            last24h: part,
-                            lastSession: part,
-                            older: { sent: 1, left: 0, grades: [3] },
-                        },
-                    },
-                });
-                await t.settled();
-                expect(world().notices.map((n) => n.kind)).toEqual([
-                    "ok",
-                    "ok",
-                ]);
-                expect(notices()).toEqual([
-                    "gp20: Recovered 1 review older than 24 hours; its time and number of repeated misses unknown. Sent 1 answer not yet in Anki (Good).",
-                    expect.stringContaining("gp20: Good"),
-                ]);
-            });
-
-            it("derives a history review's correctness from the grades when the answer lacks it", async () => {
-                setup([{ gp: 20, due: DAY0 + 3, next: NOW + 3 * D }]);
-                const none = { sent: 0, left: 0, grades: [] };
-                await t.saveAnswer({
-                    reviewId: 200,
-                    grade: 3,
-                    at: NOW,
-                    found: {
-                        answered: 2,
-                        fromHistory: 2,
-                        sources: {
-                            last24h: { sent: 2, left: 0, grades: [3, 1, 3] },
-                            lastSession: none,
-                            older: none,
-                        },
-                    },
-                });
-                await t.settled();
-                expect(notices()[0]).toBe(
-                    "gp20: Recovered 2 reviews from the last 24 hours (Correct, Missed); their exact times and repeated misses unknown. Sent 3 answers not yet in Anki (Good; Again, Good).",
-                );
+                expect(notices()[1]).toContain("gp20: not moved to stage 7.");
             });
 
             it("says the Missed count may not be accurate past 100 answers", async () => {
                 elsewhere(20, 101, 2);
                 await t.full();
-                expect(notices()[0]).toBe(
-                    "gp20: Recovered 91 reviews older than 24 hours (90 Correct, 1 Missed); their times, order and number of repeated misses unknown. You've reviewed this over 100 times, so the Missed count may not be accurate. Sent 2 answers not yet in Anki (Again, Good).",
+                expect(notices()[0]).toEqual(
+                    sent(
+                        20,
+                        "Again",
+                        olders(91, "90 Correct, 1 Missed") + CAVEAT,
+                    ),
                 );
             });
 
             it("says so past 100 answers when none were Missed", async () => {
                 elsewhere(20, 101, 1);
                 await t.full();
-                expect(notices()[0]).toBe(
-                    "gp20: Recovered 91 reviews older than 24 hours (91 Correct); their times, order and number of repeated misses unknown. You've reviewed this over 100 times, so the Missed count may not be accurate. Sent 1 answer not yet in Anki (Good).",
+                expect(notices()[0]).toEqual(
+                    sent(20, "Good", olders(91, "91 Correct") + CAVEAT),
                 );
-            });
-
-            it("says it for answers left out too", async () => {
-                elsewhere(20, 101, 2);
-                answeredElsewhere(20, 1, true);
-                t.saveExperiments({ ...t.loadExperiments(), older: false });
-                await t.full();
-                expect(notices().slice(0, 2)).toEqual([
-                    expect.stringContaining("Recovered 1 review from"),
-                    "gp20: Detected 90 reviews older than 24 hours (89 Correct, 1 Missed); their times, order and number of repeated misses unknown. You've reviewed this over 100 times, so the Missed count may not be accurate. Ignored: turned off in Experiments.",
-                ]);
             });
 
             it("gives the count as is at 100 answers", async () => {
                 elsewhere(20, 100, 2);
                 await t.full();
-                expect(notices()[0]).toBe(
-                    "gp20: Recovered 90 reviews older than 24 hours (89 Correct, 1 Missed); their times, order and number of repeated misses unknown. Sent 2 answers not yet in Anki (Again, Good).",
+                expect(notices()[0]).toEqual(
+                    sent(20, "Again", olders(90, "89 Correct, 1 Missed")),
                 );
             });
 
@@ -1603,22 +1575,15 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                 for (let i = 0; i < 91; i++)
                     answeredElsewhere(20, 1 + (i % 20), true);
                 await t.full();
-                expect(notices().slice(0, 2)).toEqual([
-                    expect.stringContaining(
-                        "gp20: Recovered 5 reviews from the last session (5 Correct);",
-                    ),
-                    expect.stringContaining(
-                        "gp20: Recovered 86 reviews from the last 24 hours (86 Correct);",
-                    ),
-                ]);
-                // Then one notice for each of the 91 answers.
-                expect(notices().slice(2)).toEqual(
-                    Array(91).fill(expect.stringContaining("gp20: Good")),
-                );
-                // The older notice's caveat is not for the history's.
-                expect(notices()[0]).not.toContain("over 100");
+                const from = (span: string) =>
+                    notices().filter((n) => n.includes(`in the last ${span};`));
+                expect(from("session")).toHaveLength(5);
+                expect(from("24 hours")).toHaveLength(86);
+                // One entry for each of the 91 answers, then the move.
+                expect(notices()).toHaveLength(92);
+                expect(notices().join()).not.toContain("older");
                 expect(world().notices.map((n) => n.kind)).toEqual(
-                    Array(93).fill("ok"),
+                    Array(92).fill("ok"),
                 );
             }, 30_000);
         });
@@ -1788,71 +1753,66 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                     "answer 2100 3",
                 ]);
                 expect(notices()).toContainEqual(
-                    expect.stringContaining(
-                        "gp20: Recovered 2 reviews older than 24 hours (1 Correct, 1 Missed); their times, order and number of repeated misses unknown. Sent 2 answers not yet in Anki (Again, Good).",
-                    ),
+                    sent(20, "Again", olders(2, "1 Correct, 1 Missed")),
                 );
                 expect(warn).toHaveBeenCalledTimes(1);
             });
         });
     });
 
-    describe("answers stored before the sources were kept", () => {
-        /** The answers of gp20's review, as an earlier version stored them. */
+    describe("answers stored by 1.0.x, which don't say where they're from", () => {
+        const none = { sent: 0, left: 0, grades: [] };
+        /** The answers of gp20's review, found by syncing and stored with Bunpro's state. */
         const stored = async (
             grades: (1 | 3)[],
-            found: { answered: number; fromHistory: number; skipped?: number },
+            older = none as { sent: number; left: number; grades: (1 | 3)[] },
         ) => {
             setup([{ gp: 20, due: DAY0 + 3, next: NOW + 3 * D }]);
+            const review = {
+                id: 200,
+                item: { type: "GrammarPoint" as const, id: 20 },
+                streak: 5,
+                nextReview: null,
+                timesStudied: 11,
+                accuracy: 90,
+                recurringMastered: false,
+                updatedAt: null,
+                startedAt: null,
+                pendingMisses: 0,
+                fsrs: false,
+            };
+            const sources = { last24h: none, lastSession: none, older };
+            const found = { answered: 1, fromHistory: 0, sources };
             for (const [i, grade] of grades.entries())
                 await t.saveAnswer({
                     reviewId: 200,
                     grade,
                     at: NOW + i,
+                    review,
                     ...(i === grades.length - 1 ? { found } : {}),
                 });
             await t.settled();
         };
 
-        it("tells one answer by its totals, without a warning", async () => {
-            await stored([3], { answered: 1, fromHistory: 0 });
-            expect(world().notices.map((n) => n.kind)).toEqual(["ok", "ok"]);
+        it("are sent, as from another device", async () => {
+            await stored([3, 1, 3]);
+            expect(answers()).toHaveLength(3);
             expect(notices()).toEqual([
-                "gp20: an answer from another device sent to Anki (Good).",
-                expect.stringContaining("gp20: Good → review"),
+                sent(20, "Good", "answered Correct on another device."),
+                sent(20, "Again", "Missed on another device."),
+                sent(20, "Good", "passed its wrap-up on another device."),
+                moved(20),
             ]);
         });
 
-        it("warns for several collapsed into one, with no history", async () => {
-            await stored([1, 3], { answered: 3, fromHistory: 0 });
-            expect(world().notices.map((n) => n.kind)).toEqual([
-                "warn",
-                "ok",
-                "ok",
-            ]);
+        it("still tell what a switch left out, with its button", async () => {
+            await stored([3], { sent: 0, left: 2, grades: [1, 3] });
             expect(notices()).toEqual([
-                "gp20: 3 answers from another device sent to Anki as one (a miss: Again, then Good for its wrap-up): their order is unknown.",
-                again("gp20"),
-                expect.stringContaining("gp20: Good → review"),
+                sent(20, "Good", "answered Correct on another device."),
+                notSent("older", "Again", "Good"),
+                moved(20),
             ]);
-        });
-
-        it("warns for older answers collapsed beside history answers", async () => {
-            await stored([3], { answered: 3, fromHistory: 1 });
-            expect(world().notices.map((n) => n.kind)).toEqual(["warn", "ok"]);
-            expect(notices()).toEqual([
-                "gp20: 3 answers from another device sent to Anki (Good); the oldest 2 of them as one, their order is unknown.",
-                expect.stringContaining("gp20: Good → review"),
-            ]);
-        });
-
-        it("tells what wasn't sent", async () => {
-            await stored([3], { answered: 3, fromHistory: 1, skipped: 1 });
-            expect(world().notices.map((n) => n.kind)).toEqual(["ok", "ok"]);
-            expect(notices()).toEqual([
-                "gp20: 2 answers from another device sent to Anki (Good); 1 not sent (turned off in Experiments).",
-                expect.stringContaining("gp20: Good → review"),
-            ]);
+            expect(recoveries()).toMatchObject([{ source: "older" }]);
         });
     });
 
@@ -1887,7 +1847,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         await t.full();
         expect(world().anki).toEqual([]);
         expect(notices()).toEqual([
-            "gp36: Anki refused Good (card open in Anki's reviewer?). Will retry.",
+            "gp36: Good not sent to Anki yet. Reason: Anki refused it (card open in Anki's reviewer?); it will be retried.",
         ]);
         expect(world().notices.map((n) => n.kind)).toEqual(["warn"]);
         expect(await t.loadAnswers()).toHaveLength(1);
@@ -1922,10 +1882,10 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         };
         await t.full();
         expect(answers()).toEqual(["answer 3800 1"]);
-        // The Again that reached Anki is told as the run ends.
+        // The Again that reached Anki is told as it was sent.
         expect(notices()).toEqual([
-            "Answer not sent to Anki yet: AnkiConnect answerCards: Anki closed It will be retried.",
             again("gp38"),
+            "Answer not sent to Anki yet: AnkiConnect answerCards: Anki closed It will be retried.",
         ]);
         expect((await t.loadAnswers()).map((a) => a.grade)).toEqual([3]);
         // The next check finds the Good waiting: it sends it, and queues nothing.
@@ -1953,7 +1913,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         // Bunpro's counts are written, so they aren't answers any more.
         expect(world().anki).toEqual(["counts 3901 6/0"]);
         expect(notices()).toEqual([
-            "gp39: the stub is suspended in Anki, so Good wasn't sent. Unsuspend or unbury it to keep it in step.",
+            "gp39: Good not sent to Anki. Reason: its card is suspended; unsuspend it to keep it in step.",
         ]);
         expect(world().notices.map((n) => n.kind)).toEqual(["warn"]);
         expect(await t.loadAnswers()).toEqual([]);
@@ -1976,11 +1936,11 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         world().answersLeft = 1;
         await t.full();
         expect(answers()).toEqual(["answer 3700 1"]);
-        // Told of the refusal and the Again Anki took; the run's source isn't,
-        // for the run isn't over, and nothing follows on Bunpro.
+        // Told of the Again Anki took and the refusal; nothing follows on
+        // Bunpro, for the run isn't over.
         expect(notices()).toEqual([
-            "gp37: Anki refused Good (card open in Anki's reviewer?). Will retry.",
             again("gp37"),
+            "gp37: Good not sent to Anki yet. Reason: Anki refused it (card open in Anki's reviewer?); it will be retried.",
         ]);
         expect(world().bunpro).toEqual([]);
         expect((await t.loadAnswers()).map((a) => a.grade)).toEqual([3]);
@@ -2113,7 +2073,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         const out = await t.full();
         expect(answers()).toEqual([]);
         expect(world().anki).toEqual(["counts 3101 5/0"]);
-        expect(texts(out)).not.toContain("reset on Bunpro");
+        expect(texts(out)).not.toContain("Anki schedule kept");
     });
 
     it("finds nothing after answers given here, a miss included, with Bunpro's matching counts", async () => {
@@ -2141,7 +2101,7 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         world().anki.length = 0;
         const out = await t.full();
         expect(answers()).toEqual([]);
-        expect(texts(out)).not.toContain("reset on Bunpro");
+        expect(texts(out)).not.toContain("Anki schedule kept");
     });
 });
 
@@ -2165,7 +2125,7 @@ describe("an item reset on Bunpro", () => {
         Object.assign(review(gp), { studied, acc, next: NOW + 3 * D });
     };
     const reported = (out: { text: string }[]) =>
-        texts(out).includes("reset on Bunpro. Anki keeps its schedule");
+        texts(out).includes("Anki schedule kept. Reason: reset on Bunpro");
 
     it("sends an answer given since, and records the counts from the reset", async () => {
         reset(100, 1, 100);
@@ -2190,7 +2150,7 @@ describe("an item reset on Bunpro", () => {
         expect(world().anki).toEqual(["counts 10601 1/0"]);
         expect(reported(out)).toBe(true);
         expect(texts(out)).toContain(
-            "Detected 1 review from the last session (Correct)",
+            'gp106: 1 answer not sent to Anki (Good). Reason: "',
         );
     });
 
@@ -2299,7 +2259,9 @@ describe("an item reset on Bunpro", () => {
         world().gm.set("syncLastFull", 0);
         await t.syncDue();
         expect(world().notices.map((n) => n.kind)).toEqual(["warn"]);
-        expect(world().notices[0]?.text).toContain("gp112: reset on Bunpro.");
+        expect(world().notices[0]?.text).toContain(
+            "gp112: Anki schedule kept.",
+        );
     });
 
     it("reports each reset once, and again for the next one", async () => {
@@ -2349,7 +2311,7 @@ describe("a stub ahead of Bunpro", () => {
     it("is a reset when Bunpro started the review after the stub was made", async () => {
         ahead(121, NOW - D);
         const out = await t.full();
-        expect(texts(out)).toContain("gp121: reset on Bunpro.");
+        expect(texts(out)).toContain("gp121: Anki schedule kept.");
     });
 });
 
@@ -2395,7 +2357,9 @@ describe("a change made on Bunpro's page", () => {
         await t.syncAfterAction([review(300).id]);
         expect(new Set(world().hydrated)).toEqual(new Set([300]));
         expect(world().notices.map((n) => n.kind)).toEqual(["warn", "ok"]);
-        expect(world().notices[0]?.text).toContain("gp300: reset on Bunpro.");
+        expect(world().notices[0]?.text).toContain(
+            "gp300: Anki schedule kept.",
+        );
         expect(world().anki).toContain("counts 30001 0/0");
         expect(review(301).streak).toBe(5);
     });
@@ -2482,10 +2446,14 @@ describe("a change made on Bunpro's page", () => {
             { gp: 371, due: DAY0 + 3, next: NOW + 3 * D },
         ]);
         world().reviews.delete(370);
-        expect(texts(await t.quick())).toContain("gp370 (not found");
+        expect(texts(await t.quick())).toContain(
+            "gp370: not synced. Reason: not found",
+        );
         await t.syncAfterAction([review(371).id]);
         expect(world().gm.get("syncWarned")).toEqual(["3700:removed"]);
-        expect(texts(await t.quick())).not.toContain("gp370 (not found");
+        expect(texts(await t.quick())).not.toContain(
+            "gp370: not synced. Reason: not found",
+        );
     });
 
     it("a request for every stub made while a sync runs is still carried out", async () => {
@@ -2522,7 +2490,9 @@ describe("a change made on Bunpro's page", () => {
         expect(world().gm.get("syncWarned")).toEqual(["3720:removed"]);
         // Gone again: reported again.
         world().reviews.delete(373);
-        expect(texts(await t.quick())).toContain("gp373 (not found");
+        expect(texts(await t.quick())).toContain(
+            "gp373: not synced. Reason: not found",
+        );
     });
 
     it("drops a stage 0 problem stored by an earlier version once the item is checked", async () => {
@@ -2603,7 +2573,7 @@ describe("problems", () => {
         world().reviews.delete(40);
         const out = await t.full();
         expect(texts(out)).toContain(
-            "gp40 (not found on Bunpro; unbridge it from its page)",
+            "gp40: not synced. Reason: not found on Bunpro; unbridge it from its page.",
         );
     });
 
@@ -2612,7 +2582,7 @@ describe("problems", () => {
         review(41).id = 999;
         const out = await t.full();
         expect(stub(41).reviewId).toBe(999);
-        expect(texts(out)).toContain("Bunpro gave it a new review");
+        expect(texts(out)).toContain("Bunpro gave the item a new review");
     });
 
     it("goes on after one item fails", async () => {
@@ -2623,8 +2593,8 @@ describe("problems", () => {
         world().failSet.add(420);
         const out = await t.full();
         expect(review(43).streak).toBe(4);
-        expect(texts(out)).toMatch(/gp42 \(/);
-        expect(out.map((r) => r.kind)).toEqual(["ok", "error"]);
+        expect(texts(out)).toContain("gp42: not moved to stage 4. Reason:");
+        expect(out.map((r) => r.kind)).toEqual(["error", "ok"]);
     });
 
     it("reports a failed step as an error, apart from the problems it leaves", async () => {
@@ -2636,8 +2606,8 @@ describe("problems", () => {
         world().failSet.add(420);
         const out = await t.full();
         expect(out.map((r) => r.kind)).toEqual(["error", "warn"]);
-        expect(out[0]?.text).toMatch(/^Not synced: gp42 \(/);
-        expect(out[1]?.text).toMatch(/^Not synced: gp46 \(/);
+        expect(out[0]?.text).toMatch(/^gp42: not moved to stage 4\. /);
+        expect(out[1]?.text).toMatch(/^gp46: not synced\. /);
     });
 
     it("stops with a clear warning when the note type has no BridgeState field", async () => {
@@ -2666,7 +2636,7 @@ describe("problems", () => {
         expect(world().anki).toEqual([]);
         expect(review(47).streak).toBe(4);
         expect(texts(out)).toContain(
-            "Not synced: gp46 (its bridge state was written by a newer version of this script: update the script)",
+            "gp46: not synced. Reason: its stub was written by a newer version of this script; update the script.",
         );
         // Automatic runs say so once.
         world().gm.set("syncLastFull", 0);
@@ -2732,9 +2702,13 @@ describe("problems", () => {
     it("reports each problem once in automatic runs, every time in manual ones", async () => {
         setup([{ gp: 48, isDue: true, next: NOW + D }]);
         world().reviews.delete(48);
-        expect(texts(await t.quick())).toContain("gp48 (not found on Bunpro");
+        expect(texts(await t.quick())).toContain(
+            "gp48: not synced. Reason: not found on Bunpro",
+        );
         expect(texts(await t.quick())).toBe("");
-        expect(texts(await t.full())).toContain("gp48 (not found on Bunpro");
+        expect(texts(await t.full())).toContain(
+            "gp48: not synced. Reason: not found on Bunpro",
+        );
     });
 
     it("reports an item whose review changes while it's re-parked", async () => {
@@ -2746,7 +2720,7 @@ describe("problems", () => {
         const out = await t.full();
         expect(world().bunpro).toEqual([]);
         expect(texts(out)).toContain(
-            "gp49 (Bunpro has no review 490 for this item any more.)",
+            "gp49: not moved to stage 7. Reason: Bunpro has no review 490 for this item any more.",
         );
     });
 });
@@ -2767,7 +2741,7 @@ describe("runs", () => {
         };
         await t.syncDue();
         expect(world().bunpro).toEqual([]); // the quick check leaves rule 2
-        expect(texts((await manual) ?? [])).toContain("Moved 1 item");
+        expect(texts((await manual) ?? [])).toContain("gp50: stage 5 → ");
         expect(review(50).streak).toBeGreaterThan(5);
     });
 
@@ -3027,8 +3001,18 @@ describe("rule 4: new in Anki → removed from Bunpro's reviews", () => {
             setup([{ gp: 70, ...forgotten, counts: "10/2" }]);
             const out = await t[kind]();
             expect(texts(out)).toBe(
-                "gp70 is new in Anki, so it was removed from your Bunpro reviews. It comes back as a Bunpro lesson.",
+                `gp70: removed from Bunpro reviews, was stage 6, next review ${when(NOW + 9 * D)}. Reason: it's new in Anki.`,
             );
+            expect(world().notices[0]?.stats?.[0]).toMatchObject({
+                reviewId: 700,
+                review: {
+                    before: {
+                        streak: 6,
+                        nextReview: new Date(NOW + 9 * D).toISOString(),
+                    },
+                    after: { streak: review(70).streak, nextReview: null },
+                },
+            });
             expect(world().bunpro).toEqual(["remove 700"]);
             expect(review(70)).toMatchObject({ streak: 0, removed: true });
             expect(JSON.parse(stub(70).counts ?? "")).toEqual({
@@ -3062,15 +3046,17 @@ describe("rule 4: new in Anki → removed from Bunpro's reviews", () => {
         });
     });
 
-    it("sums several into one notice", async () => {
+    it("gives each of several removed items its own entry", async () => {
         setup([
             { gp: 71, ...forgotten },
             { gp: 72, ...forgotten },
         ]);
         const out = await t.quick();
-        expect(out).toHaveLength(1);
-        expect(texts(out)).toBe(
-            "2 items new in Anki, so removed from your Bunpro reviews (gp71, gp72). They come back as Bunpro lessons.",
+        expect(out.map((r) => r.text)).toEqual(
+            [71, 72].map(
+                (gp) =>
+                    `gp${gp}: removed from Bunpro reviews, was stage 6, next review ${when(NOW + 9 * D)}. Reason: it's new in Anki.`,
+            ),
         );
     });
 
@@ -3096,7 +3082,7 @@ describe("rule 4: new in Anki → removed from Bunpro's reviews", () => {
         expect(world().bunpro).toEqual([]);
         expect(review(75).streak).toBe(6);
         expect(texts(out)).toBe(
-            "Not synced: gp75 (its stub was never scheduled in Anki; unbridge it and bridge it again)",
+            "gp75: not synced. Reason: its stub was never scheduled in Anki; unbridge it and bridge it again.",
         );
     });
 
@@ -3117,7 +3103,7 @@ describe("rule 4: new in Anki → removed from Bunpro's reviews", () => {
         world().failSet.add(770);
         const out = await t.quick();
         expect(review(78).removed).toBe(true);
-        expect(texts(out)).toContain("gp77 (");
+        expect(texts(out)).toContain("gp77: not synced. Reason:");
         expect(stub(77).counts).toContain('"times_studied":10');
     });
 });
@@ -3134,10 +3120,16 @@ describe("rule 1: removed from Bunpro's reviews → added back", () => {
         expect(world().bunpro).toEqual(["add 800", "set 800 7"]);
         expect(review(80)).toMatchObject({ streak: 7, removed: false });
         expect(nextOf(80)).toBeGreaterThan(Date.now());
-        expect(texts(out)).toMatch(
-            /^gp80 was removed from your Bunpro reviews; it's back \(stage 7, due in Anki [^)]+\), because Anki still schedules it\. To stop studying an item, unbridge it\.$/,
+        expect(texts(out)).toBe(
+            `gp80: added back to Bunpro reviews, stage 0 → 7, next review ${when(nextOf(80))}. Reason: it isn't new in Anki.`,
         );
-        expect(texts(out)).not.toContain("Moved");
+        expect(world().notices[0]?.stats?.[0]?.review).toMatchObject({
+            before: { streak: 0, nextReview: null },
+            after: {
+                streak: review(80).streak,
+                nextReview: new Date(nextOf(80)).toISOString(),
+            },
+        });
         expect(world().refreshes).toBeGreaterThan(0);
         // In step now.
         world().bunpro.length = 0;
@@ -3158,10 +3150,17 @@ describe("rule 1: removed from Bunpro's reviews → added back", () => {
         setup([{ gp: 82, ...removed, ...later, isDue: true }]);
         const out = await t.quick();
         expect(world().bunpro).toEqual(["add 820"]);
+        expect(world().notices[0]?.stats?.[0]?.review).toMatchObject({
+            before: { streak: 0, nextReview: null },
+            after: {
+                streak: 0,
+                nextReview: new Date(nextOf(82)).toISOString(),
+            },
+        });
         expect(review(82).streak).toBe(0);
         expect(nextOf(82)).toBeLessThanOrEqual(Date.now());
         expect(texts(out)).toBe(
-            "gp82 was removed from your Bunpro reviews; it's back (stage 0, due now), because Anki still schedules it. To stop studying an item, unbridge it.",
+            `gp82: added back to Bunpro reviews, stage 0, next review ${when(nextOf(82))}. Reason: it isn't new in Anki.`,
         );
         // Due in both: nothing more.
         world().bunpro.length = 0;
@@ -3183,18 +3182,21 @@ describe("rule 1: removed from Bunpro's reviews → added back", () => {
         setup([{ gp: 84, ...removed, ...later, queue: -1 }]);
         const out = await t.full();
         expect(world().bunpro).toEqual(["add 840", "set 840 7"]);
-        expect(texts(out)).toContain("(stage 7, suspended in Anki)");
+        expect(texts(out)).toContain(
+            "Reason: it isn't new in Anki (its card is suspended in Anki).",
+        );
     });
 
-    it("lists several, each where it is", async () => {
+    it("gives each item added back its own entry, saying where it is", async () => {
         setup([
             { gp: 85, ...removed, ...later },
             { gp: 86, ...removed, ...later, isDue: true },
         ]);
         const out = await t.full();
-        expect(texts(out)).toMatch(
-            /^2 items removed from your Bunpro reviews are back, because Anki still schedules them \(gp85: stage 7, due in Anki [^;]+; gp86: stage 0, due now\)\. To stop studying an item, unbridge it\.$/,
-        );
+        expect(out.map((r) => r.text)).toEqual([
+            `gp85: added back to Bunpro reviews, stage 0 → 7, next review ${when(nextOf(85))}. Reason: it isn't new in Anki.`,
+            `gp86: added back to Bunpro reviews, stage 0, next review ${when(nextOf(86))}. Reason: it isn't new in Anki.`,
+        ]);
     });
 
     it("does nothing for a removed item that is new in Anki", async () => {
@@ -3212,7 +3214,7 @@ describe("rule 1: removed from Bunpro's reviews → added back", () => {
         const out = await t.full();
         expect(world().bunpro).toEqual([]);
         expect(texts(out)).toBe(
-            "Not synced: gp88 (not found on Bunpro; unbridge it from its page)",
+            "gp88: not synced. Reason: not found on Bunpro; unbridge it from its page.",
         );
     });
 
@@ -3252,102 +3254,40 @@ describe("rule 1: removed from Bunpro's reviews → added back", () => {
         });
         const out = await t.full();
         expect(texts(out)).toContain(
-            "gp91 (Bunpro doesn't show the item in its reviews after adding it.)",
+            "gp91: not synced. Reason: Bunpro doesn't show the item in its reviews after adding it.",
         );
     });
 });
 
-describe("long notices", () => {
+describe("many items in one check", () => {
     const gps = (n: number) => Array.from({ length: n }, (_, i) => 90 + i);
-    const consoleNotes = () => {
+
+    it("logs one entry for each of 12 items moved, and no summary", async () => {
         const info = vi.spyOn(console, "info").mockImplementation(() => {});
-        // The notice itself is logged by the UI, and made-due diagnostics are
-        // separate: keep only the full lists.
-        return () =>
-            info.mock.calls
-                .map((c) => String(c[0]))
-                .filter(
-                    (line) =>
-                        !line.includes("all in the console") &&
-                        !line.includes("made due:"),
-                );
-    };
-
-    it("shortens the made-due list to three and logs the full one", async () => {
-        location.pathname = "/grammar_points/x";
-        setup(gps(5).map((gp) => ({ gp, isDue: true, next: NOW + D })));
-        const logged = consoleNotes();
-        const out = await t.quick();
-        location.pathname = "/dashboard";
-        expect(texts(out)).toBe(
-            "Made 5 items due on Bunpro, as in Anki (gp90, gp91, gp92 and 2 more; all in the console).",
-        );
-        expect(logged()).toEqual([
-            "[bunpro-fsrs] Made 5 items due on Bunpro, as in Anki (gp90, gp91, gp92, gp93, gp94).",
-        ]);
-    });
-
-    it("keeps the hint after a shortened made-due list", async () => {
-        location.pathname = "/reviews";
-        setup(gps(4).map((gp) => ({ gp, isDue: true, next: NOW + D })));
-        const out = await t.quick();
-        location.pathname = "/dashboard";
-        expect(texts(out)).toBe(
-            "Made 4 items due on Bunpro, as in Anki (gp90, gp91, gp92 and 1 more; all in the console). Reload to include them in this session.",
-        );
-    });
-
-    it("shortens the moved list and logs the full one", async () => {
-        setup(gps(4).map((gp) => ({ gp, due: DAY0 + 3, next: NOW - H })));
-        const logged = consoleNotes();
+        setup(gps(12).map((gp) => ({ gp, due: DAY0 + 3, next: NOW - H })));
         const out = await t.full();
-        expect(texts(out)).toMatch(
-            /^Moved 4 items on Bunpro to follow Anki \(gp90 → [^;]+; gp91 → [^;]+; gp92 → [^;]+ and 1 more; all in the console\)\.$/,
+        const expected = gps(12).map(
+            (gp) =>
+                `gp${gp}: stage 5 → 7, ${nexts(NOW - H, nextOf(gp))}. Reason: not due in Anki, where its interval is 10 d.`,
         );
-        const [line, ...rest] = logged();
-        expect(rest).toEqual([]);
-        expect(line).toMatch(
-            /^\[bunpro-fsrs\] Moved 4 items .*; gp93 → [^;]+\)\.$/,
+        expect(out.map((r) => r.text)).toEqual(expected);
+        expect(world().notices.map((n) => n.text)).toEqual(expected);
+        expect(world().notices.map((n) => n.stats?.[0]?.item.id)).toEqual(
+            gps(12),
         );
+        expect(info).not.toHaveBeenCalled();
     });
 
-    it("shortens the removed list and logs the full one", async () => {
-        const forgotten = { queue: 0, due: 1, streak: 6, next: NOW + 9 * D };
-        setup(gps(4).map((gp) => ({ gp, ...forgotten })));
-        const logged = consoleNotes();
-        const out = await t.quick();
-        expect(texts(out)).toBe(
-            "4 items new in Anki, so removed from your Bunpro reviews (gp90, gp91, gp92 and 1 more; all in the console). They come back as Bunpro lessons.",
-        );
-        expect(logged()).toEqual([
-            "[bunpro-fsrs] 4 items new in Anki, so removed from your Bunpro reviews (gp90, gp91, gp92, gp93). They come back as Bunpro lessons.",
-        ]);
-    });
-
-    it("shortens the problems and logs the full list", async () => {
+    it("logs one entry for each item that can't be synced", async () => {
         setup(gps(4).map((gp) => ({ gp, due: DAY0 + 3, next: NOW - H })));
         gps(4).forEach((gp) => world().reviews.delete(gp));
-        const logged = consoleNotes();
         const out = await t.full();
-        const problem = "(not found on Bunpro; unbridge it from its page)";
-        expect(texts(out)).toBe(
-            `Not synced: gp90 ${problem}; gp91 ${problem}; gp92 ${problem} and 1 more; all in the console`,
+        expect(out.map((r) => r.text)).toEqual(
+            gps(4).map(
+                (gp) =>
+                    `gp${gp}: not synced. Reason: not found on Bunpro; unbridge it from its page.`,
+            ),
         );
-        expect(logged()).toEqual([
-            `[bunpro-fsrs] Not synced: ${gps(4)
-                .map((gp) => `gp${gp} ${problem}`)
-                .join("; ")}`,
-        ]);
-    });
-
-    it("logs nothing extra for three entries", async () => {
-        setup(gps(3).map((gp) => ({ gp, due: DAY0 + 3, next: NOW - H })));
-        gps(3).forEach((gp) => world().reviews.delete(gp));
-        const info = vi.spyOn(console, "info").mockImplementation(() => {});
-        const out = await t.full();
-        expect(texts(out)).toContain("gp92");
-        expect(texts(out)).not.toMatch(/ and \d+ more/);
-        expect(info).not.toHaveBeenCalled();
     });
 });
 
@@ -3539,7 +3479,7 @@ describe("checkLine", () => {
 
 describe("an item Bunpro schedules with its own FSRS", () => {
     const text =
-        "(Bunpro schedules it with FSRS now; unbridge it from its page)";
+        "not synced. Reason: Bunpro schedules it with FSRS now; unbridge it from its page.";
 
     it.each([
         ["due in Anki, not on Bunpro", { isDue: true, next: NOW + D }],
@@ -3548,7 +3488,7 @@ describe("an item Bunpro schedules with its own FSRS", () => {
         ["removed from reviews", { removed: true, next: null }],
     ])("is only reported when %s", async (_, spec) => {
         setup([{ gp: 500, fsrs: true, ...spec }]);
-        expect(texts(await t.full())).toBe(`Not synced: gp500 ${text}`);
+        expect(texts(await t.full())).toBe(`gp500: ${text}`);
         expect(world().bunpro).toEqual([]);
         expect(world().anki).toEqual([]);
     });
@@ -3558,20 +3498,20 @@ describe("an item Bunpro schedules with its own FSRS", () => {
             { gp: 501, fsrs: true, studied: 12, counts: "10/1", next: NOW },
         ]);
         answeredElsewhere(501, 2, true);
-        expect(texts(await t.full())).toBe(`Not synced: gp501 ${text}`);
+        expect(texts(await t.full())).toBe(`gp501: ${text}`);
         expect(await t.loadAnswers()).toEqual([]);
         expect(world().anki).toEqual([]);
     });
 
     it("syncs again once the flag is gone, and reports a later switch", async () => {
         setup([{ gp: 502, fsrs: true, isDue: true, next: NOW + D }]);
-        expect(texts(await t.quick())).toContain(`gp502 ${text}`);
+        expect(texts(await t.quick())).toContain(`gp502: ${text}`);
         expect(texts(await t.quick())).not.toContain("gp502");
         review(502).fsrs = false;
-        expect(texts(await t.quick())).toContain("Made 1 item due");
+        expect(texts(await t.quick())).toContain("Reason: due in Anki.");
         expect(world().gm.get("syncWarned")).toEqual([]);
         review(502).fsrs = true;
-        expect(texts(await t.quick())).toContain(`gp502 ${text}`);
+        expect(texts(await t.quick())).toContain(`gp502: ${text}`);
     });
 
     it("isn't moved if it switched between the check and the move", async () => {
@@ -3580,7 +3520,7 @@ describe("an item Bunpro schedules with its own FSRS", () => {
             review(503).fsrs = true;
         });
         expect(texts(await t.full())).toContain(
-            "gp503 (Bunpro schedules it with its own FSRS.)",
+            "gp503: not synced. Reason: Bunpro schedules it with its own FSRS.",
         );
         expect(world().bunpro).toEqual([]);
     });
@@ -3599,7 +3539,7 @@ describe("a problem of a stub a quick check doesn't look at", () => {
         items();
         world().reviews.delete(510);
         expect(texts(await t.syncDue({ full: true }))).toContain(
-            "gp510 (not found",
+            "gp510: not synced. Reason: not found",
         );
         await t.quick();
         expect(world().gm.get("syncWarned")).toEqual(["5100:removed"]);
@@ -3610,13 +3550,17 @@ describe("a problem of a stub a quick check doesn't look at", () => {
         items();
         const back = { ...review(511) };
         world().reviews.delete(511);
-        expect(texts(await t.quick())).toContain("gp511 (not found");
+        expect(texts(await t.quick())).toContain(
+            "gp511: not synced. Reason: not found",
+        );
         expect(texts(await t.quick())).not.toContain("gp511");
         world().reviews.set(511, back);
         await t.quick();
         expect(world().gm.get("syncWarned")).toEqual([]);
         world().reviews.delete(511);
-        expect(texts(await t.quick())).toContain("gp511 (not found");
+        expect(texts(await t.quick())).toContain(
+            "gp511: not synced. Reason: not found",
+        );
     });
 
     it("is dropped by a check of everything once its stub is gone", async () => {

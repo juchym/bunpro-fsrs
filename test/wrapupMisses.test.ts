@@ -1,7 +1,14 @@
 /** Misses given elsewhere that are still in wrap-up reach Anki when the review page opens. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DAY0, D, resetWorld, setup, world } from "./fakes/world";
+import {
+    DAY0,
+    D,
+    resetWorld,
+    setup,
+    world,
+    atReadAfterAnswer,
+} from "./fakes/world";
 import { load } from "./load";
 
 let t: Awaited<ReturnType<typeof load>>;
@@ -66,6 +73,12 @@ async function pageLoads(...reviews: ReturnType<typeof record>[]) {
     await t.settled();
 }
 
+/** The entry of an Again for a miss still in wrap-up. */
+const again = (gp: number) =>
+    new RegExp(
+        `^gp${gp}: Again sent to Anki → relearning, next step .*\\. Reason: Missed on another device, still in wrap-up; exact time unknown\\.$`,
+    );
+
 describe("misses given elsewhere, still in wrap-up", () => {
     it("sends one Again for each, with Bunpro's counts, and tells each", async () => {
         waiting(70, 3);
@@ -75,13 +88,11 @@ describe("misses given elsewhere, still in wrap-up", () => {
             "counts 7001 10/1",
             "counts 7001 10/1",
         ]);
-        expect(notices()).toEqual([
-            "gp70: Recovered 2 misses still in wrap-up from a review started on another device; their exact times unknown. Sent 2 answers not yet in Anki (Again, Again).",
-            // One notice for each Again, though the two read alike.
-            expect.stringMatching(/^gp70: Again → relearning/),
-            expect.stringMatching(/^gp70: Again → relearning/),
-        ]);
-        expect(world().notices.map((n) => n.kind)).toEqual(["ok", "ok", "ok"]);
+        // One entry for each Again, though the two read alike.
+        expect(notices()).toEqual(
+            Array(2).fill(expect.stringMatching(again(70))),
+        );
+        expect(world().notices.map((n) => n.kind)).toEqual(["ok", "ok"]);
         expect(await t.loadAnswers()).toEqual([]);
     });
 
@@ -92,7 +103,7 @@ describe("misses given elsewhere, still in wrap-up", () => {
         expect(await t.loadAnswers()).toMatchObject([
             { at: NOW - 3, grade: 1 },
             { at: NOW - 2, grade: 1 },
-            { at: NOW - 1, grade: 1, wrapup: { misses: 3 } },
+            { at: NOW - 1, grade: 1, source: { kind: "wrapup" } },
         ]);
     });
 
@@ -142,26 +153,20 @@ describe("misses given elsewhere, still in wrap-up", () => {
     it("tells one miss as a miss", async () => {
         waiting(73, 3);
         await pageLoads(record(73, 1));
-        expect(notices()).toEqual([
-            "gp73: Recovered 1 miss still in wrap-up from a review started on another device; its exact time unknown. Sent 1 answer not yet in Anki (Again).",
-            expect.stringMatching(/^gp73: Again → /),
-        ]);
+        expect(notices()).toEqual([expect.stringMatching(again(73))]);
     });
 
     it("warns when Anki's new date can't be read", async () => {
         waiting(74, 3);
-        world().before["cards.get"] = () => {
+        atReadAfterAnswer(() => {
             throw new Error("no such card");
-        };
+        });
         await pageLoads(record(74, 1));
         expect(world().notices).toEqual([
             {
-                kind: "ok",
-                text: "gp74: Recovered 1 miss still in wrap-up from a review started on another device; its exact time unknown. Sent 1 answer not yet in Anki (Again).",
-            },
-            {
                 kind: "error",
-                text: "gp74: Again sent to Anki, but couldn't follow it on Bunpro: AnkiError: AnkiConnect cards.get: no such card",
+                stats: expect.any(Array) as unknown,
+                text: "gp74: Again sent to Anki → ? (couldn't read the card: AnkiConnect cards.get: no such card). Reason: Missed on another device, still in wrap-up; exact time unknown.",
             },
         ]);
     });

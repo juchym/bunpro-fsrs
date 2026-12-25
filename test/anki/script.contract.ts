@@ -320,7 +320,8 @@ describe("the script on a real Anki", () => {
         expect(await answers(card)).toEqual([]);
         expect(world().notices).toContainEqual({
             kind: "warn",
-            text: `${item.title}: the stub is suspended in Anki, so Good wasn't sent. Unsuspend or unbury it to keep it in step.`,
+            stats: expect.any(Array) as unknown,
+            text: `${item.title}: Good not sent to Anki. Reason: its card is suspended; unsuspend it to keep it in step.`,
         });
         await script.t.full();
         expect(await answers(card)).toEqual([]);
@@ -399,7 +400,8 @@ describe("the script on a real Anki", () => {
         expect(left).toHaveLength(2);
         expect(left).not.toContain(gone.noteId);
 
-        await stubs.deleteAllStubs(link);
+        const rest = await stubs.bridgedItems(link);
+        await stubs.deleteStubs([...rest.values()]);
         expect(
             await anki.call("findCards", { query: `did:${link.deckId}` }),
         ).toEqual([]);

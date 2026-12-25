@@ -2,13 +2,7 @@
  * Detecting events (events.ts) for one stub: pure, no requests. Syncing
  * reads both sides, asks this what happened, and has handle.ts carry it out.
  */
-import {
-    type AnkiDay,
-    type BridgeCounts,
-    countsOf,
-    dayStarts,
-    type Stub,
-} from "@/anki/stubs";
+import { type BridgeCounts, countsOf, type Stub } from "@/anki/stubs";
 import type { ReviewState } from "@/bunpro/items";
 import { stageForInterval, type StageRule } from "@/bunpro/stages";
 
@@ -23,7 +17,6 @@ export interface DetectInput {
         | "counts"
         | "newer"
         | "cardType"
-        | "due"
         | "interval"
     >;
     /** Null if Bunpro has no record of the item. */
@@ -38,21 +31,10 @@ export interface DetectInput {
     modifier: number;
     /** Which side of Anki's interval the parking stage errs on. */
     stageRule: StageRule;
-    /** Anki's day; null in a quick check, or if it couldn't be read. */
-    today: AnkiDay | null;
 }
 
 /** What to do with the stub, in order. */
 export type Plan = Problem | { kind: "steps"; steps: Step[] };
-
-/**
- * When Anki next wants a review card: the start of its due day (suspended or
- * buried too, which keep it). Null if Anki's day is unknown.
- */
-const wantedAt = (
-    stub: Pick<Stub, "due">,
-    today: AnkiDay | null,
-): number | null => today && dayStarts(today, stub.due);
 
 /** What the checks share: the input, and what's worked out from it once. */
 interface Context {
@@ -65,8 +47,6 @@ interface Context {
     /** The counts the stub recorded; null if none, or for a replaced review. */
     known: BridgeCounts | null;
     countsDiffer: boolean;
-    /** When Anki wants the stub; null if unknown. */
-    wanted: number | null;
     /** Bunpro's release time has come (`next_review <= now`). */
     dueOnBunpro: boolean;
     /** The stage invariant 6 wants (see stageForInterval). */
@@ -79,7 +59,7 @@ function newerProblem(stub: DetectInput["stub"]): Problem | null {
         ? {
               kind: "problem",
               key: `${stub.reviewId}:newer`,
-              text: `${stub.name} (its bridge state was written by a newer version of this script: update the script)`,
+              reason: "its stub was written by a newer version of this script; update the script",
           }
         : null;
 }
@@ -89,7 +69,7 @@ function notFoundProblem(stub: DetectInput["stub"]): Problem {
     return {
         kind: "problem",
         key: `${stub.reviewId}:removed`,
-        text: `${stub.name} (not found on Bunpro; unbridge it from its page)`,
+        reason: "not found on Bunpro; unbridge it from its page",
     };
 }
 
@@ -106,13 +86,13 @@ export function fsrsProblem(
         ? {
               kind: "problem",
               key: `${stub.reviewId}:fsrs`,
-              text: `${stub.name} (Bunpro schedules it with FSRS now; unbridge it from its page)`,
+              reason: "Bunpro schedules it with FSRS now; unbridge it from its page",
           }
         : null;
 }
 
 function contextOf(input: DetectInput, review: ReviewState): Context {
-    const { stub, now, today } = input;
+    const { stub, now } = input;
     const counts = countsOf(review);
     // Same item, new review id: the old review's counts don't apply to it.
     const known = review.id !== stub.reviewId ? null : stub.counts;
@@ -127,7 +107,6 @@ function contextOf(input: DetectInput, review: ReviewState): Context {
         known,
         countsDiffer:
             known?.studied !== counts.studied || known.misses !== counts.misses,
-        wanted: wantedAt(stub, today),
         dueOnBunpro: next !== null && next <= now,
         parkStage: stageForInterval(
             stub.interval,
@@ -200,7 +179,7 @@ function newInAnki({ stub, review, hasHistory }: Context): Step[] | null {
             {
                 kind: "problem",
                 key: `${review.id}:unscheduled`,
-                text: `${stub.name} (its stub was never scheduled in Anki; unbridge it and bridge it again)`,
+                reason: "its stub was never scheduled in Anki; unbridge it and bridge it again",
             },
         ];
     return [{ kind: "ankiNew", review }];
@@ -245,11 +224,10 @@ const settled = ({ stub, dueInAnki }: Context): boolean =>
  * Master item that Master+ brought back: raising it to Master again restarts
  * its date.
  */
-const parkStep = ({ review, wanted, parkStage }: Context): Step => ({
+const parkStep = ({ review, parkStage }: Context): Step => ({
     kind: "park",
     review,
     stage: parkStage,
-    wanted,
 });
 
 /**
@@ -285,10 +263,8 @@ function removedFromReviews(input: DetectInput, review: ReviewState): Plan {
     if (input.stub.cardType === 0)
         return { kind: "steps", steps: [{ kind: "inStep" }] };
     const ctx = contextOf(input, review);
-    const park = settled(ctx)
-        ? { stage: ctx.parkStage, wanted: ctx.wanted }
-        : null;
-    return { kind: "steps", steps: [{ kind: "addBack", park }] };
+    const park = settled(ctx) ? { stage: ctx.parkStage } : null;
+    return { kind: "steps", steps: [{ kind: "addBack", review, park }] };
 }
 
 export function detect(input: DetectInput): Plan {

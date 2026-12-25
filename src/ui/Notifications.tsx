@@ -3,13 +3,15 @@ import { useEffect, useState } from "preact/hooks";
 
 import { recover } from "@/bridge/recover";
 import {
+    clearNotifications,
+    loadNotifications,
     type LogEntry,
     markNotificationsRead,
-    notificationLog,
-    onNotificationsChanged,
 } from "@/storage";
+import { when } from "@/util";
 
 import { CircleAlert, CircleCheck, CircleX } from "./icons";
+import { followLog } from "./kit";
 
 /** Each kind's name and icon, as the status indicator's. */
 const KINDS = {
@@ -17,17 +19,6 @@ const KINDS = {
     warn: ["Warning", CircleAlert],
     error: ["Error", CircleX],
 } as const;
-
-/** The date and time, two digits each, so that all are equally long. */
-function when(at: number): string {
-    return new Date(at).toLocaleString(undefined, {
-        day: "2-digit",
-        month: "2-digit",
-        year: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-    });
-}
 
 /** Sends the answers an entry says were ignored; what happens is logged. */
 function Recover({ id }: { id: number }) {
@@ -59,31 +50,37 @@ function Entry({ entry }: { entry: LogEntry }) {
 
 /** The log; what is shown on a visible page counts as read. */
 export function Notifications() {
-    const [entries, setEntries] = useState(notificationLog.load);
+    // null until the first read is done.
+    const [entries, setEntries] = useState<LogEntry[] | "unreadable" | null>(
+        null,
+    );
     useEffect(() => {
-        const refresh = () => {
+        const { refresh, stop } = followLog(loadNotifications, (found) => {
+            const newest = found?.[0];
             // Left open in a background tab, it isn't seen.
-            if (document.visibilityState === "visible") markNotificationsRead();
-            setEntries(notificationLog.load());
-        };
-        const stop = onNotificationsChanged(refresh);
+            if (newest && document.visibilityState === "visible")
+                markNotificationsRead(newest.id);
+            setEntries(found ?? "unreadable");
+        });
         document.addEventListener("visibilitychange", refresh);
-        refresh();
         return () => {
             stop();
             document.removeEventListener("visibilitychange", refresh);
         };
     }, []);
 
+    if (entries === null) return null;
+    if (entries === "unreadable")
+        return <p>Can't read the Log in this browser's storage.</p>;
     if (entries.length === 0) return <p>Nothing logged yet.</p>;
     return (
         <>
             <ul class="notifications">
-                {[...entries].reverse().map((entry) => (
+                {entries.map((entry) => (
                     <Entry key={entry.id} entry={entry} />
                 ))}
             </ul>
-            <button onClick={() => notificationLog.save([])}>Clear</button>
+            <button onClick={() => void clearNotifications()}>Clear</button>
         </>
     );
 }

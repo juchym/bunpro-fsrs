@@ -339,7 +339,9 @@ describe("an item to bridge", () => {
 describe("a failure after the page was left", () => {
     const failed = (text: string) =>
         viWaitFor(() =>
-            expect(world().notices).toEqual([{ kind: "error", text }]),
+            expect(world().notices).toEqual([
+                { kind: "error", text, stats: expect.any(Array) as unknown },
+            ]),
         );
 
     it("to bridge goes to the Log", async () => {
@@ -354,7 +356,7 @@ describe("a failure after the page was left", () => {
         cleanup();
         held.release();
         await failed(
-            "gp1: couldn't bridge it: Couldn't create the stub: Anki didn't add the note.",
+            "gp1: not bridged. Reason: Couldn't create the stub: Anki didn't add the note.",
         );
     });
 
@@ -371,7 +373,7 @@ describe("a failure after the page was left", () => {
         cleanup();
         held.release();
         await failed(
-            "gp1: couldn't unbridge it: AnkiConnect deleteNotes: busy",
+            "gp1: not unbridged. Reason: AnkiConnect deleteNotes: busy.",
         );
     });
 });

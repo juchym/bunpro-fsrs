@@ -1,6 +1,7 @@
 /**
  * Script settings in Tampermonkey's storage (the waiting answers, send and
- * in-flight markers are in IndexedDB: queueDb.ts). Anki stays the source of truth.
+ * in-flight markers are in IndexedDB: queueDb.ts; the Log too: logDb.ts). Anki
+ * stays the source of truth.
  */
 import * as z from "@/schema";
 import {
@@ -14,6 +15,7 @@ import {
 import type { ReviewState } from "@/bunpro/items";
 import { REVIEWABLE_TYPES } from "@/bunpro/reviews";
 import type { StageRule } from "@/bunpro/stages";
+import { logDatabase } from "@/logDb";
 import {
     allEntries,
     clearStore,
@@ -22,6 +24,7 @@ import {
     putAndDelete,
     putEntry,
 } from "@/queueDb";
+import { messageOf } from "@/util";
 
 /** The stored value under `key` if it matches `schema`, else `fallback`. */
 function load<S extends z.ZodMiniType, F>(
@@ -169,11 +172,25 @@ const StoredAnswerSchema = z.object({
      */
     fromLesson: z.optional(z.boolean()),
     /**
-     * For the last answer of a group found by syncing: how many Bunpro
-     * reviews it stands for, how many of those came from its history, and
-     * how many weren't queued as their Experiments switch is off (if any).
-     * `sources` tells it by where each came from (lacking in answers stored
-     * before it was added).
+     * Which way of recovering answers given elsewhere made this one (none: it
+     * was given in this browser, or 1.0.x stored it). `older`: the reviews the
+     * one answer stands for, and how many of them were misses.
+     */
+    source: z.optional(
+        z.union([
+            z.object({ kind: z.enum(["lastSession", "last24h", "wrapup"]) }),
+            z.object({
+                kind: z.enum(["older"]),
+                reviews: z.number(),
+                missed: z.optional(z.number()),
+            }),
+        ]),
+    ),
+    /** Sent with the Log's Recover button. */
+    recovered: z.optional(z.boolean()),
+    /**
+     * Only 1.0.x wrote it, on the last answer of a group found by syncing:
+     * what its `sources` left out is still told when that answer is sent.
      */
     found: z.optional(
         z.object({
@@ -189,11 +206,6 @@ const StoredAnswerSchema = z.object({
             ),
         }),
     ),
-    /**
-     * For the last of the misses given elsewhere that the review page's
-     * quiz_index showed still in wrap-up: how many Agains they are.
-     */
-    wrapup: z.optional(z.object({ misses: z.number() })),
 });
 /** An answer not yet taken by Anki (see forwardAnswer). */
 export type StoredAnswer = Omit<
@@ -582,6 +594,69 @@ const RecoverSchema = z.union([
 ]);
 export type Recover = z.infer<typeof RecoverSchema>;
 
+/** A change the script made to an item on Bunpro; a state is null if not known. */
+export interface Change {
+    item: ReviewState["item"];
+    reviewId: number;
+    before: ReviewState | null;
+    after: ReviewState | null;
+}
+
+/** An Anki card's numbers. */
+const CardStatsSchema = z.object({
+    cardId: z.number(),
+    /** "new", "learning", "review" or "relearning". */
+    type: z.string(),
+    /** Anki's queue number; null if not read. */
+    queue: z.nullable(z.number()),
+    /** Days. */
+    interval: z.number(),
+    /** Permille. */
+    ease: z.number(),
+    reps: z.number(),
+    lapses: z.number(),
+    /**
+     * When Anki next wants it (ms): the start of its due day, or a
+     * (re)learning step's time. Null if new or not known.
+     */
+    due: z.nullable(z.number()),
+    /** FSRS's memory state; null if not read or the card has none. */
+    memory: z.nullable(
+        z.object({ stability: z.number(), difficulty: z.number() }),
+    ),
+});
+export type CardStats = z.infer<typeof CardStatsSchema>;
+
+/**
+ * One side of an event: `after` is absent if the event didn't change it, null
+ * if it did but the result isn't known.
+ */
+export interface Side<T> {
+    before: T | null;
+    after?: T | null;
+}
+
+const sideOf = <T>(schema: z.ZodMiniType<T>) =>
+    z.object({
+        before: z.nullable(schema),
+        after: z.optional(z.nullable(schema)),
+    });
+
+/** Bunpro's state of an item's review and Anki's of its card, around an event. */
+export interface ItemStats {
+    item: ReviewState["item"];
+    reviewId: number;
+    review: Side<ReviewState>;
+    card: Side<CardStats>;
+}
+
+const ItemStatsSchema = z.object({
+    item: z.object({ type: z.enum(REVIEWABLE_TYPES), id: z.number() }),
+    reviewId: z.number(),
+    review: sideOf(ReviewStateSchema),
+    card: sideOf(CardStatsSchema),
+});
+
 const LogEntrySchema = z.object({
     id: z.number(),
     /** ms since epoch. */
@@ -589,76 +664,136 @@ const LogEntrySchema = z.object({
     kind: z.enum(["ok", "warn", "error"]),
     text: z.string(),
     recover: z.optional(RecoverSchema),
+    /**
+     * One for an item's entry, one per item for a deck's (none up to 1.0.x).
+     */
+    stats: z.optional(z.array(ItemStatsSchema)),
 });
 export type LogEntry = z.infer<typeof LogEntrySchema>;
 
-const LOG_KEY = "notifications";
+/**
+ * Script versions up to 1.0.1 kept the Log as one list in Tampermonkey's
+ * storage under this key.
+ */
+const OLD_LOG_KEY = "notifications";
 /** The id of the last entry seen in the Log tab. */
 const LOG_READ_KEY = "notificationsReadTo";
-const LOG_KEPT = 200;
+/** Saved anew after each write to the Log, which tells every tab. */
+const LOG_CHANGED_KEY = "logChanged";
+const LOG_KEPT = 10_000;
+const LOG_SHOWN = 200;
 
-/** The script's messages, newest last. */
-export const notificationLog = stored<LogEntry[]>(
-    LOG_KEY,
-    z.array(LogEntrySchema),
-    [],
-);
 const logReadTo = stored(LOG_READ_KEY, z.number(), 0);
 
+/** The entries among `raw` that can be read. */
+const readEntries = (raw: readonly unknown[]): LogEntry[] =>
+    raw.flatMap((entry) => {
+        const parsed = LogEntrySchema.safeParse(entry);
+        return parsed.success ? [parsed.data] : [];
+    });
+
+/** The old list, which the new database takes over. */
+function oldLog() {
+    const list = GM_getValue<unknown>(OLD_LOG_KEY, null);
+    const entries = readEntries(Array.isArray(list) ? list : []);
+    return {
+        entries,
+        written: () => {
+            const last = Math.max(0, ...entries.map((entry) => entry.id));
+            // After a Clear the mark is above every entry: the next ones,
+            // numbered from here, must count as unread.
+            if (logReadTo.load() > last) logReadTo.save(last);
+            GM_deleteValue(OLD_LOG_KEY);
+        },
+    };
+}
+
+const log = logDatabase(oldLog);
+
+const logChanged = (): void => GM_setValue(LOG_CHANGED_KEY, Math.random());
+
+let logFailureTold = false;
+
+/** A write to the Log failed: told once a page load, and never to the caller. */
+function logFailed(error: unknown): void {
+    if (logFailureTold) return;
+    logFailureTold = true;
+    console.warn(
+        `[bunpro-fsrs] Can't keep the Log in this browser's storage (IndexedDB): ${messageOf(error)}`,
+    );
+}
+
+/** What an entry can carry besides its text. */
+export interface LogExtra {
+    /** Gives the entry a Recover button. */
+    recover?: Recover | undefined;
+    stats?: ItemStats[] | undefined;
+}
+
+/** Adds an entry without making the caller wait; entries keep the order of the calls. */
 export function addNotification(
     kind: LogEntry["kind"],
     text: string,
-    recover?: Recover,
+    { recover, stats }: LogExtra = {},
 ): void {
-    const entries = notificationLog.load();
-    // Above what was read, even after a Clear: else the entry would count as read.
-    const id = Math.max(entries.at(-1)?.id ?? 0, logReadTo.load()) + 1;
     const entry = {
-        id,
         at: Date.now(),
         kind,
         text,
         ...(recover ? { recover } : {}),
+        ...(stats?.length ? { stats } : {}),
     };
-    notificationLog.save([...entries, entry].slice(-LOG_KEPT));
+    void log.add(entry, LOG_KEPT).then(logChanged, logFailed);
 }
+
+/** The newest entries, newest first. */
+export const loadNotifications = async (): Promise<LogEntry[]> =>
+    readEntries(await log.newest(LOG_SHOWN));
+
+export const clearNotifications = (): Promise<void> =>
+    log.clear().then(logChanged, logFailed);
 
 /** What the Recover button of the log entry `id` needs, if it still has one. */
-export const loadRecover = (id: number): Recover | undefined =>
-    notificationLog.load().find((entry) => entry.id === id)?.recover;
+export const loadRecover = (id: number): Promise<Recover | undefined> =>
+    log.get(id).then(
+        (entry) => readEntries([entry])[0]?.recover,
+        (error: unknown) => {
+            logFailed(error);
+            return undefined;
+        },
+    );
 
-/**
- * Takes the Recover button off a log entry. Read, changed and saved in one go,
- * so entries added meanwhile (by a sync or another tab) stay.
- */
-export function removeRecover(id: number): void {
-    notificationLog.save(
-        notificationLog.load().map((entry) => {
-            if (entry.id !== id) return entry;
+/** Takes the Recover button off a log entry, in one transaction. */
+export const removeRecover = (id: number): Promise<void> =>
+    log
+        .change(id, (raw) => {
+            const [entry] = readEntries([raw]);
+            if (!entry) return null;
             const { recover: _, ...rest } = entry;
             return rest;
-        }),
-    );
-}
+        })
+        .then(logChanged, logFailed);
 
 /** How many errors and warnings haven't been seen yet; "ok" ones never count. */
-export function unreadCounts(): { errors: number; warnings: number } {
-    const readTo = logReadTo.load();
-    const unread = notificationLog.load().filter((entry) => entry.id > readTo);
-    return {
-        errors: unread.filter((entry) => entry.kind === "error").length,
-        warnings: unread.filter((entry) => entry.kind === "warn").length,
-    };
+export async function unreadCounts(): Promise<{
+    errors: number;
+    warnings: number;
+}> {
+    const [errors = 0, warnings = 0] = await log.countAbove(logReadTo.load(), [
+        "error",
+        "warn",
+    ]);
+    return { errors, warnings };
 }
 
-export function markNotificationsRead(): void {
-    const last = notificationLog.load().at(-1)?.id ?? 0;
+/** Marks the entries up to `id` as seen. */
+export function markNotificationsRead(id: number): void {
     // Saved only when it moves: a save calls the listeners, which may call this.
-    if (last > logReadTo.load()) logReadTo.save(last);
+    if (id > logReadTo.load()) logReadTo.save(id);
 }
 
 export const onNotificationsChanged = (onChange: () => void) =>
-    onSaved([LOG_KEY, LOG_READ_KEY], onChange);
+    onSaved([LOG_CHANGED_KEY, LOG_READ_KEY], onChange);
 
 /** Where the status indicator was dropped: offsets from a window corner's edges. */
 const IndicatorPositionSchema = z.object({

@@ -41,7 +41,8 @@ Log_, which marks them read, and go to the browser console too.
 
 _In Anki ✓_ on an item page shows both schedules side by side and has _Unbridge…_,
 which deletes the stub and hands the item back to Bunpro's own schedule. Deck pages can
-unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether.
+unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether
+(the stubs stay in Anki).
 
 ### The rules
 

@@ -157,6 +157,20 @@ function readRecord(record: z.infer<typeof ReviewRecord>): ReviewState | null {
     };
 }
 
+/**
+ * The review `reviewId` in a reply to a change, removed from reviews or not;
+ * null if the reply isn't shaped like hydrate's or lacks it.
+ */
+export function reviewInReply(
+    reply: unknown,
+    reviewId: number,
+): ReviewState | null {
+    const parsed = HydrateResponse.safeParse(reply);
+    if (!parsed.success) return null;
+    const record = parsed.data.data.find((r) => Number(r.id) === reviewId);
+    return record ? readRecord(record) : null;
+}
+
 /** The user's review of an item, or null if it isn't in their reviews. */
 export async function fetchReview(item: Item): Promise<ReviewState | null> {
     return (await fetchReviewsFor([item])).at(0) ?? null;

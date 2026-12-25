@@ -620,3 +620,186 @@ describe("what syncing remembers", () => {
         ]);
     });
 });
+
+describe("the Log", () => {
+    const entry = (id: number, kind = "warn") => ({
+        id,
+        at: id,
+        kind,
+        text: `t${id}`,
+    });
+    const range = (from: number, to: number) =>
+        Array.from({ length: to - from + 1 }, (_, i) => entry(from + i));
+    /** A new page: the modules afresh. */
+    const otherTab = () => {
+        vi.resetModules();
+        return import("@/storage");
+    };
+    const ids = async (from = st) =>
+        (await from.loadNotifications()).map((e) => e.id);
+    /** The Log's database itself. */
+    const logDb = () =>
+        new Promise<IDBDatabase>((done) => {
+            const request = indexedDB.open("bunpro-fsrs-log");
+            request.onsuccess = () => done(request.result);
+        });
+
+    it("takes over the old list, once", async () => {
+        const old = range(5, 204);
+        world().gm.set("notifications", old);
+        world().gm.set("notificationsReadTo", 200);
+
+        expect(await st.loadNotifications()).toEqual([...old].reverse());
+        expect(world().gm.has("notifications")).toBe(false);
+        expect(await st.unreadCounts()).toEqual({ errors: 0, warnings: 4 });
+        st.addNotification("error", "Next");
+        expect((await ids())[0]).toBe(205);
+
+        // An older script in another tab writes it again: not taken over.
+        world().gm.set("notifications", [entry(900)]);
+        expect((await ids(await otherTab()))[0]).toBe(205);
+        expect(world().gm.has("notifications")).toBe(true);
+    });
+
+    it.each([
+        ["the old list", range(1, 3), 3],
+        ["an empty one (after a Clear)", [], 0],
+        ["nothing stored", undefined, 0],
+    ])(
+        "counts the next entry as unread with the mark above %s",
+        async (_, old, mark) => {
+            if (old) world().gm.set("notifications", old);
+            world().gm.set("notificationsReadTo", 50);
+
+            expect(await st.unreadCounts()).toEqual({
+                errors: 0,
+                warnings: 0,
+            });
+            expect(world().gm.get("notificationsReadTo")).toBe(mark);
+            st.addNotification("warn", "New");
+            expect(await ids()).toContain(mark + 1);
+            expect(await st.unreadCounts()).toEqual({
+                errors: 0,
+                warnings: 1,
+            });
+        },
+    );
+
+    it("skips what it can't read of the old list", async () => {
+        world().gm.set("notifications", [
+            entry(1),
+            { id: 2, kind: "loud" },
+            "junk",
+            entry(3),
+        ]);
+        expect(await ids()).toEqual([3, 1]);
+    });
+
+    it("skips a stored entry it can't read, and leaves it", async () => {
+        st.addNotification("warn", "Fine");
+        await ids();
+        const db = await logDb();
+        db.transaction("entries", "readwrite")
+            .objectStore("entries")
+            .put({ id: 2, kind: "loud" });
+        db.close();
+
+        expect(await ids()).toEqual([1]);
+        await st.removeRecover(2);
+        await st.removeRecover(99);
+        expect(await st.loadRecover(2)).toBeUndefined();
+        expect(await ids()).toEqual([1]);
+    });
+
+    it("keeps the old list until the new database is written", async () => {
+        world().gm.set("notifications", [entry(1)]);
+        world().gm.set("notificationsReadTo", 1);
+        // The same entry added twice: refused, which aborts the upgrade.
+        vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
+            this: IDBObjectStore,
+            value: unknown,
+        ) {
+            this.add(value);
+            return this.add(value);
+        });
+        await expect(st.loadNotifications()).rejects.toThrow();
+        expect(world().gm.has("notifications")).toBe(true);
+        vi.restoreAllMocks();
+        expect(await ids()).toEqual([1]);
+        expect(world().gm.has("notifications")).toBe(false);
+    });
+
+    it("keeps the newest 10,000", async () => {
+        world().gm.set("notifications", range(1, 10_000));
+        for (const text of ["a", "b", "c"]) st.addNotification("ok", text);
+        expect((await ids())[0]).toBe(10_003);
+
+        const db = await logDb();
+        const objects = db.transaction("entries").objectStore("entries");
+        const count = objects.count();
+        const first = objects.getKey(IDBKeyRange.lowerBound(0));
+        await new Promise((done) => (objects.transaction.oncomplete = done));
+        db.close();
+        expect([count.result, first.result]).toEqual([10_000, 4]);
+    });
+
+    it("is shared by two tabs, each entry with its own id", async () => {
+        const other = await otherTab();
+        st.addNotification("warn", "Mine");
+        other.addNotification("error", "Theirs");
+        st.addNotification("ok", "Mine again");
+
+        const seen = await other.loadNotifications();
+        expect(seen.map((e) => e.id)).toEqual([3, 2, 1]);
+        expect(await st.loadNotifications()).toEqual(seen);
+    });
+
+    it("tells every tab after each write", async () => {
+        const changed = vi.fn();
+        st.onNotificationsChanged(changed);
+        st.addNotification("warn", "One");
+        await ids();
+        expect(changed).toHaveBeenCalledTimes(1);
+        await st.removeRecover(1);
+        expect(changed).toHaveBeenCalledTimes(2);
+        await st.clearNotifications();
+        expect(changed).toHaveBeenCalledTimes(3);
+        expect(await ids()).toEqual([]);
+    });
+
+    it("is opened again after the browser closed it", async () => {
+        const opening = vi.spyOn(indexedDB, "open");
+        st.addNotification("warn", "Before");
+        await ids();
+        const request = opening.mock.results[0];
+        if (request?.type !== "return") throw new Error("not opened");
+        // As the browser does it: fake-indexeddb's forceCloseDatabase is
+        // typed to take no connection.
+        const db: IDBDatabase = request.value.result;
+        db.close();
+        db.onclose?.(new Event("close"));
+
+        st.addNotification("warn", "After");
+        expect(await ids()).toEqual([2, 1]);
+    });
+
+    it("warns once, and never fails the caller, without IndexedDB", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        withoutIndexedDb();
+
+        expect(() => st.addNotification("warn", "One")).not.toThrow();
+        st.addNotification("warn", "Two");
+        await st.clearNotifications();
+        await st.removeRecover(1);
+        expect(await st.loadRecover(1)).toBeUndefined();
+        await expect(st.loadNotifications()).rejects.toThrow();
+        await expect(st.unreadCounts()).rejects.toThrow();
+        expect(warn.mock.calls).toEqual([
+            [
+                expect.stringMatching(
+                    /^\[bunpro-fsrs\] Can't keep the Log in this browser's storage \(IndexedDB\): /,
+                ),
+            ],
+        ]);
+    });
+});

@@ -322,7 +322,11 @@ describe("unbridging a deck", () => {
 
 describe("results after the page was left", () => {
     const logged = (kind: string, text: string) =>
-        viWaitFor(() => expect(world().notices).toEqual([{ kind, text }]));
+        viWaitFor(() =>
+            expect(world().notices).toEqual([
+                { kind, text, stats: expect.any(Array) as unknown },
+            ]),
+        );
 
     it("of bridging go to the Log", async () => {
         await show();
@@ -333,7 +337,7 @@ describe("results after the page was left", () => {
         await held.asked;
         cleanup();
         held.release();
-        await logged("ok", "JLPT N5: Bridged 2 items.");
+        await logged("ok", "JLPT N5: bridged 2 items.");
     });
 
     it("of a failed unbridge go to the Log", async () => {
@@ -350,7 +354,7 @@ describe("results after the page was left", () => {
         held.release();
         await logged(
             "error",
-            "JLPT N5: couldn't unbridge it: AnkiConnect deleteNotes: busy",
+            "JLPT N5: not unbridged. Reason: AnkiConnect deleteNotes: busy.",
         );
     });
 });

@@ -70,8 +70,10 @@
 import { anki } from "@/anki/connect";
 import { STATE_FIELD, UPGRADE_HINT } from "@/anki/stub";
 import {
-    ankiDay,
+    type AnkiDay,
+    ankiDayOrNull,
     cardsWithReviews,
+    cardStatsOf,
     readStubs,
     reviewRows,
     type Stub,
@@ -83,16 +85,22 @@ import {
 } from "@/bunpro/account";
 import { BunproChangedError, BunproSignedOutError } from "@/bunpro/api";
 import { fetchHistory, type HistoryEntry } from "@/bunpro/history";
-import { fetchRecordsFor, type ItemRef, itemKey } from "@/bunpro/items";
+import {
+    fetchRecordsFor,
+    type ItemRef,
+    itemKey,
+    type ReviewState,
+} from "@/bunpro/items";
 import {
     type AnkiLink,
+    type Change,
     lastFullSyncAt,
     lastSyncRunAt,
     loadLink,
     onLinkChanged,
     loadAnswers,
     loadExperiments,
-    type Recover,
+    type LogExtra,
     reportedProblems,
     stageRule,
     syncFailure,
@@ -104,7 +112,18 @@ import { refreshDueCounts } from "@/bunpro/answers";
 
 import { checkLine, type CheckFacts } from "./checkLine";
 import { detect } from "./detect";
-import type { Problem } from "./events";
+import {
+    failureEntry,
+    moveEntry,
+    type Moved,
+    moveStats,
+    type Notice,
+    noticeReport,
+    notSyncedEntry,
+    stubStats,
+    type SyncReport,
+    type Why,
+} from "./entries";
 import { afterAnswers, flushPending } from "./forward";
 import {
     handleAddBack,
@@ -115,13 +134,12 @@ import {
     handleReplaced,
     handleReset,
     handleFoundAnswers,
-    type Notice,
 } from "./handle";
 import { isInflight } from "./inflight";
 import { watchQueue } from "./queueWatch";
 import { recoverSending } from "./sending";
 import { forgetIgnored, ignoreUnheard, queueUnheard } from "./wrapupMisses";
-import { listed, messageOf, plural } from "@/util";
+import { messageOf } from "@/util";
 
 const NO_FIELD = "noCountsField";
 /** Quick checks, in every open Bunpro tab. */
@@ -131,15 +149,10 @@ const FULL_EVERY_MS = 60 * 60 * 1000;
 /** This tab's sync in progress, if any. */
 let current: Promise<void> | null = null;
 
-export interface SyncReport {
-    kind: "ok" | "warn" | "error";
-    text: string;
-}
-
 type Report = (
     kind: SyncReport["kind"],
     text: string,
-    recover?: Recover,
+    extra?: LogExtra & { about?: SyncReport["about"] },
 ) => void;
 
 /** Calls of syncDue in progress, from the moment each is made. */
@@ -211,9 +224,9 @@ async function syncOnce(
     facts: CheckFacts,
 ): Promise<SyncReport[]> {
     const reports: SyncReport[] = [];
-    const report: Report = (kind, text, recover) => {
-        reports.push({ kind, text });
-        notify(kind, text, recover);
+    const report: Report = (kind, text, { about, ...extra } = {}) => {
+        reports.push({ kind, text, ...(about ? { about } : {}) });
+        notify(kind, text, extra);
     };
     const link = loadLink();
     if (!link) {
@@ -246,7 +259,10 @@ async function syncOnce(
         facts.ended = "paused, account mismatch";
         return reports;
     }
-    const run = afterAnswers(() => sync(link, options, report, facts));
+    // For the Log's numbers: asked once a run, and only if an entry needs it.
+    let day: Promise<AnkiDay | null> | null = null;
+    const today = () => (day ??= ankiDayOrNull());
+    const run = afterAnswers(() => sync(link, options, report, today, facts));
     const mine = run.then(
         () => undefined,
         () => undefined,
@@ -323,6 +339,7 @@ async function sync(
         recheck?: boolean;
     },
     report: Report,
+    today: () => Promise<AnkiDay | null>,
     /** Filled for the debug line; a nested check has none of its own. */
     facts: Partial<CheckFacts> = {},
 ): Promise<void> {
@@ -339,7 +356,7 @@ async function sync(
     facts.kind = only ? `only ${only.length}` : full ? "full" : "quick";
     if (!full)
         facts.queue = await watchQueue(link, now, (only) =>
-            sync(link, { ...options, only }, report),
+            sync(link, { ...options, only }, report, today),
         );
     const counted = full && only === undefined;
     const noteType = `mid:${link.noteTypeId}`;
@@ -379,12 +396,7 @@ async function sync(
     const stubs = all.filter(
         (stub): stub is Stub & { item: ItemRef } => stub.item !== null,
     );
-    // Only parking (full checks) names the day Anki wants an item; without
-    // Anki's day, the notice leaves it out.
-    const [reviews, today] = await Promise.all([
-        fetchRecordsFor(stubs.map((stub) => stub.item)),
-        full ? ankiDay().catch(() => null) : null,
-    ]);
+    const reviews = await fetchRecordsFor(stubs.map((stub) => stub.item));
     // Only a full check re-parks (rules 5 and 6), which needs the modifiers.
     // If Bunpro can't give them the check fails, as when it can't give the
     // reviews: a stage worked out with a wrong modifier would be worse.
@@ -418,13 +430,13 @@ async function sync(
             return [];
         }));
 
-    const made: string[] = [];
-    const moved: string[] = [];
-    const removed: string[] = [];
-    const added: { name: string; where: string }[] = [];
-    const problems: Problem[] = [];
+    // Automatic runs report each problem once; a manual run lists them all.
+    const warned = new Set(reportedProblems.load());
+    const problems: string[] = [];
     const resetOnBunpro: number[] = [];
     let inStep = 0;
+    /** The items this check changed on Bunpro. */
+    const changed = new Set<string>();
     /**
      * Whether this check has anything to tell: a report, or answers it queued,
      * which forward.ts tells as it sends them.
@@ -436,18 +448,55 @@ async function sync(
     };
     /** The review IDs this check speaks for: those asked about and those of the stubs it looks at. */
     const looked = new Set(only);
-    const tell = (notice: Notice) =>
-        say(notice.level, notice.text, notice.recover);
+    const tell = async (
+        stub: Stub,
+        review: ReviewState | null,
+        notice: Notice,
+    ) => {
+        const { kind, text, ...extra } = noticeReport(stub.name, notice);
+        const stats = stubStats(stub, { before: review }, await today());
+        say(kind, text, { ...extra, stats });
+    };
+    const moved = (stub: Stub) => async (change: Moved, why: Why) => {
+        const { name } = stub;
+        changed.add(name);
+        const card = cardStatsOf(stub, await today());
+        say("ok", moveEntry(name, change, why), {
+            stats: moveStats(change, card),
+            about: { name, changed: true },
+        });
+    };
+    // A step that threw is an error; the other problems are states Anki or
+    // Bunpro is in, which the script leaves. A move made halfway changed
+    // something, so it's always told.
+    const problem = async (
+        stub: Stub,
+        review: ReviewState | null,
+        key: string,
+        { text, change }: { text: string; change?: Change },
+    ) => {
+        const { name } = stub;
+        problems.push(key);
+        if (change) changed.add(name);
+        else if (!manual && warned.has(key)) return;
+        const day = await today();
+        say(key.endsWith(":error") ? "error" : "warn", text, {
+            stats: change
+                ? moveStats(change, cardStatsOf(stub, day))
+                : stubStats(stub, { before: review }, day),
+            about: { name, changed: false },
+        });
+    };
     for (const stub of stubs) {
         if (await waiting(stub)) continue;
         looked.add(stub.reviewId);
-        const { item } = stub;
+        const { item, name } = stub;
+        const found = byItem.get(itemKey(item));
+        const review = found?.review ?? null;
         // One item failing (a Bunpro or Anki request) doesn't stop the others.
         try {
             // First, so detect sees the counts of a send that was cut short.
             await recoverSending(stub);
-            const found = byItem.get(itemKey(item));
-            const review = found?.review ?? null;
             // Out of its wrap-up: a later one is told again.
             if (review?.pendingMisses === 0) forgetIgnored(review.id);
 
@@ -461,16 +510,20 @@ async function sync(
                 // A quick check only looks at stubs due or new in Anki: no parking.
                 modifier: modifiers.get(item.type) ?? 1,
                 stageRule: stageRule.load(),
-                today,
             });
             if (plan.kind === "problem") {
-                problems.push(plan);
+                const text = notSyncedEntry(name, plan.reason);
+                await problem(stub, review, plan.key, { text });
                 continue;
             }
             for (const step of plan.steps) {
                 switch (step.kind) {
                     case "reviewReplaced":
-                        tell(await handleReplaced(stub, step));
+                        await tell(
+                            stub,
+                            review,
+                            await handleReplaced(stub, step),
+                        );
                         break;
                     case "counts":
                         await handleCounts(stub, step);
@@ -482,7 +535,7 @@ async function sync(
                             await historyOnce(),
                             await reviewRows(stub.cardId),
                         ))
-                            tell(notice);
+                            await tell(stub, review, notice);
                         told = true;
                         break;
                     case "unheardMisses":
@@ -498,8 +551,7 @@ async function sync(
                                 step.review,
                                 now,
                             );
-                            if (ignored)
-                                say("ok", ignored.text, ignored.recover);
+                            if (ignored) await tell(stub, review, ignored);
                         }
                         break;
                     case "bunproReset":
@@ -510,28 +562,33 @@ async function sync(
                             await historyOnce(),
                             await reviewRows(stub.cardId),
                         ))
-                            tell(notice);
+                            await tell(stub, review, notice);
                         break;
                     case "ankiDue":
-                        await handleAnkiDue(stub, item, step);
-                        made.push(stub.name);
+                        await handleAnkiDue(item, step, moved(stub));
                         break;
                     case "ankiNew":
-                        if (await handleAnkiNew(stub, item, step))
-                            removed.push(stub.name);
-                        else inStep++;
+                        if (
+                            !(await handleAnkiNew(
+                                stub,
+                                item,
+                                step,
+                                moved(stub),
+                            ))
+                        )
+                            inStep++;
                         break;
                     case "addBack":
-                        added.push({
-                            name: stub.name,
-                            where: await handleAddBack(stub, item, step),
-                        });
+                        await handleAddBack(stub, item, step, moved(stub));
                         break;
                     case "park":
-                        moved.push(await handlePark(stub, item, step));
+                        if (!(await handlePark(stub, item, step, moved(stub))))
+                            inStep++;
                         break;
                     case "problem":
-                        problems.push(step);
+                        await problem(stub, review, step.key, {
+                            text: notSyncedEntry(name, step.reason),
+                        });
                         break;
                     case "inStep":
                         inStep++;
@@ -539,11 +596,8 @@ async function sync(
                 }
             }
         } catch (error) {
-            problems.push({
-                kind: "problem",
-                key: `${stub.reviewId}:error`,
-                text: `${stub.name} (${messageOf(error)})`,
-            });
+            const key = `${stub.reviewId}:error`;
+            await problem(stub, review, key, failureEntry(name, error));
         }
     }
 
@@ -557,88 +611,7 @@ async function sync(
     // Bunpro's review button and badge show the new due counts at once. Rules
     // 1, 2 and 4 to 6 change them; rule 3 doesn't: an item answered elsewhere
     // wasn't due anyway.
-    if (
-        made.length > 0 ||
-        moved.length > 0 ||
-        removed.length > 0 ||
-        added.length > 0
-    )
-        refreshDueCounts();
-    if (made.length > 0) {
-        const them = made.length === 1 ? "it" : "them";
-        const hint = location.pathname.startsWith("/reviews")
-            ? ` Reload to include ${them} in this session.`
-            : isReviewPage(location.pathname)
-              ? ` Start a review session to study ${them}.`
-              : "";
-        say(
-            "ok",
-            listed(
-                made,
-                ", ",
-                (list) =>
-                    `Made ${plural(made.length, "item")} due on Bunpro, as in Anki (${list}).${hint}`,
-            ),
-        );
-    }
-    if (moved.length > 0)
-        say(
-            "ok",
-            listed(
-                moved,
-                "; ",
-                (list) =>
-                    `Moved ${plural(moved.length, "item")} on Bunpro to follow Anki (${list}).`,
-            ),
-        );
-    if (added.length > 0)
-        say(
-            "ok",
-            added.length === 1 && added[0]
-                ? `${added[0].name} was removed from your Bunpro reviews; it's back (${added[0].where}), because Anki still schedules it. To stop studying an item, unbridge it.`
-                : listed(
-                      added.map(({ name, where }) => `${name}: ${where}`),
-                      "; ",
-                      (list) =>
-                          `${plural(added.length, "item")} removed from your Bunpro reviews are back, because Anki still schedules them (${list}). To stop studying an item, unbridge it.`,
-                  ),
-        );
-    if (removed.length > 0)
-        say(
-            "ok",
-            removed.length === 1
-                ? `${removed[0]} is new in Anki, so it was removed from your Bunpro reviews. It comes back as a Bunpro lesson.`
-                : listed(
-                      removed,
-                      ", ",
-                      (list) =>
-                          `${plural(removed.length, "item")} new in Anki, so removed from your Bunpro reviews (${list}). They come back as Bunpro lessons.`,
-                  ),
-        );
-    // Automatic runs report each problem once; a manual run lists them all.
-    const warned = new Set(reportedProblems.load());
-    const shown = manual
-        ? problems
-        : problems.filter((p) => !warned.has(p.key));
-    // A step that threw is an error; the other problems are states Anki or
-    // Bunpro is in, which the script leaves.
-    const notSynced = (kind: SyncReport["kind"], those: Problem[]) => {
-        if (those.length > 0)
-            say(
-                kind,
-                listed(
-                    those.map((p) => p.text),
-                    "; ",
-                    (list) => `Not synced: ${list}`,
-                ),
-            );
-    };
-    const failed = shown.filter((p) => p.key.endsWith(":error"));
-    notSynced("error", failed);
-    notSynced(
-        "warn",
-        shown.filter((p) => !failed.includes(p)),
-    );
+    if (changed.size > 0) refreshDueCounts();
     // Only the current problems: a fixed one is reported again if it recurs.
     // A quick check or a check of some reviews only knows about those it
     // looked at (keys start with the review ID; NO_FIELD has none and stays):
@@ -649,7 +622,7 @@ async function sync(
         : reportedProblems
               .load()
               .filter((key) => !looked.has(Number(key.split(":")[0])));
-    reportedProblems.save([...others, ...problems.map((p) => p.key)]);
+    reportedProblems.save([...others, ...problems]);
     if (manual && !told)
         report(
             "ok",
@@ -667,16 +640,9 @@ async function sync(
             link,
             { ...options, only: resetOnBunpro, recheck: true },
             report,
+            today,
         );
 }
-
-/**
- * Pages where you start reviews (for the notice's hint): the review page, the
- * dashboard (due counts) and the session summary. With nothing due, Bunpro
- * redirects /reviews to /summary or /dashboard.
- */
-const isReviewPage = (path: string) =>
-    /^\/(reviews|summary|dashboard)(\/|$)/.test(path);
 
 /**
  * Checks what a change made on Bunpro's page touched: the reviews it names, or

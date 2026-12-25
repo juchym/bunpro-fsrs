@@ -15,6 +15,7 @@ import {
     stub,
     world,
     countedByBunpro,
+    atReadAfterAnswer,
 } from "./fakes/world";
 import { load, texts } from "./load";
 
@@ -107,9 +108,13 @@ describe("a send that is cut short", () => {
         expect(await marker(1200)).toBeNull();
         // The first try's warning; the retry finds the answer taken, and
         // follows it as a send that went through would.
-        expect(world().notices.map((n) => n.kind)).toEqual(["error", "ok"]);
+        expect(world().notices.map((n) => n.kind)).toEqual([
+            "error",
+            "ok",
+            "ok",
+        ]);
         expect(notices()).toMatch(
-            /^Answer not sent to Anki yet: .* \| gp12: Good → review, 10 d · Bunpro stage /,
+            /^Answer not sent to Anki yet: .* \| gp12: Good sent to Anki → review, 10 d\. Reason: answered Correct on Bunpro\. \| gp12: stage /,
         );
         expect(nextOf(12)).toBeGreaterThan(NOW);
     });
@@ -168,7 +173,7 @@ describe("a send that is cut short", () => {
         expect(world().anki).toContain(`counts 1601 6/0`);
         expect(await t.loadAnswers()).toEqual([]);
         expect(await marker(1600)).toBeNull();
-        expect(notices()).toMatch(/^gp16: Good → review, 10 d/);
+        expect(notices()).toMatch(/^gp16: Good sent to Anki → review, 10 d\./);
         expect(nextOf(16)).toBeGreaterThan(NOW);
     });
 
@@ -184,10 +189,59 @@ describe("a send that is cut short", () => {
         expect(world().notices).toEqual([
             {
                 kind: "error",
-                text: "gp24: Good sent to Anki, but couldn't follow it on Bunpro: AnkiError: AnkiConnect cards.get: no such card",
+                stats: expect.any(Array) as unknown,
+                text: "gp24: Good sent to Anki → ? (couldn't read the card: AnkiConnect cards.get: no such card). Reason: answered Correct on Bunpro.",
             },
         ]);
         expect(answers()).toEqual([]);
+    });
+
+    it("tells a recovered Good that closed a miss as a passed wrap-up", async () => {
+        setup([due(26)]);
+        logged(2600, NOW - D, 1);
+        await t.saveAnswer({ reviewId: 260, grade: 3, at: NOW });
+        await leave(2600, { answerKey: `answer:260:${NOW}` });
+        logged(2600, NOW);
+        await t.settled();
+        expect(answers()).toEqual([]);
+        expect(notices()).toMatch(
+            /^gp26: Good sent to Anki → review, 10 d\. Reason: passed its wrap-up on Bunpro\./,
+        );
+    });
+
+    it("tells a passed wrap-up when the card can't be read after it", async () => {
+        setup([due(27)]);
+        logged(2700, NOW - D, 1);
+        atReadAfterAnswer(() => {
+            throw new Error("no such card");
+        });
+        t.forwardAnswer({ reviewId: 270, correct: true, at: NOW, token: "t" });
+        await t.settled();
+        expect(answers()).toEqual(["answer 2700 3"]);
+        expect(notices()).toMatch(
+            /^gp27: Good sent to Anki → \? .* Reason: passed its wrap-up on Bunpro\.$/,
+        );
+    });
+
+    it("doesn't move an item on a miss that leaves its card in review", async () => {
+        setup([due(28)]);
+        // As Anki does for a preset without relearning steps.
+        const inReview = () => {
+            if (answers().length > 0)
+                Object.assign(stub(28), {
+                    queue: 2,
+                    cardType: 2,
+                    due: DAY0 + 3,
+                });
+            // A hook runs once, and the card is read before the answer too.
+            world().before["cards.get"] = inReview;
+        };
+        world().before["cards.get"] = inReview;
+        t.forwardAnswer({ reviewId: 280, correct: false, at: NOW, token: "t" });
+        await t.settled();
+        expect(answers()).toEqual(["answer 2800 1"]);
+        expect(notices()).toMatch(/^gp28: Again sent to Anki → review, /);
+        expect(world().bunpro).toEqual([]);
     });
 
     it("deletes the waiting answer as soon as Anki has taken it", async () => {
@@ -355,7 +409,7 @@ describe("a send whose counts weren't written", () => {
         review(33).studied = 6;
         const out = await t.full();
         expect(texts(out)).toContain(
-            "gp33 (AnkiConnect getReviewsOfCards: collection is locked)",
+            "gp33: not synced. Reason: AnkiConnect getReviewsOfCards: collection is locked.",
         );
         expect(answers()).toEqual([]);
         await t.full();
@@ -500,7 +554,7 @@ describe("a new lesson", () => {
         world().lostReplies = 1;
         await queue(53);
         await t.settled();
-        expect(notices()).toMatch(/^Answer not sent to Anki yet: /);
+        expect(notices()).toMatch(/ \| Answer not sent to Anki yet: /);
         expect(answers()).toEqual(["answer 5300 1"]);
         // Syncing finishes it: the write-up's Again was taken.
         await t.full();

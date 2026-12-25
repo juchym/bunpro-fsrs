@@ -8,13 +8,14 @@ import {
     preflight,
     validate,
 } from "@/anki/setup";
-import { countStubs, deleteAllStubs } from "@/anki/stubs";
+import { lastSyncRun, syncDue, syncRunning } from "@/bridge/syncDue";
 import {
-    lastSyncRun,
+    EXPERIMENTS,
+    linkedEntry,
+    summarize,
     type SyncReport,
-    syncDue,
-    syncRunning,
-} from "@/bridge/syncDue";
+    unlinkedEntry,
+} from "@/bridge/entries";
 import { signedIn } from "@/bunpro/api";
 import { masterPlusWarning } from "@/bunpro/settings";
 import type { StageRule } from "@/bunpro/stages";
@@ -24,6 +25,7 @@ import {
     clearLink,
     type Experiments,
     indicatorPosition,
+    loadAnswers,
     loadAutoBridge,
     loadExperiments,
     loadLink,
@@ -44,7 +46,7 @@ import {
 } from "./kit";
 import { LinkExisting } from "./LinkExisting";
 import { Notifications } from "./Notifications";
-import { plural } from "@/util";
+import { notify } from "./notice";
 
 const DEFAULTS = {
     deckName: "Bunpro",
@@ -75,7 +77,9 @@ export function Settings({
             {settingUp ? (
                 <Setup
                     onDone={(created) => {
+                        const replaced = loadLink()?.deckId ?? null;
                         saveLink(created);
+                        notify("ok", linkedEntry(created.deckId, replaced));
                         setLink(created);
                         setSettingUp(false);
                     }}
@@ -173,7 +177,7 @@ function Tabs({
     );
 }
 
-/** Forget the linked deck, keeping or deleting its stubs. */
+/** Forget the linked deck. Its stubs stay in Anki, with their review history. */
 function Unlink({
     link,
     onDone,
@@ -183,24 +187,30 @@ function Unlink({
     onDone: () => void;
     onCancel: () => void;
 }) {
-    const [count, setCount] = useState<number | null>(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    useEffect(() => {
-        countStubs(link).then(setCount, (e: unknown) => setError(String(e)));
-    }, [link]);
-
-    const unlink = async (deleteStubs: boolean) => {
+    const unlink = async () => {
         setBusy(true);
         setError(null);
+        // Gone already after a failed try, or unlinked in another tab: that
+        // has been logged.
+        const linked = loadLink();
+        // Only for the Log: if they can't be read, clearing fails too.
+        const waiting = await loadAnswers().then(
+            (answers) => answers.length,
+            () => 0,
+        );
+        let dropped = 0;
         try {
-            if (deleteStubs) await deleteAllStubs(link);
             await clearLink();
+            dropped = waiting;
             onDone();
         } catch (e) {
             setError(String(e));
             setBusy(false);
+        } finally {
+            if (linked) notify("ok", unlinkedEntry(linked.deckId, dropped));
         }
     };
 
@@ -211,8 +221,10 @@ function Unlink({
                 to Anki, and Bunpro schedules your items itself again.
             </p>
             <p class="hint">
-                Keep the stubs to link the deck again later (Link existing).
-                Deleting them deletes their review history too. {CLOSE_ANKI}
+                The stubs stay in Anki, so you can link the deck again later
+                (Link existing). To remove them for good, search{" "}
+                <code>mid:{link.noteTypeId}</code> in Anki's Browser and delete
+                the notes. That deletes their review history too.
             </p>
             {error && <p class="error">{error}</p>}
             <Buttons>
@@ -222,18 +234,9 @@ function Unlink({
                 <button
                     class="primary"
                     disabled={busy}
-                    onClick={() => void unlink(false)}
+                    onClick={() => void unlink()}
                 >
-                    Unlink, keep stubs
-                </button>
-                <button
-                    class="danger"
-                    disabled={busy || count === null}
-                    onClick={() => void unlink(true)}
-                >
-                    {busy
-                        ? "Unlinking…"
-                        : `Unlink and delete ${count === null ? "… stubs" : plural(count, "stub")}`}
+                    Unlink
                 </button>
             </Buttons>
         </>
@@ -391,25 +394,6 @@ function ResetIconPosition() {
     );
 }
 
-const EXPERIMENTS: readonly (readonly [keyof Experiments, string])[] = [
-    [
-        "wrapups",
-        "Recover answers from unfinished wrap-ups (exact times of misses are lost)",
-    ],
-    [
-        "lastSession",
-        "Recover answers from the last session (exact times and repeated misses are lost)",
-    ],
-    [
-        "last24h",
-        "Recover answers from the last 24 hours (exact times and repeated misses are lost)",
-    ],
-    [
-        "older",
-        "Recover answers older than 24 hours (exact times, number and order are lost)",
-    ],
-];
-
 /** Switches for each way of recovering answers given elsewhere. */
 function ExperimentSettings() {
     const [value, setValue] = useState<Experiments>(loadExperiments);
@@ -471,7 +455,7 @@ function SyncCheck() {
         // Recovered answers are told as they're sent, in the Log only.
         setReports(
             found.length > 0
-                ? found
+                ? summarize(found)
                 : [
                       {
                           kind: "ok",

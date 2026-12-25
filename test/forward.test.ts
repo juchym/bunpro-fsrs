@@ -14,8 +14,11 @@ import {
     setup,
     stub,
     world,
+    atReadAfterAnswer,
 } from "./fakes/world";
 import { load } from "./load";
+
+import { when } from "@/util";
 
 let t: Awaited<ReturnType<typeof load>>;
 const NOW = new Date(2026, 11, 13, 10, 0).getTime();
@@ -46,6 +49,14 @@ const due = (gp: number) => ({
     next: NOW - 1000,
 });
 
+/** The entry of a correct answer given here, to a card in review. */
+const goodEntry = (gp: number, days = 10) =>
+    `gp${gp}: Good sent to Anki → review, ${days} d. Reason: answered Correct on Bunpro.`;
+
+/** The entry of the move that follows it, from stage 5 and due since a second ago. */
+const followed = (gp: number, stage: number, days = 10) =>
+    `gp${gp}: stage 5 → ${stage}, next review ${when(NOW - 1000)} → ${when(nextOf(gp))}. Reason: not due in Anki, where its interval is ${days} d.`;
+
 describe("forwarding", () => {
     it("sends a correct answer as Good, records the counts and re-parks", async () => {
         setup([due(60)]);
@@ -55,7 +66,7 @@ describe("forwarding", () => {
         expect(world().anki).toContain(`counts 6001 6/0`);
         expect(nextOf(60)).toBeGreaterThan(NOW);
         expect(await t.loadAnswers()).toEqual([]);
-        expect(notices()).toBe(`gp60: Good → review, 10 d · Bunpro stage 7`);
+        expect(notices()).toBe(`${goodEntry(60)} | ${followed(60, 7)}`);
     });
 
     it("records when Anki last took an answer, for the status indicator", async () => {
@@ -80,7 +91,7 @@ describe("forwarding", () => {
         await t.settled();
         // Stage 9 (48 d) is the lowest of at least 40 d.
         expect(review(93).streak).toBe(9);
-        expect(notices()).toBe("gp93: Good → review, 40 d · Bunpro stage 9");
+        expect(notices()).toBe(`${goodEntry(93, 40)} | ${followed(93, 9, 40)}`);
     });
 
     it.each([
@@ -103,7 +114,7 @@ describe("forwarding", () => {
             await t.settled();
             expect(review(94).streak).toBe(stage);
             expect(notices()).toBe(
-                `gp94: Good → review, 13 d · Bunpro stage ${stage}`,
+                `${goodEntry(94, 13)} | ${followed(94, stage, 13)}`,
             );
         },
     );
@@ -124,9 +135,8 @@ describe("forwarding", () => {
         it("isn't written to while Bunpro has it in the future", async () => {
             await answer(95, NOW + 1000);
             expect(world().bunpro).toEqual([]);
-            expect(notices()).toBe(
-                "gp95: Good → review, 10 d · Bunpro stage 7",
-            );
+            // Nothing changed on Bunpro: the answer's entry alone.
+            expect(notices()).toBe(goodEntry(95));
         });
 
         it("is lowered and raised when Bunpro gives no date", async () => {
@@ -147,22 +157,24 @@ describe("forwarding", () => {
         await t.settled();
         expect(world().bunpro).toEqual([]);
         expect(notices()).toMatch(
-            /^gp98: couldn't move it on Bunpro: .* \| gp98: Good → review, 10 d$/,
+            /^gp98: Good sent to Anki → review, 10 d\. [^|]* \| gp98: not synced\. Reason: .*500\.$/,
         );
     });
 
     it("leaves a (re)learning step alone on Bunpro, whatever the interval", async () => {
         setup([due(94)]);
-        world().before["cards.get"] = () => {
+        atReadAfterAnswer(() => {
             const s = stub(94);
             s.queue = 1;
             s.due = Math.floor(NOW / 1000) + 3600;
             s.goodIvl = 30;
-        };
+        });
         t.forwardAnswer({ reviewId: 940, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(world().bunpro).toEqual([]);
-        expect(notices()).toMatch(/^gp94: Good → relearning, next step [^·]+$/);
+        expect(notices()).toMatch(
+            /^gp94: Good sent to Anki → relearning, next step [^|]+\. Reason: answered Correct on Bunpro\.$/,
+        );
     });
 
     it("parks at stage 1, not 0, when Anki wants it again today", async () => {
@@ -180,7 +192,9 @@ describe("forwarding", () => {
         // Bunpro counts nothing for a miss until its wrap-up is passed.
         expect(world().anki).toContain(`counts 6101 5/0`);
         expect(world().bunpro).toEqual([]);
-        expect(notices()).toMatch(/^gp61: Again → relearning, next step \S/);
+        expect(notices()).toMatch(
+            /^gp61: Again sent to Anki → relearning, next step [^|]+\. Reason: Missed on Bunpro\.$/,
+        );
     });
 
     const counts = (cardId: number) =>
@@ -234,7 +248,7 @@ describe("forwarding", () => {
         await t.settled();
         expect(answers()).toEqual(["answer 9000 3"]);
         expect(world().bunpro).toEqual(["set 900 7"]);
-        expect(notices()).toBe("gp90: Good → review, 10 d · Bunpro stage 7");
+        expect(notices()).toBe(`${goodEntry(90)} | ${followed(90, 7)}`);
     });
 
     it("warns when the item leaves Bunpro while it's re-parked", async () => {
@@ -245,7 +259,7 @@ describe("forwarding", () => {
         expect(answers()).toEqual(["answer 9100 3"]);
         expect(world().bunpro).toEqual([]);
         expect(notices()).toBe(
-            "gp91: couldn't move it on Bunpro: Error: Bunpro has no review 910 for this item any more. | gp91: Good → review, 10 d",
+            `${goodEntry(91)} | gp91: not moved to stage 7. Reason: Bunpro has no review 910 for this item any more.`,
         );
     });
 
@@ -318,7 +332,9 @@ describe("forwarding", () => {
         t.forwardAnswer({ reviewId: 640, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(await t.loadAnswers()).toHaveLength(1);
-        expect(notices()).toContain("Will retry");
+        expect(notices()).toBe(
+            "gp64: Good not sent to Anki yet. Reason: Anki refused it (card open in Anki's reviewer?); it will be retried.",
+        );
     });
 
     it("sends an answer given elsewhere earlier than one sent from this browser", async () => {
@@ -340,7 +356,9 @@ describe("forwarding", () => {
             t.forwardAnswer({ reviewId: 740, correct, at: NOW, token: "t" });
             await t.settled();
             const grade = correct ? "Good" : "Again";
-            expect(notices()).toContain(`gp74: Anki refused ${grade} (card`);
+            expect(notices()).toContain(
+                `gp74: ${grade} not sent to Anki yet. Reason: Anki refused it`,
+            );
             world().notices.length = 0;
             await t.clearAnswers(); // the refused one would wait ahead of the next
             t.forwardAnswer({
@@ -350,7 +368,9 @@ describe("forwarding", () => {
                 token: "t",
             });
             await t.settled();
-            expect(notices()).toContain(`so ${grade} wasn't sent`);
+            expect(notices()).toBe(
+                `gp75: ${grade} not sent to Anki. Reason: its card is buried; unbury it to keep it in step.`,
+            );
             world().notices.length = 0;
             await t.clearAnswers();
         }
@@ -364,7 +384,7 @@ describe("forwarding", () => {
         expect(world().anki).toEqual([]);
         expect(await t.loadAnswers()).toHaveLength(1);
         expect(notices()).toContain(
-            "gp80: its bridge state was written by a newer version of this script, so Good wasn't sent. Update the script. Will retry.",
+            "gp80: Good not sent to Anki yet. Reason: its stub was written by a newer version of this script; update the script.",
         );
         expect(stub(80).counts).toBe('{"v":2,"times_studied":5}');
         // It isn't dropped, however long it waits; and it's told only once.
@@ -418,7 +438,9 @@ describe("forwarding", () => {
         await t.settled();
         expect(answers()).toEqual(["answer 8600 3"]);
         expect(await t.loadAnswers()).toHaveLength(2);
-        expect(notices().match(/gp85: Anki refused/g)).toHaveLength(1);
+        expect(
+            notices().match(/gp85: Again not sent to Anki yet/g),
+        ).toHaveLength(1);
         world().notices.length = 0;
         world().refuse.delete(8500);
         await t.settled();
@@ -432,7 +454,12 @@ describe("forwarding", () => {
             world()
                 .notices.filter((n) => n.text.startsWith("gp85:"))
                 .map((n) => n.text.split(" → ")[0]),
-        ).toEqual(["gp85: Again", "gp85: Good"]);
+        ).toEqual([
+            "gp85: Again sent to Anki",
+            // The review's last answer is followed on Bunpro.
+            "gp85: Good sent to Anki",
+            expect.stringMatching(/^gp85: stage 5$/),
+        ]);
     });
 
     it("tells the answers Anki took when a run is cut off, without following it on Bunpro", async () => {
@@ -444,8 +471,10 @@ describe("forwarding", () => {
         await t.settled();
         expect(answers()).toEqual(["answer 8700 1"]);
         expect(world().notices.map((n) => n.text)).toEqual([
-            "gp87: Anki refused Good (card open in Anki's reviewer?). Will retry.",
-            expect.stringMatching(/^gp87: Again → relearning, next step /),
+            expect.stringMatching(
+                /^gp87: Again sent to Anki → relearning, next step /,
+            ),
+            "gp87: Good not sent to Anki yet. Reason: Anki refused it (card open in Anki's reviewer?); it will be retried.",
         ]);
         expect(world().bunpro).toEqual([]);
         // The rest goes next time, and that run's last answer is followed.
@@ -454,8 +483,10 @@ describe("forwarding", () => {
         await t.settled();
         expect(answers()).toHaveLength(3);
         expect(world().notices.map((n) => n.text)).toEqual([
-            expect.stringMatching(/^gp87: Good → review, 10 d$/),
-            expect.stringMatching(/^gp87: Good → review, 10 d · Bunpro stage /),
+            // Anki holds the miss's Again, so the first Good closes it.
+            "gp87: Good sent to Anki → review, 10 d. Reason: passed its wrap-up on Bunpro.",
+            goodEntry(87),
+            expect.stringMatching(/^gp87: stage 5 → 7, /),
         ]);
         expect(world().bunpro).toHaveLength(1);
     });
@@ -472,7 +503,9 @@ describe("forwarding", () => {
         });
         await t.settled();
         expect(answers()).toEqual(["answer 6800 3"]);
-        expect(notices()).toContain("gp67: the stub is buried in Anki");
+        expect(notices()).toContain(
+            "gp67: Good not sent to Anki. Reason: its card is buried; unbury it to keep it in step.",
+        );
     });
 
     const warnings = () => world().notices.filter((n) => n.kind === "warn");
@@ -679,7 +712,7 @@ describe("a repeated answer", () => {
         await t.settled();
         expect(answers()).toEqual(["answer 6000 3"]);
         expect(written()).toEqual(["counts 6001 6/0"]);
-        expect(ok()).toEqual(["gp60: Good → review, 10 d · Bunpro stage 7"]);
+        expect(ok()).toEqual([goodEntry(60), followed(60, 7)]);
         expect(nextOf(60)).toBeGreaterThan(NOW);
         expect(await t.loadAnswers()).toEqual([]);
     });
@@ -841,7 +874,7 @@ describe("a repeated answer", () => {
             await t.settled();
             expect(answers()).toEqual(["answer 6000 1"]);
             expect(ok()).toEqual([
-                expect.stringMatching(/^gp60: Again → relearning/),
+                expect.stringMatching(/^gp60: Again sent to Anki → relearning/),
             ]);
             expect(await t.loadAnswers()).toEqual([]);
         });
@@ -950,7 +983,11 @@ describe("an answer to an item Bunpro schedules with its own FSRS", () => {
         expect(answers()).toEqual(["answer 52000 3"]);
         expect(world().bunpro).toEqual([]);
         expect(world().notices).toEqual([
-            { kind: "ok", text: "gp520: Good → review, 10 d" },
+            {
+                kind: "ok",
+                stats: expect.any(Array) as unknown,
+                text: goodEntry(520),
+            },
         ]);
     });
 });
@@ -984,10 +1021,13 @@ describe("waiting answers", () => {
         await t.saveAnswer({ reviewId: 750, grade: 3, at: NOW + 2 });
         await t.settled();
         expect(answers()).toHaveLength(3);
-        expect(world().notices.map((n) => n.text.slice(0, 5))).toEqual([
-            "gp74:",
-            "gp74:",
-            "gp75:",
+        // gp74's two answers then its move; gp75's answer then its move.
+        expect(world().notices.map((n) => n.text.split(" → ")[0])).toEqual([
+            "gp74: Good sent to Anki",
+            "gp74: Good sent to Anki",
+            "gp74: stage 5",
+            "gp75: Good sent to Anki",
+            "gp75: stage 5",
         ]);
         expect(world().bunpro).toEqual(["set 740 7", "set 750 7"]);
     });
@@ -1042,9 +1082,9 @@ describe("when something fails", () => {
 
     it("warns when Anki took the answer but its new date can't be read", async () => {
         setup([due(94)]);
-        world().before["cards.get"] = () => {
+        atReadAfterAnswer(() => {
             throw new Error("no such card");
-        };
+        });
         t.forwardAnswer({ reviewId: 940, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(answers()).toEqual(["answer 9400 3"]);
@@ -1052,7 +1092,8 @@ describe("when something fails", () => {
         expect(world().notices).toEqual([
             {
                 kind: "error",
-                text: "gp94: Good sent to Anki, but couldn't follow it on Bunpro: AnkiError: AnkiConnect cards.get: no such card",
+                stats: expect.any(Array) as unknown,
+                text: "gp94: Good sent to Anki → ? (couldn't read the card: AnkiConnect cards.get: no such card). Reason: answered Correct on Bunpro.",
             },
         ]);
     });
@@ -1122,7 +1163,7 @@ describe("unusual cases", () => {
         t.forwardAnswer({ reviewId: 850, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(answers()).toEqual(["answer 8500 3"]);
-        expect(world().notices.map((n) => n.kind)).toEqual(["ok"]);
+        expect(world().notices.map((n) => n.kind)).toEqual(["ok", "ok"]);
         expect(await t.loadAnswers()).toEqual([]);
     });
 
@@ -1161,27 +1202,29 @@ describe("unusual cases", () => {
         expect(answers()).toEqual(["answer 8400 3"]);
     });
 
-    it("says only the stage when Bunpro gives no next date", async () => {
+    it("says none when Bunpro gave no next date", async () => {
         setup([due(83)]);
         // Re-parking's read after setting the stage.
         atHydrate(2, () => (review(83).next = null));
         t.forwardAnswer({ reviewId: 830, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(notices()).toBe(
-            `gp83: Good → review, 10 d · Bunpro stage ${review(83).streak}`,
+            `${goodEntry(83)} | gp83: stage 5 → 7, next review none → ${when(nextOf(83))}. Reason: not due in Anki, where its interval is 10 d.`,
         );
     });
 
     it("leaves Bunpro alone for a day-dated learning step on an unknown day", async () => {
         setup([due(82)]);
         world().dayUnknown = true;
-        world().before["cards.get"] = () => {
+        atReadAfterAnswer(() => {
             stub(82).queue = 3;
-        };
+        });
         t.forwardAnswer({ reviewId: 820, correct: true, at: NOW, token: "t" });
         await t.settled();
         expect(world().bunpro).toEqual([]);
-        expect(notices()).toBe("gp82: Good → learning");
+        expect(notices()).toBe(
+            "gp82: Good sent to Anki → learning. Reason: answered Correct on Bunpro.",
+        );
     });
 });
 

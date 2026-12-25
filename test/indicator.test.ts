@@ -6,7 +6,7 @@
  * Settings.
  */
 import { cleanup, fireEvent, within } from "@testing-library/preact";
-import { render } from "preact";
+import { h, render } from "preact";
 import {
     afterEach,
     beforeAll,
@@ -125,11 +125,17 @@ const openTab = async (name: RegExp) => {
     fireEvent.click(inSettings().getByRole("tab", { name }));
     await settle();
 };
-const logged = async () =>
-    (await import("@/storage")).notificationLog
-        .load()
-        .map((e) => `${e.kind}: ${e.text}`);
-const settle = () => vi.advanceTimersByTimeAsync(0);
+/** The Log, oldest first. */
+const entries = async () =>
+    (await (await import("@/storage")).loadNotifications()).reverse();
+const logged = async () => (await entries()).map((e) => `${e.kind}: ${e.text}`);
+const settle = async () => {
+    await vi.advanceTimersByTimeAsync(0);
+    // The Log's IndexedDB takes a task per step.
+    for (let i = 0; i < 30; i++)
+        await new Promise((done) => setImmediate(done));
+    await vi.advanceTimersByTimeAsync(0);
+};
 const actions = () => {
     const found = root().querySelector<HTMLElement>(".actions");
     if (!found) throw new Error("no actions");
@@ -353,8 +359,7 @@ describe("the notifications log", () => {
         notify("error", "Couldn't sync");
         for (const text of ["Moved 1 item", "Anki is closed", "Couldn't sync"])
             expect(info).toHaveBeenCalledWith(`[bunpro-fsrs] ${text}`);
-        const { notificationLog } = await import("@/storage");
-        expect(notificationLog.load()).toEqual([
+        expect(await entries()).toEqual([
             { id: 1, at: NOW, kind: "ok", text: "Moved 1 item" },
             { id: 2, at: NOW, kind: "warn", text: "Anki is closed" },
             { id: 3, at: NOW, kind: "error", text: "Couldn't sync" },
@@ -371,7 +376,7 @@ describe("the notifications log", () => {
         expect(await logged()).toEqual(["warn: Early"]);
     });
 
-    it("keeps the last 200", async () => {
+    it("shows the newest 200", async () => {
         const { notify } = await load();
         for (let i = 1; i <= 201; i++) notify("ok", `n${i}`);
         const texts = await logged();
@@ -379,7 +384,7 @@ describe("the notifications log", () => {
         expect([texts[0], texts.at(-1)]).toEqual(["ok: n2", "ok: n201"]);
     });
 
-    it("loads as empty if what is stored doesn't fit", async () => {
+    it("skips a stored entry that doesn't fit", async () => {
         world().gm.set("notifications", [{ id: 1, at: NOW, kind: "loud" }]);
         const { notify } = await load();
         expect(await logged()).toEqual([]);
@@ -391,17 +396,21 @@ describe("the notifications log", () => {
         const { notify } = await load();
         const storage = await import("@/storage");
         notify("warn", "One");
-        storage.markNotificationsRead();
-        storage.notificationLog.save([]);
+        storage.markNotificationsRead((await entries()).at(-1)?.id ?? 0);
+        await storage.clearNotifications();
         notify("error", "Two");
-        expect(storage.unreadCounts()).toEqual({ errors: 1, warnings: 0 });
+        expect(await storage.unreadCounts()).toEqual({
+            errors: 1,
+            warnings: 0,
+        });
     });
 
     it("is followed when another tab logs or marks it read", async () => {
         await start();
         await viaIndicator();
-        const entry = { id: 1, at: NOW, kind: "warn", text: "From afar" };
-        setFromOtherTab("notifications", [entry]);
+        vi.resetModules();
+        const other = await import("@/storage");
+        other.addNotification("warn", "From afar");
         await settle();
         expect(state()).toBe("indicator warning");
         const tab = inSettings().getByRole("tab", { name: /^Log/ });
@@ -414,14 +423,96 @@ describe("the notifications log", () => {
 
         await openTab(/^Log/);
         expect(inSettings().getByText("From afar")).toBeTruthy();
-        setFromOtherTab("notifications", [
-            entry,
-            { id: 2, at: NOW, kind: "error", text: "And another" },
-        ]);
+        other.addNotification("error", "And another");
         await settle();
         expect(inSettings().getByText("And another")).toBeTruthy();
         // Seen, as the tab is open on a visible page.
         expect(state()).toBe("indicator synced");
+    });
+
+    it("ends up showing the newest of many logged at once", async () => {
+        const { notify } = await load();
+        await start();
+        await viaIndicator();
+        await openTab(/^Log/);
+        // More than are shown, but each is a write: slow on a busy machine.
+        for (let i = 1; i <= 250; i++) notify("warn", `n${i}`);
+        await viWaitFor(() =>
+            expect(inSettings().getByText("n250")).toBeTruthy(),
+        );
+        await viWaitFor(() => expect(state()).toBe("indicator synced"));
+        const shown = [...(settings()?.querySelectorAll(".text") ?? [])].map(
+            (text) => text.textContent,
+        );
+        expect([shown[0], shown.at(-1), shown.length]).toEqual([
+            "n250",
+            "n51",
+            200,
+        ]);
+    });
+
+    it("says it can't be read without IndexedDB, and counts nothing", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        Object.defineProperty(globalThis, "indexedDB", { value: undefined });
+        const { notify } = await load();
+        await start();
+        expect(() => notify("error", "Lost")).not.toThrow();
+        notify("warn", "Lost too");
+        await settle();
+        expect(state()).toBe("indicator synced");
+        await viaIndicator();
+        expect(selectedTab()).toBe("General");
+        await openTab(/^Log/);
+        expect(
+            inSettings().getByText(
+                "Can't read the Log in this browser's storage.",
+            ),
+        ).toBeTruthy();
+        expect(warn).toHaveBeenCalledOnce();
+    });
+
+    it("says nothing until it is read, and nothing after it is closed", async () => {
+        const { notify } = await load();
+        notify("warn", "Unseen");
+        await settle();
+        const { Notifications } = await import("@/ui/Notifications");
+        const slot = document.createElement("div");
+        render(h(Notifications, {}), slot);
+        expect(slot.textContent).toBe("");
+        render(null, slot);
+        await settle();
+        expect(slot.textContent).toBe("");
+        expect(world().gm.get("notificationsReadTo")).toBeUndefined();
+    });
+
+    it("is read one at a time, and once more after changes meanwhile", async () => {
+        const { followLog } = await import("@/ui/kit");
+        const replies: ((found: string) => void)[] = [];
+        const shown: (string | null)[] = [];
+        const listeners = world().gmListeners.size;
+        const { refresh, stop } = followLog(
+            () => new Promise<string>((resolve) => replies.push(resolve)),
+            (found) => shown.push(found),
+        );
+        refresh();
+        refresh();
+        expect(replies).toHaveLength(1);
+        replies[0]?.("old");
+        await settle();
+        expect(replies).toHaveLength(2);
+        replies[1]?.("new");
+        await settle();
+        expect(replies).toHaveLength(2);
+        expect(shown).toEqual(["old", "new"]);
+
+        refresh();
+        refresh();
+        stop();
+        expect(world().gmListeners.size).toBe(listeners);
+        replies[2]?.("late");
+        await settle();
+        expect(replies).toHaveLength(3);
+        expect(shown).toEqual(["old", "new"]);
     });
 
     it("isn't read by a tab left open in a background page", async () => {
@@ -1123,7 +1214,7 @@ describe("syncing's reports", () => {
         const reports = await syncDue();
         expect(reports.map((r) => r.kind)).toEqual(["ok"]);
         expect(console.info).toHaveBeenCalledWith(
-            expect.stringContaining("Made 1 item due"),
+            expect.stringContaining("Reason: due in Anki."),
         );
         expect(host()).toBeNull();
     });
@@ -1132,7 +1223,7 @@ describe("syncing's reports", () => {
         const { syncDue } = await sync();
         await syncDue({ manual: true });
         expect(await logged()).toEqual([
-            expect.stringMatching(/^ok: Made 1 item due/),
+            expect.stringMatching(/^ok: \w+: stage .* Reason: due in Anki\.$/),
         ]);
     });
 

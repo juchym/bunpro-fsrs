@@ -42,7 +42,19 @@
  */
 import type { BridgeCounts } from "@/anki/stubs";
 import type { ReviewState } from "@/bunpro/items";
-import type { StoredAnswer } from "@/storage";
+import type { Change, StoredAnswer } from "@/storage";
+import { messageOf } from "@/util";
+
+/** A move to `stage` on Bunpro failed; `change` is what was done before it did. */
+export class MoveError extends Error {
+    constructor(
+        readonly stage: number,
+        cause: unknown,
+        readonly change: (Change & { before: ReviewState }) | null,
+    ) {
+        super(messageOf(cause), { cause });
+    }
+}
 
 /** Bunpro gave the item a new review; the stub should follow it. */
 export interface ReviewReplaced {
@@ -95,8 +107,6 @@ export interface Park {
     review: ReviewState;
     /** The stage to park at (see stageForInterval: Later or Earlier). */
     stage: number;
-    /** When Anki wants the item, ms; null if Anki's day is unknown. */
-    wanted: number | null;
 }
 
 /** Event 5: the stub is new in Anki, but its item is in reviews on Bunpro. Remove it from them. */
@@ -108,8 +118,10 @@ export interface AnkiNew {
 /** Event 6: the item was removed from reviews on Bunpro, but Anki has it learned. */
 export interface AddBack {
     kind: "addBack";
+    /** The removed item's record. */
+    review: ReviewState;
     /** Where to park it once added (it comes back at stage 0, due now); null if Anki is due for it or is (re)learning it. */
-    park: { stage: number; wanted: number | null } | null;
+    park: { stage: number } | null;
 }
 
 /**
@@ -132,11 +144,11 @@ type BridgeEvent =
     | AnkiNew
     | AddBack;
 
-/** Something to tell the user about; `key` names it so it's reported once. */
+/** Why an item isn't synced; `key` names it so it's reported once. */
 export interface Problem {
     kind: "problem";
     key: string;
-    text: string;
+    reason: string;
 }
 
 /** Bookkeeping: Bunpro's counts are recorded in the stub. */

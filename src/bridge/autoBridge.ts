@@ -18,7 +18,13 @@
  * one; either way every answer is then sent like any other, with the counts
  * Bunpro has.
  */
-import { addStubNote, findStub } from "@/anki/stubs";
+import {
+    addStubNote,
+    cardStatsOf,
+    findStub,
+    readStubs,
+    type Stub,
+} from "@/anki/stubs";
 import type { LessonItem } from "@/bunpro/answers";
 import { fetchReview, type Item, type ReviewState } from "@/bunpro/items";
 import { takeLessonMisses } from "@/bunpro/lessonMisses";
@@ -30,6 +36,13 @@ import {
     type StoredAnswer,
 } from "@/storage";
 import { notify } from "@/ui/notice";
+
+import {
+    itemStats,
+    lessonBridgedEntry,
+    lessonNotBridgedEntry,
+    notBridgedEntry,
+} from "./entries";
 
 /** Items of the lesson quizzes loaded in this tab, by review ID. */
 const lessons = new Map<number, Item>();
@@ -84,36 +97,59 @@ export function lessonAnswers(
     }));
 }
 
+/** A lesson's new stub: the review it was made from, and its card if it could be read. */
+interface LessonStub {
+    review: ReviewState;
+    stub: Stub | null;
+}
+
 /**
  * Makes the stub of a lesson item that has none, if its type is switched on;
- * the review it was made from, or null if nothing was made (the warning for a
- * failure is shown here).
+ * null if nothing was made (the warning for a failure is shown here).
  */
 export async function bridgeLesson(
     link: AnkiLink,
     reviewId: number,
     lesson: Lesson,
-): Promise<ReviewState | null> {
+): Promise<LessonStub | null> {
     if (!loadAutoBridge()[lesson.type]) return null;
     const { misses: _, ...item } = lesson;
+    let review: ReviewState | null = null;
+    const stats = (card?: Stub | null) =>
+        itemStats(
+            item,
+            reviewId,
+            { before: review },
+            // A new card has no due date, so Anki's day isn't needed.
+            card === undefined
+                ? { before: null }
+                : { before: null, after: card && cardStatsOf(card, null) },
+        );
     try {
-        const review = await fetchReview(item);
+        review = await fetchReview(item);
         if (!review || review.id !== reviewId) return null; // not active (yet)
         if (await findStub(link, item)) return null;
         if (review.fsrs) {
-            notify(
-                "ok",
-                `${item.title}: not bridged, because Bunpro schedules it with its own FSRS.`,
-            );
+            const why = "Bunpro schedules it with its own FSRS";
+            notify("ok", notBridgedEntry(item.title, why), { stats: stats() });
             return null;
         }
-        await addStubNote(link, item, review);
-        return review;
-    } catch (error) {
-        notify(
-            "error",
-            `${item.title}: couldn't bridge the new lesson (${String(error)}). Bridge it from its page.`,
+        const { cardId } = await addStubNote(link, item, review);
+        // The stub is made whether or not its card can be read back.
+        const [stub = null] = await readStubs([cardId]).catch(
+            (error: unknown) => {
+                console.warn("[bunpro-fsrs] couldn't read the new card", error);
+                return [];
+            },
         );
+        notify("ok", lessonBridgedEntry(item.title, review.streak), {
+            stats: stats(stub),
+        });
+        return { review, stub };
+    } catch (error) {
+        notify("error", lessonNotBridgedEntry(item.title, error), {
+            stats: stats(),
+        });
         return null;
     }
 }

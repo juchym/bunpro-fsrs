@@ -6,16 +6,54 @@ import { onNotificationsChanged, unreadCounts } from "@/storage";
 
 import { type IconComponent, X } from "./icons";
 
+/**
+ * Gives `show` what `read` finds in the Log (null if it can't be read), now and
+ * after every change. One read runs at a time, and one more after it if the Log
+ * changed meanwhile, so a late reply never overwrites a newer one; none is shown
+ * after `stop`.
+ */
+export function followLog<T>(
+    read: () => Promise<T>,
+    show: (found: T | null) => void,
+) {
+    let running = false;
+    let again = false;
+    let stopped = false;
+    const refresh = async () => {
+        again = true;
+        if (running) return;
+        running = true;
+        while (again) {
+            again = false;
+            const found = await read().catch(() => null);
+            if (!stopped) show(found);
+        }
+        running = false;
+    };
+    const changed = () => void refresh();
+    const unsubscribe = onNotificationsChanged(changed);
+    changed();
+    return {
+        refresh: changed,
+        stop: () => {
+            stopped = true;
+            again = false;
+            unsubscribe();
+        },
+    };
+}
+
+const NONE_UNREAD = { errors: 0, warnings: 0 };
+
 /** The unread errors and warnings, kept current with every tab's. */
 export function useUnread() {
-    const [unread, setUnread] = useState(unreadCounts);
-    useEffect(() => {
-        const refresh = () => setUnread(unreadCounts());
-        const stop = onNotificationsChanged(refresh);
-        // One may have been logged between the first render and now.
-        refresh();
-        return stop;
-    }, []);
+    const [unread, setUnread] = useState(NONE_UNREAD);
+    useEffect(
+        () =>
+            followLog(unreadCounts, (found) => setUnread(found ?? NONE_UNREAD))
+                .stop,
+        [],
+    );
     return unread;
 }
 

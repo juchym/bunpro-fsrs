@@ -1,6 +1,7 @@
 /**
  * Carrying out the events detect.ts found (events.ts). Each handler does its
- * requests and returns what happened; syncDue.ts turns that into notices.
+ * requests and returns what happened, or reports a change on Bunpro as soon as
+ * it's made; entries.ts words both for the Log.
  */
 import { anki } from "@/anki/connect";
 import {
@@ -13,13 +14,17 @@ import {
     writeCounts,
 } from "@/anki/stubs";
 import type { HistoryEntry } from "@/bunpro/history";
-import { fetchReviewsFor, type ItemRef } from "@/bunpro/items";
-import { addReview, removeReview, setStreak } from "@/bunpro/streak";
+import {
+    fetchReviewsFor,
+    type ItemRef,
+    type ReviewState,
+} from "@/bunpro/items";
+import { addReview, removeReview } from "@/bunpro/streak";
 import {
     type FoundPart,
     loadExperiments,
-    type Recover,
     saveAnswer,
+    type StoredAnswer,
 } from "@/storage";
 
 import type {
@@ -32,21 +37,22 @@ import type {
     RecordCounts,
     ReviewReplaced,
 } from "./events";
-import { foundNotices } from "./foundNotices";
+import type { Moved, Notice, Why } from "./entries";
 import { unpairedEntries } from "./pairing";
-import { formatDay, repark } from "./repark";
-import { messageOf } from "@/util";
+import { afterChange, repark, setStages } from "./repark";
 
-/** Something to tell the user now. */
-export interface Notice {
-    kind: "notice";
-    level: "ok" | "warn";
-    text: string;
-    /** For ignored answers: what its Recover button needs. */
-    recover?: Recover;
-}
+/** Told of each change on Bunpro, as soon as it's made. */
+type Report = (change: Moved, why: Why) => Promise<void>;
 
-/** Follows the new review, as Link existing would; the notice to show. */
+/** What recovering ignored answers of the review needs, whichever way they were found. */
+export const ignoredOf = (name: string, review: ReviewState) => ({
+    reviewId: review.id,
+    item: review.item,
+    name,
+    counts: countsOf(review),
+});
+
+/** Follows the new review, as Link existing would. */
 export async function handleReplaced(
     stub: Stub,
     event: ReviewReplaced,
@@ -59,11 +65,7 @@ export async function handleReplaced(
     });
     stub.reviewId = event.reviewId;
     stub.counts = null;
-    return {
-        kind: "notice",
-        level: "ok",
-        text: `${stub.name}: Bunpro gave it a new review, so its stub now follows that one.`,
-    };
+    return { kind: "replaced" };
 }
 
 /** Records Bunpro's counts on the stub. */
@@ -108,9 +110,8 @@ export function dropHeardAgain<T extends { grade: 1 | 3 }>(
  * taken for older answers either. A history entry is sent if a route it was
  * listed by is on (last session, last 24 hours); the one answer for the older
  * ones only if that switch is on. With nothing sent, only the counts are
- * recorded, so the next sync doesn't find the same answers again; `sources`
- * tells by which switch how many weren't sent. Returns the notices for what
- * was left out when nothing was sent (otherwise the sent answers tell it).
+ * recorded, so the next sync doesn't find the same answers again. Returns a
+ * notice for each switch that left something out.
  *
  * `rows` are the card's review-log rows. Their Agains at the end are the ones
  * Anki already has for the attempt open when the stub last got an answer (a
@@ -134,7 +135,7 @@ export async function handleFoundAnswers(
     const takenMisses = taken.filter((entry) => !entry.correct).length;
     // A sent entry both lists have counts under the last session if that
     // switch is on, else under the last 24 hours: the one that got it sent.
-    const sourceOf = ({ sources }: HistoryEntry): Source =>
+    const sourceOf = ({ sources }: HistoryEntry): Exclude<Source, "older"> =>
         sources.lastSession && experiments.lastSession
             ? "lastSession"
             : "last24h";
@@ -151,13 +152,17 @@ export async function handleFoundAnswers(
         olderCount === 0 ? [] : misses > takenMisses ? [1, 3] : [3];
     // The totals can count more misses than there are older reviews (past 100).
     const missed = Math.min(olderCount, Math.max(0, misses - takenMisses));
-    const lacked: { grade: 1 | 3; hour?: number; source: Source }[] = [];
+    const lacked: {
+        grade: 1 | 3;
+        hour?: number;
+        source: NonNullable<StoredAnswer["source"]>;
+    }[] = [];
+    const older = { kind: "older", reviews: olderCount, missed } as const;
     if (experiments.older)
-        for (const grade of olderGrades)
-            lacked.push({ grade, source: "older" });
+        for (const grade of olderGrades) lacked.push({ grade, source: older });
     for (const entry of [...sent].reverse()) {
         const { correct, hour } = entry;
-        const source = sourceOf(entry);
+        const source = { kind: sourceOf(entry) };
         if (!correct) lacked.push({ grade: 1, hour, source });
         lacked.push({ grade: 3, hour, source });
     }
@@ -168,10 +173,9 @@ export async function handleFoundAnswers(
             ({ sources }) =>
                 (sources.lastSession ? "lastSession" : "last24h") === source,
         );
-    const skipped = notSent.length + (experiments.older ? 0 : olderCount);
     const sentGrades = (source: Source) =>
-        queued.filter((q) => q.source === source).map((q) => q.grade);
-    // What a source sent, or, if its switch is off, what it would have sent.
+        queued.filter((q) => q.source.kind === source).map((q) => q.grade);
+    // What a source left out, and what recovering it would need.
     const part = (source: Source): FoundPart => {
         if (source === "older")
             return experiments.older
@@ -183,36 +187,26 @@ export async function handleFoundAnswers(
                   }
                 : { sent: 0, left: olderCount, grades: olderGrades, missed };
         const entries = leftOf(source);
-        const given = sent.filter((entry) => sourceOf(entry) === source);
         return {
-            sent: given.length,
+            sent: sent.filter((entry) => sourceOf(entry) === source).length,
             left: entries.length,
-            grades:
-                entries.length > 0
-                    ? [...entries]
-                          .reverse()
-                          .flatMap(({ correct }) => (correct ? [3] : [1, 3]))
-                    : sentGrades(source),
-            // Not derived from the grades: Anki may already have an Again.
-            reviews: [...(given.length > 0 ? given : entries)]
+            grades: [...entries]
                 .reverse()
-                .map(({ correct }) => correct),
+                .flatMap(({ correct }) => (correct ? [3] : [1, 3])),
         };
     };
-    const sources = () => ({
-        lastSession: part("lastSession"),
-        last24h: part("last24h"),
-        older: part("older"),
-    });
+    const left = leftOut(
+        {
+            lastSession: part("lastSession"),
+            last24h: part("last24h"),
+            older: part("older"),
+        },
+        review,
+        stub.name,
+    );
     if (queued.length === 0) {
         await writeCounts(stub.noteId, countsOf(review));
-        // Nothing was sent, so no answer tells what was found: say it here.
-        return foundNotices(sources(), review, stub.name).map((notice) => ({
-            ...notice,
-            kind: "notice",
-            level: "ok",
-            text: `${stub.name}: ${notice.text}`,
-        }));
+        return left;
     }
     // Inferred answers are older than every history entry: they take the ms
     // just before the oldest taken hour (or before now), in their order.
@@ -222,26 +216,38 @@ export async function handleFoundAnswers(
     // second sync can't find more answers for the item while these wait
     // (syncDue skips items with waiting answers), so the keys stay unique.
     await Promise.all(
-        queued.map(({ grade, hour }, i) =>
+        queued.map(({ grade, hour, source }, i) =>
             saveAnswer({
                 reviewId,
                 grade,
                 at: hour === undefined ? oldest - inferred + i : hour + i,
                 review,
-                ...(i === queued.length - 1
-                    ? {
-                          found: {
-                              answered,
-                              fromHistory: sent.length,
-                              ...(skipped > 0 ? { skipped } : {}),
-                              sources: sources(),
-                          },
-                      }
-                    : {}),
+                source,
             }),
         ),
     );
-    return [];
+    return left;
+}
+
+/** A notice, with its Recover button, for each source whose switch left reviews out. */
+export function leftOut(
+    sources: Record<Source, FoundPart>,
+    review: ReviewState,
+    name: string,
+): Notice[] {
+    return (["lastSession", "last24h", "older"] as const).flatMap((source) => {
+        const part = sources[source];
+        if (part.left === 0) return [];
+        const recover = {
+            ...ignoredOf(name, review),
+            kind: "found" as const,
+            source,
+            part,
+        };
+        return [
+            { kind: "notSent" as const, source, grades: part.grades, recover },
+        ];
+    });
 }
 
 /**
@@ -279,48 +285,26 @@ export async function handleReset(
             rows.filter((row) => row.id >= event.startedAt),
         );
     else await writeCounts(stub.noteId, counts);
-    return [
-        {
-            kind: "notice",
-            level: "warn",
-            text: `${stub.name}: reset on Bunpro. Anki keeps its schedule and Bunpro follows it; to start over, reset its stub in Anki.`,
-        },
-        ...found,
-    ];
+    return [{ kind: "reset" }, ...found];
 }
 
 /**
  * Lowers the item one stage, which makes it due on Bunpro at once. At stage 0
  * it is raised to 1 first. If the lowering then fails, the item stays at
  * stage 1, not due, and the next check lowers it 1 → 0 the normal way: it is
- * due in Anki still. Logs what Bunpro reported before and right after, to
- * find out why a lowered item sometimes still showed as not due on the next
- * sync (at stage 0 that reads "stage 0 → 0": the stage is read back).
+ * due in Anki still.
  */
 export async function handleAnkiDue(
-    stub: Stub,
     item: ItemRef,
-    event: AnkiDue,
+    { review }: AnkiDue,
+    report: Report,
 ): Promise<void> {
-    const { review } = event;
-    if (review.streak <= 0) {
-        await setStreak(review.id, 1);
-        await setStreak(review.id, 0);
-    } else {
-        await setStreak(review.id, review.streak - 1);
-    }
-    const unread = (why: string) =>
-        `stage ${review.streak} → ?, next_review ${review.nextReview} → ? (after: couldn't read (${why}))`;
-    const change = await fetchReviewsFor([item]).then(
-        ([now]) =>
-            now
-                ? `stage ${review.streak} → ${now.streak}, next_review ${review.nextReview} → ${now.nextReview}`
-                : unread("not in the reviews"),
-        (error: unknown) => unread(messageOf(error)),
+    const change = await setStages(
+        item,
+        review,
+        review.streak <= 0 ? [1, 0] : [review.streak - 1],
     );
-    console.info(
-        `[bunpro-fsrs] made due: ${stub.name} (review ${review.id}) ${change}, now ${new Date().toISOString()}`,
-    );
+    await report(change, { why: "ankiDue" });
 }
 
 /**
@@ -335,54 +319,80 @@ export async function handleAnkiDue(
 export async function handleAnkiNew(
     stub: Stub,
     item: ItemRef,
-    event: AnkiNew,
+    { review }: AnkiNew,
+    report: Report,
 ): Promise<boolean> {
     const now = (await readStubs([stub.cardId])).at(0);
     if (now?.cardType !== 0) return false;
-    await removeReview(event.review.id, item);
+    const reply = await removeReview(review.id, item);
+    const after = await afterChange(reply, item, review.id);
+    await report(
+        { item, reviewId: review.id, before: review, after },
+        { why: "ankiNew" },
+    );
     await writeCounts(stub.noteId, { studied: 0, misses: 0 });
     return true;
 }
 
 /**
  * Adds the removed item back to reviews (stage 0, due now) and parks it if
- * Anki isn't due for it. Returns where it is now, for the notice. Bunpro's
- * counts are recorded as the stub's, whatever they are after the removal: if
- * they dropped, the next sync would take it for a reset on Bunpro.
+ * Anki isn't due for it. Bunpro's counts are recorded as the stub's, whatever
+ * they are after the removal: if they dropped, the next sync would take it for
+ * a reset on Bunpro. The item is reported as added even if what follows fails.
  */
 export async function handleAddBack(
     stub: Stub,
     item: ItemRef,
-    event: AddBack,
-): Promise<string> {
+    { review: before, park }: AddBack,
+    report: Report,
+): Promise<void> {
     await addReview(item);
-    const review = (await fetchReviewsFor([item])).at(0);
+    let after: ReviewState | null = null;
+    let parked = false;
+    const added = () =>
+        report(
+            { item, reviewId: after?.id ?? before.id, before, after },
+            { why: "addBack", parked, blocked: blockedBy(stub.queue) },
+        );
+    const reviews = await fetchReviewsFor([item]).catch(
+        async (error: unknown) => {
+            await added();
+            throw error;
+        },
+    );
+    const review = reviews.at(0);
     if (!review)
         throw new Error(
             "Bunpro doesn't show the item in its reviews after adding it.",
         );
-    await writeCounts(stub.noteId, countsOf(review));
-    const { park } = event;
-    if (!park) return "stage 0, due now";
-    await repark(item, review.id, park.stage);
-    return parkedAt(stub, park.stage, park.wanted);
+    after = review;
+    try {
+        await writeCounts(stub.noteId, countsOf(review));
+        if (!park) return;
+        const change = await repark(item, review.id, park.stage);
+        if (change) {
+            after = change.after;
+            parked = true;
+        }
+    } finally {
+        await added();
+    }
 }
 
-/** Where a parked item is: "stage 5, due in Anki Dec 20, 2026". */
-function parkedAt(stub: Stub, stage: number, wanted: number | null): string {
-    const at = `stage ${stage}`;
-    if (wanted === null) return at;
-    // A suspended or buried card's due date means nothing: it isn't coming.
-    const blocked = blockedBy(stub.queue);
-    return `${at}, ${blocked ? `${blocked} in Anki` : `due in Anki ${formatDay(wanted)}`}`;
-}
-
-/** Re-parks the item at its interval's stage; the entry for the moved list. */
+/** Re-parks the item at its interval's stage; false if it was there already. */
 export async function handlePark(
     stub: Stub,
     item: ItemRef,
-    event: Park,
-): Promise<string> {
-    const stage = await repark(item, event.review.id, event.stage);
-    return `${stub.name} → ${parkedAt(stub, stage, event.wanted)}`;
+    { review, stage }: Park,
+    report: Report,
+): Promise<boolean> {
+    const change = await repark(item, review.id, stage);
+    if (!change) return false;
+    await report(change, {
+        why: "park",
+        stage,
+        interval: stub.interval,
+        blocked: blockedBy(stub.queue),
+    });
+    return true;
 }

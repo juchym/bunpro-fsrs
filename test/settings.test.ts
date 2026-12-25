@@ -7,6 +7,7 @@ import {
     screen,
     waitFor,
 } from "@testing-library/preact";
+import { IDBObjectStore } from "fake-indexeddb";
 import { h } from "preact";
 import {
     afterEach,
@@ -431,10 +432,7 @@ describe("linked", () => {
         await click("Sync now");
         const gone = await screen.findByText(/not found on Bunpro/);
         expect(gone.className).toBe("error");
-        const madeDue = [
-            ...document.querySelectorAll(".sync-check p.hint"),
-        ].map((p) => p.textContent);
-        expect(madeDue.some((t) => /gp2|due/.test(t))).toBe(true);
+        await see("Changed 1 item: see the Log.");
         expect(text()).toContain("Last synced: 0 s ago.");
         vi.setSystemTime(NOW + 120e3);
         vi.advanceTimersByTime(1000);
@@ -447,7 +445,9 @@ describe("linked", () => {
         world().failSet.add(10);
         await open();
         await click("Sync now");
-        const failed = await screen.findByText(/Not synced: gp1 \(/);
+        const failed = await screen.findByText(
+            /gp1: not moved to stage 4\. Reason: /,
+        );
         expect(failed.className).toBe("error");
     });
 
@@ -457,7 +457,8 @@ describe("linked", () => {
             item: { gp: 1, isDue: true, next: NOW + 86400e3 },
             fails: false,
             kind: "ok",
-            said: /^Made 1 item due on Bunpro/,
+            said: /^Changed 1 item: see the Log\.$/,
+            logged: /^gp1: stage 5 → 4, .* Reason: due in Anki\.$/,
         },
         {
             name: "finds nothing to change",
@@ -465,6 +466,7 @@ describe("linked", () => {
             fails: false,
             kind: "ok",
             said: /^Nothing to change: /,
+            logged: /^Nothing to change: /,
         },
         {
             name: "fails",
@@ -472,10 +474,11 @@ describe("linked", () => {
             fails: true,
             kind: "error",
             said: /^Couldn't sync: .*503/,
+            logged: /^Couldn't sync: .*503/,
         },
     ])(
         "shows and logs once a manual sync that $name",
-        async ({ item, fails, kind, said }) => {
+        async ({ item, fails, kind, said, logged }) => {
             vi.spyOn(console, "warn").mockImplementation(() => {});
             setup([item]);
             if (fails)
@@ -484,7 +487,7 @@ describe("linked", () => {
             await click("Sync now");
             expect(await screen.findAllByText(said)).toHaveLength(1);
             expect(world().notices.map((n) => n.kind)).toEqual([kind]);
-            expect(world().notices[0]?.text).toMatch(said);
+            expect(world().notices[0]?.text).toMatch(logged);
         },
     );
 
@@ -504,8 +507,10 @@ describe("linked", () => {
         await see("Found answers given elsewhere: see the Log.");
         // Settings' own line: the Log has the answers.
         expect(world().notices.map((n) => n.text)).toEqual([
-            expect.stringMatching(/^gp1: Recovered 1 review/),
-            expect.stringMatching(/^gp1: Good → review/),
+            expect.stringMatching(
+                /^gp1: Good sent to Anki → review, .* Reason: 1 review on another device, older than 24 hours \(Correct\); time unknown\.$/,
+            ),
+            expect.stringMatching(/^gp1: stage .* Reason: /),
         ]);
     });
 
@@ -520,7 +525,7 @@ describe("linked", () => {
         await open();
         expect(text()).toContain("Last synced: 2 min ago.");
         await click("Unlink…");
-        await click("Unlink, keep stubs");
+        await click("Unlink");
         await button("Create");
         type("Note type name", "Stub 2");
         // Held from the link on, not while the deck is created.
@@ -660,7 +665,9 @@ describe("tabs", () => {
         storage.addNotification("warn", "Hm");
         storage.addNotification("error", "Oh");
         await open();
-        expect(tabs()).toEqual(["General", "Experiments", "Log2"]);
+        await waitFor(() => {
+            expect(tabs()).toEqual(["General", "Experiments", "Log2"]);
+        });
         openTab(/^Log/);
         await waitFor(() => {
             expect(tabs()).toEqual(["General", "Experiments", "Log"]);
@@ -706,7 +713,8 @@ describe("tabs", () => {
         for (const [name, content] of Object.entries(shown)) {
             openTab(new RegExp(`^${name}`));
             expect(body()).toBe(first);
-            expect(first?.contains(content())).toBe(true);
+            const found = await waitFor(content);
+            expect(first?.contains(found)).toBe(true);
             const close = screen.getByRole("button", { name: "Close" });
             expect(close.title).toBe("Close");
             expect(close.closest(".buttons")).toBeNull();
@@ -728,7 +736,7 @@ describe("tabs", () => {
     it("leave unlinking at its natural height", async () => {
         await open();
         await click("Unlink…");
-        await button("Unlink, keep stubs");
+        await button("Unlink");
         expect(body()).toBeNull();
     });
 
@@ -745,8 +753,17 @@ describe("tabs", () => {
     });
 });
 
+const logged = () => world().notices;
+const entry = (text: string) => ({ kind: "ok", text });
+const UNLINKED = "Unlinked from Anki deck did:1. Its stubs stay in Anki.";
+
 describe("unlinking", () => {
-    it("unlinks, keeping the stubs", async () => {
+    const unlink = async () => {
+        await click("Unlink…");
+        await click("Unlink");
+    };
+
+    it("asks first, then unlinks without touching Anki's stubs", async () => {
         setup([
             { gp: 1, next: null },
             { gp: 2, next: null },
@@ -754,48 +771,114 @@ describe("unlinking", () => {
         await open();
         await click("Unlink…");
         expect(text()).toContain("Unlink deck did:1?");
-        await button("Unlink and delete 2 stubs");
+        expect(text()).toContain("search mid:2 in Anki's Browser");
         await click("Cancel");
-        await click("Unlink…");
-        await click("Unlink, keep stubs");
-        await screen.findByText("Checking Anki…");
+        expect(logged()).toEqual([]);
+        await unlink();
+        await screen.findByRole("tab", { name: "Create new" });
         expect(storage.loadLink()).toBeNull();
         expect(world().stubs.size).toBe(2);
+        expect(world().anki).toEqual([]);
+        expect(logged()).toEqual([entry(UNLINKED)]);
     });
 
-    it("unlinks and deletes the stubs", async () => {
-        setup([{ gp: 1, next: null }]);
+    it("works with Anki closed", async () => {
+        world().ankiDown = true;
         await open();
-        await click("Unlink…");
-        await click("Unlink and delete 1 stub");
-        await screen.findByText("Checking Anki…");
-        expect(world().stubs.size).toBe(0);
+        await unlink();
+        await screen.findByRole("tab", { name: "Create new" });
+        expect(storage.loadLink()).toBeNull();
+        expect(logged()).toEqual([entry(UNLINKED)]);
     });
 
-    it("shows failures to count or delete", async () => {
-        setup([{ gp: 1, next: null }]);
-        world().before.findNotes = () => {
-            throw new Error("busy");
-        };
+    it.each([
+        [1, "1 answer waiting for Anki was dropped."],
+        [2, "2 answers waiting for Anki were dropped."],
+    ])("says how many waiting answers it dropped: %i", async (n, dropped) => {
+        for (let at = 1; at <= n; at++)
+            await storage.saveAnswer({ reviewId: 10, grade: 3, at });
         await open();
-        await click("Unlink…");
-        expect(
-            await screen.findByText("AnkiError: AnkiConnect findNotes: busy"),
-        ).toBeTruthy();
-        const del = await button("Unlink and delete … stubs");
-        expect((del as HTMLButtonElement).disabled).toBe(true);
-        cleanup();
+        await unlink();
+        await screen.findByRole("tab", { name: "Create new" });
+        expect(await storage.loadAnswers()).toEqual([]);
+        expect(logged()).toEqual([entry(`${UNLINKED} ${dropped}`)]);
+    });
 
-        world().before.deleteNotes = () => {
-            throw new Error("busy");
-        };
+    it("logs once for a double click", async () => {
         await open();
         await click("Unlink…");
-        await click("Unlink and delete 1 stub");
-        expect(
-            await screen.findByText("AnkiError: AnkiConnect deleteNotes: busy"),
-        ).toBeTruthy();
-        expect(storage.loadLink()).not.toBeNull();
-        await button("Unlink and delete 1 stub");
+        const confirm = await button("Unlink");
+        fireEvent.click(confirm);
+        fireEvent.click(confirm);
+        await screen.findByRole("tab", { name: "Create new" });
+        expect(logged()).toEqual([entry(UNLINKED)]);
+    });
+
+    it.each([
+        ["cleared", ["clear"]],
+        ["read or cleared", ["getAll", "clear"]],
+    ] as const)(
+        "logs it once when the queue can't be %s",
+        async (_, broken) => {
+            await storage.saveAnswer({ reviewId: 10, grade: 3, at: 1 });
+            for (const method of broken)
+                vi.spyOn(IDBObjectStore.prototype, method).mockImplementation(
+                    () => {
+                        throw new Error("full");
+                    },
+                );
+            await open();
+            await unlink();
+            const failed = await screen.findByText(/Can't store answers.*full/);
+            expect(failed).toBeTruthy();
+            expect(storage.loadLink()).toBeNull();
+            // Still waiting, so not said to be dropped.
+            expect(logged()).toEqual([entry(UNLINKED)]);
+            await click("Unlink");
+            await screen.findByText(/Can't store answers.*full/);
+            expect(logged()).toEqual([entry(UNLINKED)]);
+        },
+    );
+});
+
+describe("linking, in the Log", () => {
+    it("says which deck, and which one it replaced", async () => {
+        await open(null);
+        await button("Create");
+        type("Note type name", "Stub 2");
+        await create();
+        await see("Linked to deck did:1 ");
+        expect(logged()).toEqual([entry("Linked to Anki deck did:1.")]);
+
+        await click("Set up again");
+        await button("Create");
+        type("Deck name", "Other");
+        type("Note type name", "Stub 3");
+        await create();
+        await see("Linked to deck did:10 ");
+        expect(logged().slice(1)).toEqual([
+            entry("Linked to Anki deck did:10 instead of did:1."),
+        ]);
+    });
+
+    it("says it's the same deck again", async () => {
+        setup([{ gp: 1, next: null }]);
+        await open();
+        await click("Set up again");
+        openTab("Link existing");
+        await click("Check");
+        await click("Link");
+        await see("Linked to deck did:1 ");
+        expect(logged()).toEqual([entry("Linked to Anki deck did:1 again.")]);
+    });
+
+    it("leaves out adding the account to an old link", async () => {
+        storage.saveLink({ ...LINK, bunproUserId: undefined }, { quiet: true });
+        const { accountMismatch } = await import("@/bunpro/account");
+        const old = storage.loadLink();
+        if (!old) throw new Error("not linked");
+        expect(await accountMismatch(old)).toBeNull();
+        expect(storage.loadLink()?.bunproUserId).toBe(1);
+        expect(logged()).toEqual([]);
     });
 });

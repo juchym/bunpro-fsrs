@@ -12,20 +12,23 @@
  * buried stub's answer is dropped with a warning, so it can't hold up the
  * others.
  *
- * `applyToStub` answers the stub and records Bunpro's counts. The Bunpro item
- * follows Anki (is re-parked) and the user is told once for the waiting answers
- * of a review: after its last one. Each answer gets a notice of its own.
+ * `applyToStub` answers the stub and records Bunpro's counts. Each answer gets
+ * a Log entry of its own as Anki takes it, and the Bunpro item follows Anki
+ * (is re-parked) once for the waiting answers of a review: after its last one.
  * `afterAnswers` runs syncing under the same lock, after the waiting answers,
  * and `underLock` anything else that must not overlap them (bridging).
  */
 import { AnkiError } from "@/anki/connect";
 import {
+    ankiDayOrNull,
     answerStub,
     answersSince,
     blockedBy,
     countsOf,
+    cardState,
     findStubByReviewId,
     openMisses,
+    reviewEases,
     reviewRows,
     type Stub,
     writeCounts,
@@ -39,14 +42,24 @@ import { markSynced, tracked } from "@/status";
 
 import { bridgeLesson, lessonAnswers, takeLesson } from "./autoBridge";
 import type { Answer } from "./events";
-import { foundNotices, told, wrapupNotice } from "./foundNotices";
-import { describeAnswer, followAnki } from "./repark";
+import {
+    answerEntry,
+    answerReason,
+    blockedEntry,
+    heldEntry,
+    itemStats,
+    noticeReport,
+    stubStats,
+} from "./entries";
+import { leftOut } from "./handle";
+import { followAnki } from "./repark";
 import { recoverSending } from "./sending";
 import {
     adoptLegacyAnswers,
     answerKey,
     deleteAnswer,
     deleteSending,
+    type CardStats,
     type Lesson,
     loadAnswers,
     loadLink,
@@ -144,26 +157,26 @@ export function forwardAnswer(answer: BunproAnswer): void {
     });
 }
 
-/** What the waiting answers of one review did so far in a flush: what its notice tells. */
+/** An answer Anki took, and the card as it left it (null if it couldn't be read). */
+interface Sent {
+    stored: StoredAnswer;
+    state: CardStats | null;
+    /** Bunpro's state of the review, for the Log. */
+    review: ReviewState | null;
+}
+
+/** What the waiting answers of one review did so far in a flush. */
 interface Run {
-    /** The grades Anki took. */
-    grades: (1 | 3)[];
-    /** The notices of the answers Anki took before the last, not told yet. */
-    lines: { text: string; failed: boolean }[];
-    /** The answer of the last of those lines, and what it was called. */
-    untold?: { stored: StoredAnswer; label: string };
+    /** The last of them: what Bunpro follows. */
+    sent?: Sent;
     /** The lesson, once the answer carrying it was met. */
     lesson?: Lesson;
-    /** Whether this lesson made the stub. */
-    bridged?: boolean;
     /**
      * Bunpro's state for the lesson's answers, whose counts are recorded; null
      * if it couldn't be had. Read once a run, also if the lesson's first
      * answers went in an earlier one.
      */
     review?: ReviewState | null;
-    /** The misses given elsewhere that were queued from the review page's list. */
-    wrapup?: { misses: number };
 }
 
 /**
@@ -177,16 +190,8 @@ export function flushPending(): Promise<void> {
         // A tab still running an older script version may have written the old list.
         await adoptLegacyAnswers();
         // One run per review: answers of several reviews may be interleaved in the
-        // queue (found at the same moment), but each review's source is told and
-        // followed once.
-        const runs = new Map<number, Run>();
-        try {
-            await sendWaiting(runs);
-        } finally {
-            // A run cut off (held, stopped or failed) still tells the answers Anki
-            // took; its source is told when its last answer is finally sent.
-            for (const run of runs.values()) tellLines(run);
-        }
+        // queue (found at the same moment), but each review is followed once.
+        await sendWaiting(new Map());
     });
 }
 
@@ -198,12 +203,12 @@ async function sendWaiting(runs: Map<number, Run>): Promise<void> {
         const waiting = await loadAnswers();
         const next = waiting.find((a) => !held.has(a.reviewId));
         if (!next) return;
-        // The Bunpro item follows Anki, and the user is told, only after the
-        // last waiting answer of the review: not after each of several.
+        // The Bunpro item follows Anki only after the last waiting answer of
+        // the review: not after each of several.
         const last = waiting.every(
             (a) => a === next || a.reviewId !== next.reviewId,
         );
-        const run = runs.get(next.reviewId) ?? { grades: [], lines: [] };
+        const run = runs.get(next.reviewId) ?? {};
         runs.set(next.reviewId, run);
         const outcome = await forward(next, run, last);
         if (outcome === "stop") return;
@@ -212,12 +217,7 @@ async function sendWaiting(runs: Map<number, Run>): Promise<void> {
             continue;
         }
         await deleteAnswer(next);
-        if (last) {
-            // Normally told already; not if the last answer wasn't sent (its
-            // stub is gone or blocked now).
-            tellLines(run);
-            runs.delete(next.reviewId);
-        }
+        if (last) runs.delete(next.reviewId);
     }
 }
 
@@ -235,11 +235,29 @@ let ankiProblemTold = false;
 const warned = new Map<string, string>();
 
 /** Warns that a waiting answer is held, once for each reason until it's sent. */
-function warnOnce(stored: StoredAnswer, text: string): void {
+async function warnOnce(
+    stored: StoredAnswer,
+    stub: Stub,
+    reason: string,
+    review: ReviewState | null,
+): Promise<void> {
     const key = answerKey(stored);
+    const text = heldEntry(stub.name, stored.grade, reason);
     if (warned.get(key) === text) return;
     warned.set(key, text);
-    notify("warn", text);
+    await warnUnsent(stub, text, review);
+}
+
+/** Logs a warning about an answer Anki didn't take: the card is as it was. */
+async function warnUnsent(
+    stub: Stub,
+    text: string,
+    review: ReviewState | null,
+): Promise<void> {
+    const today = await ankiDayOrNull();
+    notify("warn", text, {
+        stats: stubStats(stub, { before: review }, today),
+    });
 }
 
 /**
@@ -248,22 +266,30 @@ function warnOnce(stored: StoredAnswer, text: string): void {
  * lesson's. An Again is only checked on a relearning card: a review card has no
  * open attempt, and a learning card's Agains include the lesson's write-up,
  * which Bunpro doesn't count as a miss. A failed read doesn't hold up the
- * answer.
+ * answer. `read` is Bunpro's review if it was asked for (null if it couldn't
+ * be had), so the Log needn't ask again.
  */
-async function isRepeat(stub: Stub, stored: StoredAnswer): Promise<boolean> {
+async function isRepeat(
+    stub: Stub,
+    stored: StoredAnswer,
+): Promise<{ repeat: boolean; read?: ReviewState | null }> {
     const { grade, review, lesson, fromLesson } = stored;
-    if (review || lesson || fromLesson || !stub.item) return false;
-    if (grade === 3 ? !stub.counts : stub.cardType !== 3) return false;
+    if (review || lesson || fromLesson || !stub.item) return { repeat: false };
+    if (grade === 3 ? !stub.counts : stub.cardType !== 3)
+        return { repeat: false };
+    let read: ReviewState | null = null;
     try {
         const reviews = await fetchReviewsFor([stub.item]);
-        const now = reviews.find((r) => r.id === stored.reviewId);
-        if (!now) return false;
-        return grade === 3
-            ? isCounted(stub, now)
-            : await hasEveryMiss(stub, now);
+        read = reviews.find((r) => r.id === stored.reviewId) ?? null;
+        if (!read) return { repeat: false, read };
+        const repeat =
+            grade === 3
+                ? isCounted(stub, read)
+                : await hasEveryMiss(stub, read);
+        return { repeat, read };
     } catch (error) {
         console.warn("[bunpro-fsrs] couldn't check for a repeat", error);
-        return false;
+        return { repeat: false, read };
     }
 }
 
@@ -311,17 +337,29 @@ async function reviewOf(
  * answer (one given here), they are read, and recorded only for a Good that is
  * the one answer they are ahead of the stub's by: any other is for syncing to
  * tell. Bunpro counts a miss only with its wrap-up, so an Again never is.
+ * Returns Bunpro's state as far as it was known or read.
  */
 async function recordDropped(
     stub: Stub,
     { reviewId, grade, review }: Answer,
-): Promise<void> {
-    if (review) return writeCounts(stub.noteId, countsOf(review));
-    if (grade === 1) return;
+): Promise<ReviewState | null> {
+    if (review) {
+        await writeCounts(stub.noteId, countsOf(review));
+        return review;
+    }
+    if (grade === 1) return null;
     const now = await reviewOf(stub, reviewId);
     if (now && stub.counts && now.timesStudied === stub.counts.studied + 1)
         await writeCounts(stub.noteId, countsOf(now));
+    return now;
 }
+
+/** The card before an answer, for the Log; null if it can't be read, which holds nothing up. */
+const cardBefore = (cardId: number): Promise<CardStats | null> =>
+    cardState(cardId).catch((error: unknown) => {
+        console.warn("[bunpro-fsrs] couldn't read the answer's card", error);
+        return null;
+    });
 
 /** Sends one waiting answer to its stub. */
 async function forward(
@@ -335,46 +373,52 @@ async function forward(
     // wait until it's signed in again.
     if (await pausedForAccount(link, (text) => notify("warn", text)))
         return "stop";
-    const label = stored.grade === 3 ? "Good" : "Again";
+    const { grade } = stored;
     try {
         let stub = await findStubByReviewId(link, stored.reviewId);
         if (stored.lesson) {
             run.lesson = stored.lesson;
             // A new lesson may get its stub now, if its type is switched on.
-            const review =
+            const made =
                 !stub &&
                 (await bridgeLesson(link, stored.reviewId, stored.lesson));
-            if (review) {
-                run.review = review;
-                run.bridged = true;
-                stub = await findStubByReviewId(link, stored.reviewId);
+            if (made) {
+                run.review = made.review;
+                stub =
+                    made.stub ??
+                    (await findStubByReviewId(link, stored.reviewId));
             }
         }
         // Not bridged: nothing to send the answer to.
         if (!stub) return "done";
         if (stub.newer) {
             // Kept, like a refused answer, in case the script is updated in time.
-            warnOnce(
-                stored,
-                `${stub.name}: its bridge state was written by a newer version of this script, so ${label} wasn't sent. Update the script. Will retry.`,
-            );
+            const why =
+                "its stub was written by a newer version of this script; update the script";
+            const known = stored.review ?? run.review ?? null;
+            await warnOnce(stored, stub, why, known);
             return "hold";
         }
         if ((stored.lesson || stored.fromLesson) && run.review === undefined)
             run.review = await reviewOf(stub, stored.reviewId);
+        // Whether this Good closes misses; null if an earlier send did it, so
+        // that only the review log can tell.
+        let passed: boolean | null = null;
+        // The card just before the send; unknown if an earlier one took it.
+        let before: CardStats | null = null;
+        // Bunpro's review if the repeat check asked for it (see isRepeat).
+        let read: ReviewState | null | undefined;
         // An earlier send of this answer may have reached Anki after all.
         if (!(await recoverSending(stub, answerKey(stored)))) {
             // After recoverSending: the stub's counts include an earlier send.
-            if (await isRepeat(stub, stored)) {
+            const checked = await isRepeat(stub, stored);
+            read = checked.read;
+            if (checked.repeat) {
                 console.info(
-                    `[bunpro-fsrs] ${stub.name}: Bunpro counted no new answer, so a repeated ${label} wasn't sent to Anki.`,
+                    `[bunpro-fsrs] ${stub.name}: Bunpro counted no new answer, so a repeated ${grade === 3 ? "Good" : "Again"} wasn't sent to Anki.`,
                 );
                 // It was to end the run: the answer before it does instead.
-                if (last && run.untold) {
-                    run.lines.pop();
-                    const { stored: sent, label } = run.untold;
-                    await tell(stub, sent, run, label);
-                }
+                if (last && run.sent) await follow(stub, run.sent);
                 return "done";
             }
             const answer: Answer = {
@@ -382,37 +426,44 @@ async function forward(
                 ...stored,
                 ...(stored.review || !run.review ? {} : { review: run.review }),
             };
-            const applied = await applyToStub(stub, answer, () =>
+            // Read before the Good is sent. A lesson's Good isn't a wrap-up's.
+            passed =
+                grade === 3 &&
+                !stored.fromLesson &&
+                (await openMisses(stub.cardId)) > 0;
+            before = await cardBefore(stub.cardId);
+            const applied = await applyToStub(stub, answer, passed, () =>
                 deleteAnswer(stored),
             );
             if (applied.kind === "refused") {
+                const known = answer.review ?? read ?? null;
                 if (applied.blocked) {
-                    await recordDropped(stub, answer);
-                    notify(
-                        "warn",
-                        `${stub.name}: the stub is ${applied.blocked} in Anki, so ${label} wasn't sent. Unsuspend or unbury it to keep it in step.`,
+                    const recorded = await recordDropped(stub, answer);
+                    await warnUnsent(
+                        stub,
+                        blockedEntry(stub.name, grade, applied.blocked),
+                        known ?? recorded,
                     );
                     return "done";
                 }
-                warnOnce(
-                    stored,
-                    `${stub.name}: Anki refused ${label} (card open in Anki's reviewer?). Will retry.`,
-                );
+                const why =
+                    "Anki refused it (card open in Anki's reviewer?); it will be retried";
+                await warnOnce(stored, stub, why, known);
                 return "hold";
             }
         }
         ankiProblemTold = false;
         markSynced();
         warned.delete(answerKey(stored));
-        if (stored.wrapup) run.wrapup = stored.wrapup;
-        const sent = sentLabel(run, label);
-        run.grades.push(stored.grade);
+        // Bunpro's state, asked for only if nothing here has it yet.
+        let review = stored.review ?? (read === undefined ? run.review : read);
+        if (review === undefined)
+            review = await reviewOf(stub, stored.reviewId);
         // Read now, while the card is as this answer left it.
-        if (last) await tell(stub, stored, run, sent);
-        else {
-            run.lines.push(await lineOf(stub, sent));
-            run.untold = { stored, label: sent };
-        }
+        const state = await tellAnswer(stub, stored, passed, before, review);
+        run.sent = { stored, state, review };
+        await tellLeftOut(stub, stored);
+        if (last) await follow(stub, run.sent);
         return "done";
     } catch (error) {
         // Every flush meets the same problem until it's solved: told once.
@@ -429,127 +480,86 @@ async function forward(
     }
 }
 
-/**
- * How the answer being sent is told: a lesson's first answer is the write-up's
- * Again, then come its quiz misses; the rest are named by their grade.
- */
-function sentLabel({ lesson, grades }: Run, label: string): string {
-    if (lesson && grades.length === 0) return "Again (write-up)";
-    if (lesson && grades.length <= lesson.misses) return "Again (miss)";
-    return label;
-}
-
-/** The notice of an answer that isn't its run's last: what it did to the card, without following on Bunpro. */
-async function lineOf(
+/** Logs the answer Anki took; the card as it left it, or null if it can't be read. */
+async function tellAnswer(
     stub: Stub,
-    label: string,
-): Promise<Run["lines"][number]> {
-    try {
-        return {
-            text: `${stub.name}: ${await describeAnswer(stub.cardId, label)}`,
-            failed: false,
-        };
-    } catch (error) {
-        // The answer is in Anki; only its telling failed.
-        return {
-            text: `${stub.name}: ${label} sent to Anki, but couldn't read the card: ${String(error)}`,
-            failed: true,
-        };
-    }
-}
-
-/** Tells the answers of the run that haven't been told, once each. */
-function tellLines(run: Run): void {
-    for (const { text, failed } of run.lines.splice(0))
-        notify(failed ? "error" : "ok", text);
-}
-
-/**
- * Tells what a run did, by where it came from: given here, found by syncing,
- * or a lesson; then each answer Anki took, in order. The last answer follows
- * on Bunpro, and its notice ends the run's.
- */
-async function tell(
-    stub: Stub,
-    last: StoredAnswer,
-    run: Run,
-    sent: string,
-): Promise<void> {
-    const correct = last.grade === 3;
-    if (run.bridged) {
-        notify("ok", `${stub.name}: new lesson bridged.`);
-    } else if (run.wrapup) {
-        notify("ok", `${stub.name}: ${wrapupNotice(run.wrapup.misses, true)}`);
-    } else if (last.found?.sources) {
-        for (const { text, recover } of foundNotices(
-            last.found.sources,
-            last.review,
-            stub.name,
-        ))
-            notify("ok", `${stub.name}: ${text}`, recover);
-    } else if (last.found) {
-        // Stored before the sources were kept: told by its totals.
-        const { fromHistory, skipped = 0 } = last.found;
-        // What was left out (a switch is off) isn't told as sent.
-        const answered = last.found.answered - skipped;
-        // Answers Bunpro's history doesn't reach are known by the totals only.
-        const older = answered - fromHistory;
-        const collapsed = older > 1;
-        // Without history a miss is Again, then Good for its wrap-up.
-        const given =
-            run.grades.length > 1
-                ? "a miss: Again, then Good for its wrap-up"
-                : sent;
-        const how =
-            fromHistory === 0
-                ? `${collapsed ? " as one" : ""} (${given})${collapsed ? ": their order is unknown" : ""}`
-                : ` (${told(run.grades)})${collapsed ? `; the oldest ${older} of them as one, their order is unknown` : ""}`;
-        notify(
-            collapsed ? "warn" : "ok",
-            `${stub.name}: ${answered === 1 ? "an answer" : `${answered} answers`} from another device sent to Anki${how}${skipped > 0 ? `; ${skipped} not sent (turned off in Experiments)` : ""}.`,
+    stored: StoredAnswer,
+    passed: boolean | null,
+    before: CardStats | null,
+    review: ReviewState | null,
+): Promise<Sent["state"]> {
+    const { grade } = stored;
+    let state: CardStats | null = null;
+    const stats = () =>
+        itemStats(
+            stub.item,
+            stub.reviewId,
+            // Bunpro's state already counts the answer.
+            { before: null, after: review },
+            { before, after: state },
         );
+    try {
+        state = await cardState(stub.cardId);
+        const closed =
+            passed ??
+            (grade === 3 && (await reviewEases(stub.cardId)).at(-2) === 1);
+        const reason = answerReason(stored, closed);
+        const text = answerEntry(stub.name, grade, state, reason);
+        notify("ok", text, { stats: stats() });
+        return state;
+    } catch (error) {
+        // The answer is in Anki; only the card's state is unknown.
+        const reason = answerReason(stored, passed ?? false);
+        const text = answerEntry(stub.name, grade, { error }, reason);
+        notify("error", text, { stats: stats() });
+        return null;
     }
-    tellLines(run);
-    const { followed, followFailed } = await follow(
-        stub,
-        last.reviewId,
-        sent,
-        correct,
-    );
-    tellFollowed(stub, followed, followFailed);
 }
 
-/** Tells how the Bunpro item followed Anki: a notice of its own. */
-function tellFollowed(stub: Stub, followed: string, failed: boolean): void {
-    notify(failed ? "error" : "ok", `${stub.name}: ${followed}`);
+/** Tells what the switches left out of a group 1.0.x found by syncing. */
+async function tellLeftOut(
+    stub: Stub,
+    { found, review }: StoredAnswer,
+): Promise<void> {
+    if (!found?.sources || !review) return;
+    for (const notice of leftOut(found.sources, review, stub.name)) {
+        const { kind, text, recover } = noticeReport(stub.name, notice);
+        const today = await ankiDayOrNull();
+        const stats = stubStats(stub, { before: review }, today);
+        notify(kind, text, { recover, stats });
+    }
 }
+
+/** Moves the Bunpro item to Anki's new date after the run's answers. */
+const follow = (stub: Stub, { stored, state, review }: Sent) =>
+    followAnki(stub, stored.reviewId, stored.grade === 3, state, review);
 
 type Applied =
     /** Anki didn't take the answer; `blocked` says why if the stub is suspended or buried. */
-    { kind: "refused"; blocked: string | null } | { kind: "applied" };
+    | { kind: "refused"; blocked: ReturnType<typeof blockedBy> }
+    | { kind: "applied" };
 
 /**
  * The counts after an answer given here, when Bunpro's state isn't known. Bunpro
  * counts a miss only with its wrap-up (nothing changes before): then one
  * answer, and one wrong answer however many misses came first. So an Again
- * changes nothing, and a Good adds one answer, a wrong one if Anki holds Agains
- * for the attempt (read before the Good is sent). Null if the stub has no
- * counts.
+ * changes nothing, and a Good adds one answer, a wrong one if it `passed` a
+ * wrap-up (Anki held Agains for the attempt). Null if the stub has no counts.
  *
  * A lesson starts Bunpro's counts from 0, and its misses aren't held against
  * you, though Anki has Agains for them: after its Good they are 1/0. Not added
  * to the stub's, which may have the lesson already (from an earlier flush).
  */
-async function liveCounts(
+function liveCounts(
     stub: Stub,
     { grade, fromLesson }: Answer,
-): Promise<Stub["counts"]> {
+    passed: boolean,
+): Stub["counts"] {
     if (!stub.counts || grade === 1) return stub.counts;
     if (fromLesson) return { studied: 1, misses: 0 };
-    const missed = (await openMisses(stub.cardId)) > 0;
     return {
         studied: stub.counts.studied + 1,
-        misses: stub.counts.misses + (missed ? 1 : 0),
+        misses: stub.counts.misses + (passed ? 1 : 0),
     };
 }
 
@@ -559,6 +569,7 @@ async function liveCounts(
  * once it has, nothing may send it again (a marker records the send until its
  * counts are written).
  *
+ * - `passed`: whether this Good closes Agains Anki holds.
  * - `onTaken`: called as soon as Anki has taken the answer.
  * - Bunpro's `review`, if known: its counts are exact. Otherwise the stub's
  *   counts follow Bunpro's own counting (see liveCounts), so that they don't
@@ -568,10 +579,11 @@ async function liveCounts(
 async function applyToStub(
     stub: Stub,
     answer: Answer,
+    passed: boolean,
     onTaken: () => Promise<void>,
 ): Promise<Applied> {
     const { grade, review } = answer;
-    const counts = review ? countsOf(review) : await liveCounts(stub, answer);
+    const counts = review ? countsOf(review) : liveCounts(stub, answer, passed);
     // Before Anki hears anything, so a send cut short can be picked up again.
     await saveSending(stub.cardId, {
         at: Date.now(),
@@ -593,24 +605,4 @@ async function applyToStub(
         console.warn("[bunpro-fsrs] couldn't record Bunpro's counts", error);
     }
     return { kind: "applied" };
-}
-
-/** Moves the Bunpro item to Anki's new date after an answer; what happened, or why it failed. */
-async function follow(
-    stub: Stub,
-    reviewId: number,
-    label: string,
-    correct: boolean,
-): Promise<{ followed: string; followFailed: boolean }> {
-    try {
-        return {
-            followed: await followAnki(stub, reviewId, label, correct),
-            followFailed: false,
-        };
-    } catch (error) {
-        return {
-            followed: `${label} sent to Anki, but couldn't follow it on Bunpro: ${String(error)}`,
-            followFailed: true,
-        };
-    }
 }

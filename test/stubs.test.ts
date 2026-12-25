@@ -448,9 +448,26 @@ describe("creating stubs in bulk", () => {
         ]);
         expect(result).toEqual({
             created: 1,
+            made: [
+                {
+                    review: entry(3).review,
+                    card: expect.objectContaining({
+                        noteId: 301,
+                        cardType: 2,
+                    }) as unknown,
+                },
+            ],
             failed: [
-                { title: "gp1", reason: "Anki didn't add the note" },
-                { title: "gp2", reason: "its scheduling didn't stick" },
+                {
+                    title: "gp1",
+                    reason: "Anki didn't add the note",
+                    review: entry(1).review,
+                },
+                {
+                    title: "gp2",
+                    reason: "its scheduling didn't stick",
+                    review: entry(2).review,
+                },
             ],
         });
         expect(w.stubs.has(200)).toBe(false);
@@ -466,7 +483,11 @@ describe("creating stubs in bulk", () => {
         };
         const result = await st.createStubs(LINK, [entry(1)]);
         expect(result.failed).toEqual([
-            { title: "gp1", reason: "its scheduling didn't stick" },
+            {
+                title: "gp1",
+                reason: "its scheduling didn't stick",
+                review: entry(1).review,
+            },
         ]);
         world().stubs.clear();
         w.before.cardsInfo = () => [];
@@ -522,6 +543,9 @@ describe("reading stubs", () => {
                 cardType: 2,
                 due: DAY0,
                 interval: 10,
+                reps: 10,
+                lapses: 1,
+                factor: 2500,
             },
         ]);
     });
@@ -540,7 +564,7 @@ describe("reading stubs", () => {
 });
 
 describe("the stubs of a link", () => {
-    it("lists, counts and deletes them", async () => {
+    it("lists and deletes them", async () => {
         setup([
             { gp: 1, next: null },
             { gp: 2, next: null },
@@ -549,9 +573,15 @@ describe("the stubs of a link", () => {
         stub(2).type = "Kanji"; // no longer names a Bunpro item
         const bridged = await st.bridgedItems(LINK);
         expect([...bridged]).toEqual([
-            ["GrammarPoint:1", { noteId: 101, reviewId: 10 }],
+            [
+                "GrammarPoint:1",
+                {
+                    noteId: 101,
+                    reviewId: 10,
+                    item: { type: "GrammarPoint", id: 1 },
+                },
+            ],
         ]);
-        expect(await st.countStubs(LINK)).toBe(2);
 
         const storage = await import("@/storage");
         await storage.saveAnswer({ reviewId: 10, grade: 3, at: NOW });
@@ -560,10 +590,8 @@ describe("the stubs of a link", () => {
         expect((await storage.loadAnswers()).map((p) => p.reviewId)).toEqual([
             20,
         ]);
-        expect(await st.countStubs(LINK)).toBe(1);
-        await st.deleteAllStubs(LINK);
-        expect(await st.countStubs(LINK)).toBe(0);
-        expect(world().stubs.has(300)).toBe(true);
+        // The one that names no item, and the other note type's.
+        expect([...world().stubs.keys()]).toEqual([200, 300]);
     });
 });
 
@@ -858,7 +886,7 @@ describe("Anki's day number", () => {
             world().before["cards.get"] = () => ({
                 scheduling: { type: "relearning", intervalDays: 1, due },
             });
-            return (await st.cardState(100)).wantedAt;
+            return (await st.cardState(100)).due;
         };
         expect(await wanted({ kind: "day", day: DAY0 + 1 })).toBe(
             dayStart(DAY0 + 1),
