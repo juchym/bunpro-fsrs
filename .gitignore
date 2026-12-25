@@ -5,3 +5,4 @@ reports/
 .stryker-tmp/
 .claude/
 CLAUDE.local.md
+.env

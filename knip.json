@@ -2,9 +2,13 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
     ".": {
-      "entry": ["src/main.ts"],
+      "entry": ["src/main.ts", "test/live/gm.ts"],
       "vitest": {
-        "config": ["test/vitest.config.ts", "test/vitest.anki.config.ts"]
+        "config": [
+          "test/vitest.config.ts",
+          "test/vitest.anki.config.ts",
+          "test/vitest.live.config.ts"
+        ]
       },
       "paths": {
         "$": ["test/fakes/gm.ts"]
