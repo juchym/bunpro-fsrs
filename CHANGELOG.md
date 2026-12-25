@@ -2,7 +2,7 @@
 
 ## 1.1.0
 
-Nothing to do when upgrading: the existing Log entries are kept.
+Nothing to do when upgrading from 1.0: the existing Log entries are kept.
 
 ### The Log
 

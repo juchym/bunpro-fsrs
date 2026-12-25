@@ -8,7 +8,8 @@ import {
     world,
 } from "./fakes/world";
 
-const LINK = {
+/** The deck the fake Anki has, linked. */
+export const LINK = {
     deckId: 1,
     deckName: "Bunpro",
     noteTypeId: 2,

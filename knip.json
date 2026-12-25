@@ -7,6 +7,7 @@
         "config": [
           "test/vitest.config.ts",
           "test/vitest.anki.config.ts",
+          "test/vitest.browser.config.ts",
           "test/vitest.live.config.ts",
           "test/vitest.live-write.config.ts"
         ]

@@ -232,15 +232,21 @@ The script changes data on Bunpro and in Anki, so here is what is checked, and w
 - **Writing to the real Bunpro, by hand:** a second run sets stages, adds and removes, and
   opens a review session, on three chosen words of the author's account only, then puts
   them back.
+- **In a real browser, by hand** (`pnpm test:browser`, not on GitHub): the built userscript in a
+  new headless Zen or Helium with an empty profile, on a simulated Bunpro page, with the same
+  simulated Bunpro and Anki. It checks that the script starts before the page's own scripts,
+  sends answers, holds a session's start, shows Settings and the Log, takes over the Log of
+  1.0.1, sends each answer once with two tabs open, and shows the bridge button. Stand-ins
+  replace Tampermonkey, so it tests neither Tampermonkey nor Bunpro's real pages.
 - **On a real Bunpro account, by hand:** setting up, bridging and unbridging, reviews on
   the computer and on a phone, and changes made on Bunpro's page. A separate read-only
   script (not in this repository) compares every bridged item in Bunpro and Anki with the
   six rules.
 
 **What isn't covered:** no automated test changes anything on the real Bunpro (only that
-run by hand does), or runs the script in a browser on its pages. The script uses Bunpro's
-internal API, which can change without notice. It checks the format of the main data it
-reads and stops the sync if that doesn't fit, but it can't recognise every change.
+run by hand does), or runs the script on Bunpro's real pages or in Tampermonkey. The script
+uses Bunpro's internal API, which can change without notice. It checks the format of the main
+data it reads and stops the sync if that doesn't fit, but it can't recognise every change.
 It's developed and used in Zen (Firefox-based) on Linux, with Tampermonkey; other setups
 are less tested.
 
@@ -258,6 +264,7 @@ pnpm typecheck
 pnpm lint          # ESLint: typescript-eslint + @eslint-react
 pnpm test          # Vitest: syncing and forwarding against fake Bunpro and Anki
 pnpm test:anki     # opt-in, Linux: the script and AnkiConnect scenarios on a throwaway real Anki
+pnpm test:browser  # opt-in: the built script in headless Zen (BROWSER=helium; BROWSER=firefox|chrome with BROWSER_PATH)
 pnpm test:bunpro   # opt-in: read-only check of the real Bunpro; needs BUNPRO_TOKEN (in .env)
 pnpm test:bunpro:write  # CHANGES 銀行, です and を (vocab) on the real account; close all Bunpro tabs
 pnpm knip          # unused files, exports and dependencies
