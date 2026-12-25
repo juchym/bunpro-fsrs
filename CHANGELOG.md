@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- An answer given on Bunpro's page to a suspended or buried item is now warned about once. The next
+  check no longer takes it for an answer from another device and warns again, or sends it if you
+  have unsuspended the item by then.
+
 ## 1.0.1
 
 - Automatic syncs that keep failing are now told in the Log, not only in the browser console:

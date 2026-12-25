@@ -288,10 +288,10 @@ async function hasEveryMiss(stub: Stub, now: ReviewState): Promise<boolean> {
 }
 
 /**
- * Bunpro's review of a lesson's answers. Null if it can't be had: that doesn't
- * hold up the answers (see liveCounts).
+ * Bunpro's review of a waiting answer. Null if it can't be had: that doesn't
+ * hold up the answers (see liveCounts and recordDropped).
  */
-async function lessonReview(
+async function reviewOf(
     stub: Stub,
     reviewId: number,
 ): Promise<ReviewState | null> {
@@ -300,9 +300,27 @@ async function lessonReview(
         const reviews = await fetchReviewsFor([stub.item]);
         return reviews.find((r) => r.id === reviewId) ?? null;
     } catch (error) {
-        console.warn("[bunpro-fsrs] couldn't read the lesson's review", error);
+        console.warn("[bunpro-fsrs] couldn't read the answer's review", error);
         return null;
     }
+}
+
+/**
+ * Records Bunpro's counts for an answer a blocked stub didn't take, so syncing
+ * doesn't find it again as one given elsewhere. Without Bunpro's state for the
+ * answer (one given here), they are read, and recorded only for a Good that is
+ * the one answer they are ahead of the stub's by: any other is for syncing to
+ * tell. Bunpro counts a miss only with its wrap-up, so an Again never is.
+ */
+async function recordDropped(
+    stub: Stub,
+    { reviewId, grade, review }: Answer,
+): Promise<void> {
+    if (review) return writeCounts(stub.noteId, countsOf(review));
+    if (grade === 1) return;
+    const now = await reviewOf(stub, reviewId);
+    if (now && stub.counts && now.timesStudied === stub.counts.studied + 1)
+        await writeCounts(stub.noteId, countsOf(now));
 }
 
 /** Sends one waiting answer to its stub. */
@@ -343,7 +361,7 @@ async function forward(
             return "hold";
         }
         if ((stored.lesson || stored.fromLesson) && run.review === undefined)
-            run.review = await lessonReview(stub, stored.reviewId);
+            run.review = await reviewOf(stub, stored.reviewId);
         // An earlier send of this answer may have reached Anki after all.
         if (!(await recoverSending(stub, answerKey(stored)))) {
             // After recoverSending: the stub's counts include an earlier send.
@@ -369,9 +387,7 @@ async function forward(
             );
             if (applied.kind === "refused") {
                 if (applied.blocked) {
-                    // So syncing doesn't find the answer again as one given elsewhere.
-                    if (answer.review)
-                        await writeCounts(stub.noteId, countsOf(answer.review));
+                    await recordDropped(stub, answer);
                     notify(
                         "warn",
                         `${stub.name}: the stub is ${applied.blocked} in Anki, so ${label} wasn't sent. Unsuspend or unbury it to keep it in step.`,

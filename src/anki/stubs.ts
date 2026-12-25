@@ -48,7 +48,10 @@ export interface StubPlan {
     /** Replayed FSRS difficulty; null if the preset has no FSRS-6 parameters. */
     difficulty: number | null;
     neverAnswered: boolean;
-    /** Master: Bunpro's next review is far off or never; the stub is due one interval out. */
+    /**
+     * At Master. A far-off next review makes the stub due about one
+     * interval out; none at all ("never"), today.
+     */
     mastered: boolean;
 }
 

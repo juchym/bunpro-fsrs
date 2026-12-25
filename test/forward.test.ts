@@ -475,6 +475,116 @@ describe("forwarding", () => {
         expect(notices()).toContain("gp67: the stub is buried in Anki");
     });
 
+    const warnings = () => world().notices.filter((n) => n.kind === "warn");
+    const written = () => world().anki.filter((a) => a.startsWith("counts"));
+    const good = (gp: number) =>
+        t.forwardAnswer({
+            reviewId: gp * 10,
+            correct: true,
+            at: NOW,
+            token: "t",
+        });
+
+    it.each([
+        ["suspended", -1],
+        ["buried", -3],
+    ])(
+        "records Bunpro's count of a %s stub's answer, so syncing doesn't find it",
+        async (_, queue) => {
+            setup([due(67)]);
+            stub(67).queue = queue;
+            good(67);
+            await t.settled();
+            expect(written()).toEqual(["counts 6701 6/0"]);
+            await t.full();
+            await t.full();
+            expect(warnings()).toHaveLength(1);
+            expect(answers()).toEqual([]);
+            expect(nextOf(67)).toBeGreaterThan(NOW);
+        },
+    );
+
+    it("records a blocked stub's miss with its wrap-up", async () => {
+        setup([due(67)]);
+        stub(67).queue = -1;
+        t.forwardAnswer({ reviewId: 670, correct: false, at: NOW, token: "t" });
+        await t.settled();
+        // Bunpro hasn't counted it yet.
+        expect(written()).toEqual([]);
+        // Its accuracy once it has: 5 of 6.
+        review(67).acc = 83;
+        good(67);
+        await t.settled();
+        expect(written()).toEqual(["counts 6701 6/1"]);
+        await t.full();
+        expect(warnings()).toHaveLength(2);
+        expect(answers()).toEqual([]);
+    });
+
+    it("leaves a blocked stub's count to syncing when another answer is uncounted", async () => {
+        setup([due(67)]);
+        stub(67).queue = -1;
+        countedByBunpro(670);
+        good(67);
+        await t.settled();
+        expect(written()).toEqual([]);
+        await t.full();
+        expect(warnings()).toHaveLength(2);
+        expect(written()).toEqual(["counts 6701 7/0"]);
+    });
+
+    it("leaves an answer given elsewhere to syncing when a blocked stub's miss is dropped", async () => {
+        setup([due(67)]);
+        stub(67).queue = -1;
+        // Bunpro is one ahead by the other answer: it doesn't count the miss yet.
+        countedByBunpro(670);
+        t.forwardAnswer({ reviewId: 670, correct: false, at: NOW, token: "t" });
+        await t.settled();
+        expect(written()).toEqual([]);
+        expect(warnings()).toHaveLength(1);
+    });
+
+    it.each([
+        ["has fewer answers than the stub", "9/0"],
+        ["has nothing to compare with", null],
+    ])(
+        "writes no counts for a blocked stub's answer when Bunpro %s",
+        async (_, counts) => {
+            setup([{ ...due(67), counts }]);
+            stub(67).queue = -1;
+            good(67);
+            await t.settled();
+            expect(written()).toEqual([]);
+            expect(warnings()).toHaveLength(1);
+        },
+    );
+
+    it("still warns and drops a blocked stub's answer when Bunpro can't be read", async () => {
+        setup([due(67)]);
+        stub(67).queue = -1;
+        world().failPaths.set("/reviews/hydrate_reviewables", 500);
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        good(67);
+        await t.settled();
+        expect(world().notices.map((n) => n.kind)).toEqual(["warn"]);
+        expect(written()).toEqual([]);
+        expect(await t.loadAnswers()).toEqual([]);
+        expect(warn).toHaveBeenCalledWith(
+            "[bunpro-fsrs] couldn't read the answer's review",
+            expect.anything(),
+        );
+    });
+
+    it("doesn't send a dropped answer after the stub is unsuspended", async () => {
+        setup([due(67)]);
+        stub(67).queue = -1;
+        good(67);
+        await t.settled();
+        stub(67).queue = 2;
+        await t.full();
+        expect(answers()).toEqual([]);
+    });
+
     it("waits while signed in to another Bunpro account", async () => {
         setup([due(69)]);
         world().userId = 2;

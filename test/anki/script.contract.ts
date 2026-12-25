@@ -322,13 +322,10 @@ describe("the script on a real Anki", () => {
             kind: "warn",
             text: `${item.title}: the stub is suspended in Anki, so Good wasn't sent. Unsuspend or unbury it to keep it in step.`,
         });
-        // A live answer leaves no counts, so the first check finds it again
-        // as one given elsewhere (and warns again); the next moves the item.
-        await script.t.full();
         await script.t.full();
         expect(await answers(card)).toEqual([]);
         expect(world().notices.filter((n) => n.kind === "warn")).toHaveLength(
-            2,
+            1,
         );
         expect(errors()).toEqual([]);
         await expectInSync([card]);
