@@ -17,6 +17,8 @@ export default defineConfig({
         include: ["test/anki/**/*.contract.ts"],
         globalSetup: ["test/anki/globalSetup.ts"],
         environment: "node",
+        // The script's flows need the cookie, the notices and a document.
+        setupFiles: ["test/fakes/browser.ts"],
         // One Anki and one collection: scenarios take turns.
         fileParallelism: false,
         testTimeout: 30_000,

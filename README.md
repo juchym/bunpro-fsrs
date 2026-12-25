@@ -217,16 +217,21 @@ The script changes data on Bunpro and in Anki, so here is what is checked, and w
   and a simulated Anki. They cover the six rules, answers from other devices, lost
   connections, two tabs at once, setting up and unlinking. Every line and branch of the
   code has to run.
-- **Against a real Anki, by hand before a release:** checks on a throwaway collection
-  confirm that Anki and AnkiConnect behave as the simulated ones do.
+- **Against a real Anki, by hand before a release:** on a throwaway collection, with a
+  simulated Bunpro, the script sets up a deck, bridges items, sends answers, syncs both
+  ways, relinks and unbridges. Other checks confirm that Anki and AnkiConnect behave as
+  the simulated ones do.
+- **Against the real Bunpro, by hand before a release:** the script's own read requests are
+  sent to Bunpro and the replies checked, field by field. It only reads.
 - **On a real Bunpro account, by hand:** setting up, bridging and unbridging, reviews on
   the computer and on a phone, and changes made on Bunpro's page. A separate read-only
   script (not in this repository) compares every bridged item in Bunpro and Anki with the
   six rules.
 
-**What isn't covered:** no automated test runs against the real Bunpro. The script uses
-Bunpro's internal API, which can change without notice. It checks the format of the main
-data it reads and stops the sync if that doesn't fit, but it can't recognise every change.
+**What isn't covered:** no automated test changes anything on the real Bunpro, or runs the
+script in a browser on its pages. The script uses Bunpro's internal API, which can change
+without notice. It checks the format of the main data it reads and stops the sync if that
+doesn't fit, but it can't recognise every change.
 It's developed and used in Zen (Firefox-based) on Linux, with Tampermonkey; other setups
 are less tested.
 
@@ -243,7 +248,8 @@ pnpm verify        # every check below except mutate, then the build
 pnpm typecheck
 pnpm lint          # ESLint: typescript-eslint + @eslint-react
 pnpm test          # Vitest: syncing and forwarding against fake Bunpro and Anki
-pnpm test:anki     # opt-in, Linux: AnkiConnect scenarios on a throwaway real Anki and the fake
+pnpm test:anki     # opt-in, Linux: the script and AnkiConnect scenarios on a throwaway real Anki
+pnpm test:bunpro   # opt-in: read-only check of the real Bunpro; needs BUNPRO_TOKEN (in .env)
 pnpm knip          # unused files, exports and dependencies
 pnpm depcruise     # the layers: bunpro/ < anki/ < bridge/ < ui/, no cycles
 pnpm coverage      # fails unless every line and branch runs (coverage/index.html)

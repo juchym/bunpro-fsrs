@@ -75,6 +75,25 @@ interface Request {
     ontimeout: () => void;
 }
 
+/** Sends an AnkiConnect request on to a real Anki, never the user's own. */
+function forwardToAnki(url: string, req: Request): void {
+    // Thrown here, on a later task, so it fails the whole run rather than
+    // reading as Anki being unreachable.
+    if (new URL(url).port === "8765")
+        throw new Error("The user's own Anki (port 8765) is off limits.");
+    const init = {
+        method: req.method,
+        ...(req.data === undefined ? {} : { body: req.data }),
+    };
+    void fetch(url, init)
+        .then(async (res) => ({
+            status: res.status,
+            response: (await res.json()) as unknown,
+            responseHeaders: "",
+        }))
+        .then(req.onload, req.onerror);
+}
+
 /** Answers on a later task, as a real request would. */
 export function GM_xmlhttpRequest(req: Request): void {
     const raw = req.url.startsWith(ANKI)
@@ -91,6 +110,11 @@ export function GM_xmlhttpRequest(req: Request): void {
             }
             if (world().ankiDown && !raw) {
                 req.onerror();
+                return;
+            }
+            const { realAnki } = world();
+            if (realAnki !== null && !raw) {
+                forwardToAnki(realAnki + req.url.slice(ANKI.length), req);
                 return;
             }
             let response: {

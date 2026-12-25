@@ -60,7 +60,8 @@ function client(
     };
 }
 
-function realAnki(): Client {
+/** The throwaway Anki, spoken to directly (not through the script). */
+export function realAnki(): Client {
     const url = inject("ankiUrl");
     const post = async (path: string, body: object): Promise<unknown> => {
         const res = await fetch(url + path, {

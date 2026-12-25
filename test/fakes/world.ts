@@ -131,6 +131,8 @@ export interface World {
     rounding: "daily" | "hourly";
     /** AnkiConnect not running. */
     ankiDown: boolean;
+    /** A real (throwaway) AnkiConnect's URL to answer in the fake's place, or null. */
+    realAnki: string | null;
     /** Review IDs whose set_streak, add or remove fails (HTTP 500). */
     failSet: Set<number>;
     /** Stages whose set_streak fails (HTTP 500), to fail one step of a raise-then-lower. */
@@ -322,6 +324,7 @@ export function resetWorld(): World {
         modifiers: { grammar: 1, vocab: 1 },
         rounding: "daily",
         ankiDown: false,
+        realAnki: null,
         failSet: new Set(),
         failStage: new Set(),
         refuse: new Set(),
