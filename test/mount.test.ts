@@ -451,6 +451,12 @@ describe("start-up", () => {
      * was turned off (in another tab, say).
      */
     const pageListsMiss = async (wrapups: boolean) => {
+        // Still loading: syncing never starts. On a slow machine it would, and
+        // could run on into the next test and move that one's items.
+        Object.defineProperty(document, "readyState", {
+            value: "loading",
+            configurable: true,
+        });
         setup([{ gp: 70, studied: 10, acc: 90, counts: "10/1", next: null }]);
         world().reviewLog.push({ cardId: 7000, id: 1, ease: 3 });
         const storage = await import("@/storage");
@@ -469,6 +475,7 @@ describe("start-up", () => {
                 review_misses: 1,
             },
         };
+        Reflect.deleteProperty(document, "readyState");
         document.dispatchEvent(
             new CustomEvent("bunpro-fsrs:pending-reviews", {
                 detail: JSON.stringify([record]),
