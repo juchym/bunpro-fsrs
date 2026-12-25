@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.1
+
+- Automatic syncs that keep failing are now told in the Log, not only in the browser console:
+  at once if Bunpro seems to have changed (the script may need an update), otherwise after an
+  hour without a full check getting through. Being signed out of Bunpro or not reaching Anki
+  isn't logged.
+
 ## 1.0.0
 
 All changes are since 0.2.4. The script is the same as 1.0.0-rc.1.
