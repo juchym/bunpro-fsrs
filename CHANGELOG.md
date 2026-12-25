@@ -1,8 +1,8 @@
 # Changelog
 
-## 1.0.0-rc.1
+## 1.0.0
 
-The first release candidate of 1.0. All changes are since 0.2.4.
+All changes are since 0.2.4. The script is the same as 1.0.0-rc.1.
 
 **Upgrading needs a manual step in Anki.** The stub's state field is renamed from
 `BunproCounts` to `BridgeState` and holds versioned JSON; until you rename it, nothing syncs.

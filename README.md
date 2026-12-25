@@ -4,7 +4,7 @@ A Tampermonkey userscript that lets Anki's FSRS schedule your Bunpro reviews.
 Each bridged Bunpro item gets a stub card in Anki. Your Bunpro answers go to
 the stub, and the script moves the item in Bunpro to match the date Anki gives it.
 
-Status: early. Feedback and bug reports welcome.
+Feedback and bug reports are welcome.
 
 ## Requirements
 
