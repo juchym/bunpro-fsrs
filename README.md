@@ -209,6 +209,30 @@ Before 1.0 the stub note type's state field was called `BunproCounts`; it is now
    `BridgeState`. A rename alone doesn't need a one-way full sync: AnkiWeb syncs it as usual.
 4. Update the script in every browser you use it in.
 
+## How it's tested
+
+The script changes data on Bunpro and in Anki, so here is what is checked, and what isn't.
+
+- **Automatically, on every push:** the tests run the script against a simulated Bunpro
+  and a simulated Anki. They cover the six rules, answers from other devices, lost
+  connections, two tabs at once, setting up and unlinking. Every line and branch of the
+  code has to run.
+- **Against a real Anki, by hand before a release:** checks on a throwaway collection
+  confirm that Anki and AnkiConnect behave as the simulated ones do.
+- **On a real Bunpro account, by hand:** setting up, bridging and unbridging, reviews on
+  the computer and on a phone, and changes made on Bunpro's page. A separate read-only
+  script (not in this repository) compares every bridged item in Bunpro and Anki with the
+  six rules.
+
+**What isn't covered:** no automated test runs against the real Bunpro. The script uses
+Bunpro's internal API, which can change without notice. It checks the format of the main
+data it reads and stops the sync if that doesn't fit, but it can't recognise every change.
+It's developed and used in Zen (Firefox-based) on Linux, with Tampermonkey; other setups
+are less tested.
+
+**To be safe,** back up your Anki collection first (File → Create Backup), and bridge a
+few items before a whole deck. The script can't undo its stage changes on Bunpro.
+
 ## Development
 
 ```sh
