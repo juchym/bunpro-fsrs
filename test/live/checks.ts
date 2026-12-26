@@ -127,6 +127,10 @@ export const settingsProblems = (reply: unknown): string[] =>
 export const totalDueVocab = (reply: unknown): unknown =>
     at(findHolder(reply, "total_due_vocab"), "total_due_vocab");
 
+/** The session an answer names. */
+export const sessionId = (reply: unknown): number =>
+    Number(at(reply, "review_session_id"));
+
 /**
  * `GET /reviews/quiz_index?only_review=Vocab` while the whitelisted items are
  * due. Other items are only counted: they may be any of the account's.
@@ -155,8 +159,9 @@ export function sessionProblems(reply: unknown): string[] {
                   )
                 : undefined;
         });
-    const others = items.filter((item) => item === undefined).length;
-    if (others > 0) problems.push(`${others} entries aren't whitelisted items`);
+    const others = items.filter((item) => !item).length;
+    if (others > 0)
+        problems.push(`${others} entries aren't the expected items`);
     for (const item of WHITELIST) {
         if (!items.includes(item))
             problems.push(`${item.title} isn't in either list`);

@@ -10,6 +10,10 @@ const root = resolve(import.meta.dirname, "..");
 const env = resolve(root, ".env");
 if (existsSync(env)) process.loadEnvFile(env);
 
+// The worst one request can take (test/live/gm.ts): 2 s for its slot, then 4
+// sends of up to a minute each, with 3 waits of a minute after a 429.
+const REQUEST_MS = 2000 + 7 * 60_000;
+
 /** `pnpm test:bunpro:write`: CHANGES the whitelisted items on the real Bunpro. */
 export default defineConfig({
     root,
@@ -30,9 +34,11 @@ export default defineConfig({
         fileParallelism: false,
         // The scenarios build on each other.
         bail: 1,
-        // A timed out scenario would go on writing while the restore runs: each
-        // request has its own minute, and these are longer than all of them.
-        testTimeout: 30 * 60_000,
-        hookTimeout: 15 * 60_000,
+        // A timed out scenario would go on writing while the restore runs, so
+        // these outlast every request at its worst. With two items the longest
+        // scenario makes 36 (4 more per further item), the restore 6 (3 per
+        // item): room for five.
+        testTimeout: 50 * REQUEST_MS,
+        hookTimeout: 15 * REQUEST_MS,
     },
 });

@@ -5,8 +5,10 @@
  */
 import { expect } from "vitest";
 
+import { countsOf } from "@/anki/stubs";
 import { strictIntervalModifier } from "@/bunpro/account";
 import { bunproRequest } from "@/bunpro/api";
+import { fetchHistory } from "@/bunpro/history";
 import {
     fetchRecordsFor,
     type ReviewFound,
@@ -18,32 +20,28 @@ import { MASTER_STAGE, stageDays } from "@/bunpro/stages";
 import { addReview, removeReview, setStreak } from "@/bunpro/streak";
 import { messageOf } from "@/util";
 
-import { sessionProblems, totalDueVocab } from "./checks";
-import { allowWrites, lastReply } from "./gm";
-import {
-    DESU,
-    GINKOU,
-    WHITELIST,
-    type Whitelisted,
-    whitelisted,
-    WO,
-} from "./whitelist";
+import { sessionId, sessionProblems, totalDueVocab } from "./checks";
+import { allowWrites, lastReply, together } from "./gm";
+import type { WriteGuard } from "./guard";
+import { WHITELIST, type Whitelisted, whitelisted } from "./whitelist";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-/** An item to be changed, as it was at the start. */
+/** What a miss says was typed. */
+const WRONG_ANSWER = "test";
+
+/** An item to be changed: at the start it was removed from reviews. */
 interface Target {
     item: Whitelisted;
-    original: ReviewState;
-    removed: boolean;
+    reviewId: number;
 }
 
 export interface Run {
-    ginkou: Target;
-    desu: Target;
-    wo: Target;
+    guard: WriteGuard;
+    /** In the whitelist's order. */
+    targets: [Target, Target, ...Target[]];
     /** The items a write was sent for: the ones to restore. */
     changed: Set<Target>;
 }
@@ -59,43 +57,25 @@ async function read(item: Whitelisted): Promise<ReviewFound> {
     return record;
 }
 
-/** Why 銀行 mustn't be moved; null if it may. */
-function unfitToMove({ review, removed }: ReviewFound): string | null {
-    if (removed) return "it's removed from reviews";
-    if (review.streak < 3 || review.streak > MASTER_STAGE)
-        return "its stage isn't 3..12";
-    // Moving a due item would lose that review.
-    return Date.parse(review.nextReview ?? "") > Date.now()
-        ? null
-        : "its next review isn't in the future";
-}
-
-/** Why です or を mustn't be added and removed; null if it may. */
-function unfitToAdd({ review, removed }: ReviewFound): string | null {
-    // Removing it at the end would lose what it has.
-    if (!removed)
-        return "it's in reviews (if a killed run left it there, remove it from reviews on Bunpro by hand)";
-    return review.timesStudied === 0 ? null : "it has reviews counted";
-}
-
 /** The item's record; throws if it mustn't be changed. */
-function usable(
-    found: ReviewFound[],
-    item: Whitelisted,
-    unfit: (record: ReviewFound) => string | null,
-): ReviewFound {
+function usable(found: ReviewFound[], item: Whitelisted): ReviewFound {
     const of = found.filter(
         ({ review }) =>
             review.item.type === item.type && review.item.id === item.id,
     );
     const [record] = of;
-    let reason: string | null = "not exactly one review record";
+    let reason = "not exactly one review record";
     if (record && of.length === 1) {
-        if (record.review.fsrs) reason = "it's scheduled by Bunpro's FSRS";
-        else if (record.review.pendingMisses !== 0)
+        const { review, removed } = record;
+        if (review.fsrs) reason = "it's scheduled by Bunpro's FSRS";
+        else if (review.pendingMisses !== 0)
             reason = "it's waiting for its wrap-up";
-        else reason = unfit(record);
-        if (reason === null) return record;
+        // Removing it at the end would lose what it has.
+        else if (!removed)
+            reason =
+                "it's in reviews (if a killed run left it there, remove it from reviews on Bunpro by hand)";
+        else if (review.timesStudied !== 0) reason = "it has reviews counted";
+        else return record;
     }
     throw new Error(
         `Nothing was changed. ${item.title} can't be used: ${reason}`,
@@ -108,42 +88,38 @@ export async function prepare(): Promise<Run> {
     await strictIntervalModifier("Vocab");
 
     const found = await fetchRecordsFor(WHITELIST);
-    const ginkou = usable(found, GINKOU, unfitToMove);
-    const desu = usable(found, DESU, unfitToAdd);
-    const wo = usable(found, WO, unfitToAdd);
+    for (const item of WHITELIST) usable(found, item);
 
     console.log(
         "Close all Bunpro tabs: the script there would undo the changes.",
     );
     const guard = allowWrites();
-    const target = (item: Whitelisted, record: ReviewFound): Target => {
+    const target = (item: Whitelisted): Target => {
+        const record = usable(found, item);
         guard.register(item, record);
-        const { review, removed } = record;
-        console.log(
-            `${item.title} as it was: ${removed ? "removed from reviews, " : ""}stage ${review.streak}, next review ${review.nextReview}, studied ${review.timesStudied} times, accuracy ${review.accuracy}`,
-        );
-        return { item, original: review, removed };
+        console.log(`${item.title} as it was: removed from reviews`);
+        return { item, reviewId: record.review.id };
     };
+    const [first, second, ...others] = WHITELIST;
     return {
-        ginkou: target(GINKOU, ginkou),
-        desu: target(DESU, desu),
-        wo: target(WO, wo),
+        guard,
+        targets: [target(first), target(second), ...others.map(target)],
         changed: new Set(),
     };
 }
 
-/** Adds です and を: at stage 0 and due at once, nothing counted. */
-export async function add(run: Run): Promise<void> {
-    for (const target of [run.desu, run.wo]) {
+/** Adds the items: at stage 0 and due at once, nothing counted. */
+async function add(run: Run): Promise<void> {
+    for (const target of run.targets) {
         run.changed.add(target);
         await addReview(target.item);
         // The script doesn't read this reply.
         const reply = lastReply("PATCH /reviews/update_via_action_type");
         const { review, removed } = await read(target.item);
         expect(removed).toBe(false);
-        expect(reviewInReply(reply, target.original.id)).toEqual(review);
+        expect(reviewInReply(reply, target.reviewId)).toEqual(review);
         expect(review).toMatchObject({
-            id: target.original.id,
+            id: target.reviewId,
             streak: 0,
             timesStudied: 0,
         });
@@ -151,21 +127,43 @@ export async function add(run: Run): Promise<void> {
     }
 }
 
-/** Removes です and を again: the same review, with no next one. */
-export async function remove(run: Run): Promise<void> {
-    for (const target of [run.desu, run.wo]) {
+/**
+ * What a removed word still has counted, which nothing here can undo; null if
+ * nothing.
+ */
+function stillCounted(
+    item: Whitelisted,
+    { timesStudied, pendingMisses }: ReviewState,
+): string | null {
+    return timesStudied === 0 && pendingMisses === 0
+        ? null
+        : `${item.title} still has ${timesStudied} times studied and ${pendingMisses} pending misses: reset it on Bunpro by hand`;
+}
+
+/** Removes the items again: the same reviews, with no next one. */
+async function remove(run: Run): Promise<void> {
+    for (const target of run.targets) {
         run.changed.add(target);
-        const result = await removeReview(target.original.id, target.item);
+        const result = await removeReview(target.reviewId, target.item);
         const { review, removed } = await read(target.item);
         expect(removed).toBe(true);
         expect(result).toEqual(review);
         expect(review).toMatchObject({
-            id: target.original.id,
+            id: target.reviewId,
             streak: 0,
             nextReview: null,
-            timesStudied: 0,
         });
+        const left = stillCounted(target.item, review);
+        if (left !== null) throw new Error(`Not restored. ${left}`);
     }
+}
+
+/** Adds the items, does `part`, and removes them again. */
+async function withWords<T>(run: Run, part: () => Promise<T>): Promise<T> {
+    await add(run);
+    const result = await part();
+    await remove(run);
+    return result;
 }
 
 /** Sets the stage; the result must be what a read then shows. */
@@ -175,7 +173,7 @@ async function move(
     stage: number,
 ): Promise<ReviewState> {
     run.changed.add(target);
-    const result = await setStreak(target.original.id, stage);
+    const result = await setStreak(target.reviewId, stage);
     const { review, removed } = await read(target.item);
     expect(removed).toBe(false);
     expect(result).toEqual(review);
@@ -183,27 +181,19 @@ async function move(
     return review;
 }
 
-/** 銀行 down to stage 1: due at once, its history as it was. */
-export async function lower(run: Run): Promise<void> {
-    const { original } = run.ginkou;
-    const review = await move(run, run.ginkou, 1);
-    expect(isDue(review)).toBe(true);
-    expect(review).toMatchObject({
-        timesStudied: original.timesStudied,
-        accuracy: original.accuracy,
-        startedAt: original.startedAt,
-    });
-}
-
 /** Up to `stage`: due after that stage's interval. */
-async function raiseTo(run: Run, target: Target, stage: number): Promise<void> {
+async function raiseTo(
+    run: Run,
+    target: Target,
+    stage: number,
+): Promise<ReviewState> {
     const modifier = await strictIntervalModifier(target.item.type);
     const before = Date.now();
     const review = await move(run, target, stage);
     const next = Date.parse(review.nextReview ?? "");
     expect(next).toBeGreaterThan(Date.now());
     // Master (about 20 years) and Master+ keep their own dates.
-    if (stage === MASTER_STAGE) return;
+    if (stage === MASTER_STAGE) return review;
     // Daily Review Queueing Timing floors to 03:00, Hourly to the hour.
     expect(next).toBeGreaterThanOrEqual(
         before + (stageDays(stage, modifier, "later") - 1) * DAY,
@@ -211,17 +201,18 @@ async function raiseTo(run: Run, target: Target, stage: number): Promise<void> {
     expect(next).toBeLessThanOrEqual(
         Date.now() + stageDays(stage, modifier, "earlier") * DAY + HOUR,
     );
+    return review;
 }
 
-/** 銀行 back to its stage. */
-export const raise = (run: Run): Promise<void> =>
-    raiseTo(run, run.ginkou, run.ginkou.original.streak);
-
-/** です through every stage, lowest first. */
-export async function climb(run: Run): Promise<void> {
-    for (let stage = 1; stage <= MASTER_STAGE; stage++)
-        await raiseTo(run, run.desu, stage);
-}
+/** The first item through every stage, lowest first, then down again. */
+export const stages = (run: Run): Promise<void> =>
+    withWords(run, async () => {
+        const [first] = run.targets;
+        for (let stage = 1; stage <= MASTER_STAGE; stage++)
+            await raiseTo(run, first, stage);
+        for (const stage of [MASTER_STAGE - 1, 0])
+            expect(isDue(await move(run, first, stage))).toBe(true);
+    });
 
 /**
  * Why a review session mustn't be opened now; null if it may: every due vocab
@@ -244,64 +235,223 @@ export function sessionBlocker(
         : `/user/due counts ${totalDue} due vocab, the queue ${due.length}`;
 }
 
-/** Opens one review session and checks its start; answers nothing. */
-export async function reviewSession(): Promise<string | null> {
+/** sessionBlocker, on what Bunpro has now. */
+async function blockedNow(): Promise<string | null> {
     const due = await bunproRequest<unknown>("GET", "/user/due");
     const { entries } = await readReviewQueue();
-    const blocker = sessionBlocker(entries, totalDueVocab(due), Date.now());
-    if (blocker !== null) return blocker;
+    return sessionBlocker(entries, totalDueVocab(due), Date.now());
+}
+
+/**
+ * Opens one review session, if it may, and checks that it holds the whitelisted
+ * items and no others; answers nothing.
+ */
+export async function reviewSession(): Promise<
+    { blocked: string } | { sessionId: number }
+> {
+    const blocked = await blockedNow();
+    if (blocked !== null) return { blocked };
     const reply = await bunproRequest<unknown>(
         "GET",
         "/reviews/quiz_index?only_review=Vocab",
     );
     expect(sessionProblems(reply)).toEqual([]);
-    return null;
+    return { sessionId: sessionId(reply) };
 }
 
-/** Sends what puts the item back as it was. */
-async function putBack({ item, original, removed }: Target): Promise<void> {
-    // A write that timed out may still have applied: see what's there.
-    const now = await read(item);
-    if (removed) {
-        if (!now.removed) await removeReview(original.id, item);
-        return;
-    }
-    // The run never removes such an item, and may not add it: only reported.
-    if (now.removed) return;
-    const { id, streak } = original;
-    if (now.review.streak !== streak) await setStreak(id, streak);
-    else if (isDue(now.review)) {
-        // Only raising gives a new date.
-        await setStreak(id, streak - 1);
-        await setStreak(id, streak);
+/** Sends one answer, as Bunpro's page does. */
+type Send = (target: Target, correct: boolean) => Promise<unknown>;
+
+/**
+ * Adds the items, opens a session for them, runs `answering` and removes them
+ * again. Returns why no session could be opened; else null.
+ */
+async function inSession(
+    run: Run,
+    answering: (send: Send) => Promise<void>,
+): Promise<string | null> {
+    // Asked before adding too, so that a blocked scenario changes nothing.
+    const blocked = await blockedNow();
+    if (blocked !== null) return blocked;
+    return withWords(run, async () => {
+        const session = await reviewSession();
+        if ("blocked" in session) return session.blocked;
+        run.guard.openedSession(session.sessionId);
+        await answering((target, correct) =>
+            bunproRequest("POST", `/reviews/${target.reviewId}/update`, {
+                review_session_id: session.sessionId,
+                correct,
+                ...(correct ? {} : { incorrect_answer: WRONG_ANSWER }),
+                fsrs_input: null,
+                loaded_review_ids: run.targets.map((t) => t.reviewId),
+                deck_id: null,
+                only_review: "Vocab",
+            }),
+        );
+        return null;
+    });
+}
+
+/** Sends a request and its copy before either reply; both must succeed. */
+async function twice(send: () => Promise<unknown>): Promise<void> {
+    // Both are waited for: the restore mustn't run while one is on its way.
+    const copies = together(() => [send(), send()]);
+    for (const sent of await Promise.allSettled(copies))
+        if (sent.status === "rejected") throw sent.reason;
+}
+
+/**
+ * The answered words' answers in Bunpro's history from the hour `from` on:
+ * correct or not. An earlier run's may be among them.
+ */
+async function historyFrom(run: Run, from: number) {
+    const history = await fetchHistory();
+    const of = ({ reviewId }: Target) =>
+        history
+            .filter((e) => e.reviewId === reviewId && e.hour >= from)
+            .map((e) => e.correct)
+            .sort();
+    const [first, second] = run.targets;
+    return { first: of(first), second: of(second) };
+}
+
+/** The history with one answer more for each word. */
+const oneMore = (
+    { first, second }: Awaited<ReturnType<typeof historyFrom>>,
+    correct: boolean,
+) => ({
+    first: [...first, correct].sort(),
+    second: [...second, correct].sort(),
+});
+
+const thisHour = () => Math.floor(Date.now() / HOUR) * HOUR;
+
+/** The word as it is after one counted answer and no more. */
+async function countedOnce(
+    { item }: Target,
+    accuracy: number,
+    misses: number,
+): Promise<ReviewState> {
+    const { review } = await read(item);
+    expect(review).toMatchObject({
+        timesStudied: 1,
+        accuracy,
+        pendingMisses: 0,
+    });
+    expect(countsOf(review)).toEqual({ studied: 1, misses });
+    return review;
+}
+
+/** Correct on the first try: also up a stage, and due later. */
+async function passedFirstTry(target: Target): Promise<ReviewState> {
+    const review = await countedOnce(target, 100, 0);
+    expect(review.streak).toBe(1);
+    expect(Date.parse(review.nextReview ?? "")).toBeGreaterThan(Date.now());
+    return review;
+}
+
+/** Passed after its misses: one wrong answer, however many there were. */
+const wrappedUp = (target: Target) => countedOnce(target, 0, 1);
+
+/** Missed and waiting for the wrap-up: nothing counted, the stage not raised. */
+async function missed({ item }: Target, pendingMisses: number): Promise<void> {
+    const { review } = await read(item);
+    expect(review).toMatchObject({ timesStudied: 0, pendingMisses });
+    // It was added at stage 0.
+    expect(review.streak).toBeLessThanOrEqual(0);
+}
+
+/**
+ * Moving an item keeps what Bunpro counted (the script relies on it): up to
+ * stage 2, then down to 1 and 0, due at once.
+ */
+async function moveCounted(
+    run: Run,
+    target: Target,
+    { startedAt }: ReviewState,
+): Promise<void> {
+    const kept = {
+        timesStudied: 1,
+        accuracy: 100,
+        pendingMisses: 0,
+        startedAt,
+    };
+    expect(await raiseTo(run, target, 2)).toMatchObject(kept);
+    for (const stage of [1, 0]) {
+        const review = await move(run, target, stage);
+        expect(isDue(review)).toBe(true);
+        expect(review).toMatchObject(kept);
     }
 }
 
-/** Puts one item back; what's wrong with it if that didn't work, else null. */
-async function restoreItem(target: Target): Promise<string | null> {
-    const { item, original, removed: wasRemoved } = target;
+/**
+ * A correct answer sent twice counts once: the first word's copy at the same
+ * moment, the second's after the reply. Then the first is moved.
+ */
+export async function answerCorrectly(run: Run): Promise<string | null> {
+    const from = thisHour();
+    return inSession(run, async (send) => {
+        const [one, two] = run.targets;
+        const before = await historyFrom(run, from);
+        await twice(() => send(one, true));
+        const answered = await passedFirstTry(one);
+        await send(two, true);
+        const first = await passedFirstTry(two);
+        await send(two, true);
+        // The script's repeat check rests on the copy changing nothing.
+        expect((await read(two.item)).review).toEqual(first);
+        expect(await historyFrom(run, from)).toEqual(oneMore(before, true));
+        await moveCounted(run, one, answered);
+    });
+}
+
+/**
+ * Misses and then a pass, each sent twice: the first word's copies at the same
+ * moment, the second's after the reply. Only a miss copied after the reply
+ * counts again.
+ */
+export async function answerAfterMisses(run: Run): Promise<string | null> {
+    const from = thisHour();
+    return inSession(run, async (send) => {
+        const [one, two] = run.targets;
+        const before = await historyFrom(run, from);
+        await twice(() => send(one, false));
+        await missed(one, 1);
+        await send(two, false);
+        await missed(two, 1);
+        await send(two, false);
+        await missed(two, 2);
+        expect(await historyFrom(run, from)).toEqual(before);
+
+        await twice(() => send(one, true));
+        await wrappedUp(one);
+        await send(two, true);
+        const first = await wrappedUp(two);
+        await send(two, true);
+        expect((await read(two.item)).review).toEqual(first);
+        expect(await historyFrom(run, from)).toEqual(oneMore(before, false));
+    });
+}
+
+/**
+ * Removes one item again if it's in reviews; what's wrong with it if that
+ * didn't work, else null.
+ */
+async function restoreItem({ item, reviewId }: Target): Promise<string | null> {
     let failure = "";
     try {
-        await putBack(target);
+        // A write that timed out may still have applied: see what's there.
+        if (!(await read(item)).removed) await removeReview(reviewId, item);
     } catch (error) {
         failure = ` (${messageOf(error)})`;
     }
 
-    const was = wasRemoved
-        ? `${item.title} was removed from reviews`
-        : `${item.title} was stage ${original.streak}, next review ${original.nextReview}`;
+    const was = `${item.title} was removed from reviews`;
     try {
         const { review, removed } = await read(item);
-        if (!wasRemoved)
-            console.log(
-                `${was}; now ${review.nextReview}. Counted from now, so not restored exactly.`,
-            );
-        if (
-            removed === wasRemoved &&
-            (removed || review.streak === original.streak)
-        )
-            return null;
-        return `${was}; now ${removed ? "removed" : `stage ${review.streak}`}${failure}`;
+        return removed
+            ? stillCounted(item, review)
+            : `${was}; now stage ${review.streak}${failure}`;
     } catch (error) {
         return `${was}; it couldn't be read: ${messageOf(error)}${failure}`;
     }

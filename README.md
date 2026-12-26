@@ -230,8 +230,9 @@ The script changes data on Bunpro and in Anki, so here is what is checked, and w
 - **Against the real Bunpro, by hand before a release:** the script's own read requests are
   sent to Bunpro and the replies checked, field by field. It only reads.
 - **Writing to the real Bunpro, by hand:** a second run sets stages, adds and removes, and
-  opens a review session, on three chosen words of the author's account only, then puts
-  them back.
+  opens review sessions, on a short list of vocab only (`test/live/whitelist.ts`), none of it
+  in reviews, then removes it again. On the first two words it also answers, correct and
+  wrong, each answer sent twice, to check how Bunpro counts a repeat.
 - **In a real browser, by hand** (`pnpm test:browser`, not on GitHub): the built userscript in a
   new headless Zen or Helium with an empty profile, on a simulated Bunpro page, with the same
   simulated Bunpro and Anki. It checks that the script starts before the page's own scripts,
@@ -266,7 +267,7 @@ pnpm test          # Vitest: syncing and forwarding against fake Bunpro and Anki
 pnpm test:anki     # opt-in, Linux: the script and AnkiConnect scenarios on a throwaway real Anki
 pnpm test:browser  # opt-in: the built script in headless Zen (BROWSER=helium; BROWSER=firefox|chrome with BROWSER_PATH)
 pnpm test:bunpro   # opt-in: read-only check of the real Bunpro; needs BUNPRO_TOKEN (in .env)
-pnpm test:bunpro:write  # CHANGES 銀行, です and を (vocab) on the real account; close all Bunpro tabs
+pnpm test:bunpro:write  # CHANGES the whitelisted vocab on the real account; close all Bunpro tabs
 pnpm knip          # unused files, exports and dependencies
 pnpm depcruise     # the layers: bunpro/ < anki/ < bridge/ < ui/, no cycles
 pnpm coverage      # fails unless every line and branch runs (coverage/index.html)

@@ -1,12 +1,21 @@
 /**
  * Tampermonkey's API (`$`) for `pnpm test:bunpro`: storage in memory, and
  * requests to the real Bunpro, limited to the ones that only read. The write
- * run (`pnpm test:bunpro:write`) may allow more: see guard.ts.
+ * run (`pnpm test:bunpro:write`) may allow more: see guard.ts. It also paces
+ * its requests and waits out Bunpro's rate limit.
  */
+import { setTimeout } from "node:timers/promises";
+
 import { type WriteGuard, writeGuard } from "./guard";
 
 const ORIGIN = "https://api.bunpro.jp";
 const BASE = "/api/frontend";
+
+/** Bunpro's community docs: about one request a second is reliable. */
+const PACE_MS = 1000;
+/** After a 429, 30 to 60 s have been enough; no Retry-After was seen. */
+const LIMIT_WAIT_MS = 60_000;
+const RETRIES = 3;
 
 /**
  * What may be sent, as paths under BASE: anything else is refused. Never
@@ -78,11 +87,27 @@ interface Request {
     ontimeout: () => void;
 }
 
+/** A request the guard has let through. */
+interface Allowed {
+    req: Request;
+    url: URL;
+    route: string;
+}
+
 let writes: WriteGuard | null = null;
+
+/** Settles when the newest slot is done; null if none is under way. */
+let lastSlot: Promise<void> | null = null;
+/** When the next slot may start, ms. */
+let freeAt = 0;
+/** What `together` has collected; null outside it. */
+let group: Allowed[] | null = null;
 
 /** Only for the write run: lets through what the new guard allows. */
 export function allowWrites(): WriteGuard {
     writes = writeGuard();
+    lastSlot = null;
+    freeAt = 0;
     return writes;
 }
 
@@ -119,10 +144,70 @@ export function GM_xmlhttpRequest(req: Request): void {
     // An account API token gets a 401 without this (checked 2026-12-25); the
     // token in the browser's cookie, which the script uses, needs none.
     url.searchParams.set("dangerously_authenticate_using_api_token", "true");
-    void send(req, url, route);
+    const allowed = { req, url, route };
+    // The read-only run makes few requests: sent as they come.
+    if (!writes) void exchange(allowed).then(({ deliver }) => deliver());
+    else if (group) group.push(allowed);
+    else enqueue([allowed]);
 }
 
-async function send(req: Request, url: URL, route: string): Promise<void> {
+/**
+ * Sends the requests `make` makes at once, in one slot: for copies that must
+ * reach Bunpro at the same moment.
+ */
+export function together<T>(make: () => T): T {
+    const made: Allowed[] = [];
+    group = made;
+    try {
+        return make();
+    } finally {
+        group = null;
+        if (made.length > 0) enqueue(made);
+    }
+}
+
+/** When everything queued so far has had its reply. */
+export const idle = (): Promise<void> => lastSlot ?? Promise.resolve();
+
+/** One slot after another, so nothing is sent while one waits out a 429. */
+function enqueue(batch: Allowed[]): void {
+    const before = lastSlot;
+    const slot: Promise<void> = (
+        before ? before.then(() => sendSlot(batch)) : sendSlot(batch)
+    ).then(() => {
+        if (lastSlot === slot) lastSlot = null;
+    });
+    lastSlot = slot;
+}
+
+async function sendSlot(batch: Allowed[]): Promise<void> {
+    const early = freeAt - Date.now();
+    if (early > 0) await setTimeout(early);
+    for (let retries = 0; ; retries++) {
+        freeAt = Date.now() + batch.length * PACE_MS;
+        const replies = await Promise.all(batch.map(exchange));
+        // Copies aren't sent again: a minute apart, they'd count differently.
+        const limited = replies.some((reply) => reply.limited);
+        if (!limited || batch.length > 1 || retries === RETRIES) {
+            for (const { deliver } of replies) deliver();
+            return;
+        }
+        // It says why the run stands still.
+        console.log(
+            `429, too many requests: ${batch[0]?.route} again in ${LIMIT_WAIT_MS / 1000} s`,
+        );
+        await setTimeout(LIMIT_WAIT_MS);
+    }
+}
+
+/** How a request went; `deliver` tells whoever made it. */
+interface Outcome {
+    limited: boolean;
+    deliver: () => void;
+}
+
+/** Sends a request, once. */
+async function exchange({ req, url, route }: Allowed): Promise<Outcome> {
     let res: Response;
     let text: string;
     try {
@@ -136,21 +221,24 @@ async function send(req: Request, url: URL, route: string): Promise<void> {
         });
         text = await res.text();
     } catch (error) {
-        if (error instanceof Error && error.name === "TimeoutError")
-            req.ontimeout();
-        else req.onerror();
-        return;
+        const timedOut =
+            error instanceof Error && error.name === "TimeoutError";
+        return {
+            limited: false,
+            deliver: timedOut ? req.ontimeout : req.onerror,
+        };
     }
     const body = parseJson(text);
     replies.set(route, body);
-    req.onload({
+    const reply = {
         status: res.status,
         response: body,
         // As Tampermonkey gives them: lines of "name: value".
         responseHeaders: [...res.headers]
             .map(([name, value]) => `${name}: ${value}\r\n`)
             .join(""),
-    });
+    };
+    return { limited: res.status === 429, deliver: () => req.onload(reply) };
 }
 
 /** Null if it isn't JSON, as Tampermonkey gives it; a parse error would quote it. */

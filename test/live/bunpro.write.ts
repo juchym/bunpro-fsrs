@@ -1,23 +1,19 @@
 /**
- * `pnpm test:bunpro:write`: the script's write route and the start of a review
- * session on the real Bunpro. It CHANGES 銀行, です and を (vocab) on the account
- * (the whitelist: whitelist.ts, enforced by guard.ts) and then puts them back;
- * 銀行's next review is counted anew. Close all Bunpro tabs first: the script
- * there would undo the changes.
+ * `pnpm test:bunpro:write`: the script's write route, review sessions and
+ * answers on the real Bunpro. It CHANGES the whitelisted vocab on the account
+ * (whitelist.ts, enforced by guard.ts) and then removes it from reviews again.
+ * Close all Bunpro tabs first: the script there would undo the changes.
  */
 import { afterAll, beforeAll, it } from "vitest";
 
 import { readToken } from "./gm";
 import {
-    add,
-    climb,
-    lower,
+    answerAfterMisses,
+    answerCorrectly,
     prepare,
-    raise,
-    remove,
     restore,
-    reviewSession,
     type Run,
+    stages,
 } from "./scenarios";
 
 // Where bunpro/api.ts reads the token from. Without one the file fails here,
@@ -42,17 +38,14 @@ afterAll(async () => {
     if (prepared) await restore(prepared);
 });
 
-it("adds です and を", () => add(run()));
+it("takes an item through every stage and down again", () => stages(run()));
 
-it("lowers 銀行 to stage 1", () => lower(run()));
-
-it("opens a review session", async (ctx) => {
-    const reason = await reviewSession();
+it("counts a correct answer sent twice once, and keeps it", async (ctx) => {
+    const reason = await answerCorrectly(run());
     if (reason !== null) ctx.skip(reason);
 });
 
-it("raises 銀行 to its stage", () => raise(run()));
-
-it("takes です through every stage", () => climb(run()));
-
-it("removes です and を", () => remove(run()));
+it("counts misses and their wrap-up, sent twice", async (ctx) => {
+    const reason = await answerAfterMisses(run());
+    if (reason !== null) ctx.skip(reason);
+});
