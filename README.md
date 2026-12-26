@@ -191,6 +191,10 @@ the stage errs. Both count your interval modifier.
   Recover on its entry in Settings → Log, unless the item changed since. With the wrap-ups
   switch off, a miss given elsewhere whose wrap-up you then pass here reaches Anki as Good
   only.
+- **Experiments also has a switch to keep due items' stage in line with Anki, off by
+  default.** Rule 4 then raises the item before lowering it where needed, so it ends at
+  the stage of rule 6 (at most the stage below Master), with more writes to Bunpro. Items in a
+  learning or relearning step are lowered as usual.
 - **Each miss is its own Again.** Missing a wrap-up re-ask several times in the
   browser reaches Anki as several Agains. So do misses given elsewhere that are still
   in wrap-up: when a review page opens here, the script reads the misses Bunpro counts

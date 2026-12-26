@@ -4,7 +4,11 @@
  */
 import { type BridgeCounts, countsOf, type Stub } from "@/anki/stubs";
 import type { ReviewState } from "@/bunpro/items";
-import { stageForInterval, type StageRule } from "@/bunpro/stages";
+import {
+    MASTER_STAGE,
+    stageForInterval,
+    type StageRule,
+} from "@/bunpro/stages";
 
 import type { Problem, Step } from "./events";
 
@@ -31,6 +35,8 @@ export interface DetectInput {
     modifier: number;
     /** Which side of Anki's interval the parking stage errs on. */
     stageRule: StageRule;
+    /** The switch: an item made due ends at its interval's stage. */
+    keepStage: boolean;
 }
 
 /** What to do with the stub, in order. */
@@ -51,6 +57,7 @@ interface Context {
     dueOnBunpro: boolean;
     /** The stage invariant 6 wants (see stageForInterval). */
     parkStage: number;
+    keepStage: boolean;
 }
 
 /** Not an invariant: never overwrite what a newer version of this script wrote. */
@@ -113,6 +120,7 @@ function contextOf(input: DetectInput, review: ReviewState): Context {
             input.modifier,
             input.stageRule,
         ),
+        keepStage: input.keepStage,
     };
 }
 
@@ -204,15 +212,25 @@ function midWrapUp({ review }: Context): Step[] | null {
 
 /**
  * Invariant 4: an item due in Anki is due on Bunpro. Reconciled by lowering
- * its stage once (`ankiDue`), as Bunpro doesn't show it otherwise. At stage 0
- * there's no lower stage: handle.ts raises it to 1 first.
+ * its stage (`ankiDue`), as Bunpro doesn't show it otherwise: once, or with
+ * `keepStage` to invariant 6's stage. That is below Master at most, as there is
+ * nothing above Master to lower from. A (re)learning card has no interval to
+ * follow. handle.ts raises the item first where needed.
  */
 function dueInAnkiIsDueOnBunpro({
+    stub,
     review,
     dueInAnki,
     dueOnBunpro,
+    parkStage,
+    keepStage,
 }: Context): Step[] | null {
-    return dueInAnki && !dueOnBunpro ? [{ kind: "ankiDue", review }] : null;
+    if (!dueInAnki || dueOnBunpro) return null;
+    const stage =
+        keepStage && stub.cardType === 2
+            ? Math.min(parkStage, MASTER_STAGE - 1)
+            : null;
+    return [{ kind: "ankiDue", review, stage }];
 }
 
 /** Whether Anki isn't due for the item and isn't (re)learning it: 5 and 6 apply. (Re)learning is Anki's `is:learn`, card type 1 or 3 in whatever queue. */

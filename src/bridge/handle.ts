@@ -289,20 +289,22 @@ export async function handleReset(
 }
 
 /**
- * Lowers the item one stage, which makes it due on Bunpro at once. At stage 0
- * it is raised to 1 first. If the lowering then fails, the item stays at
- * stage 1, not due, and the next check lowers it 1 → 0 the normal way: it is
- * due in Anki still.
+ * Lowers the item, which makes it due on Bunpro at once: one stage, or to
+ * `stage` if given. Where that isn't below the present stage (or at stage 0,
+ * with none given), it is raised to one above first. If the lowering then
+ * fails, the item stays up there, not due, and the next check lowers it with
+ * one write: it is due in Anki still.
  */
 export async function handleAnkiDue(
     item: ItemRef,
-    { review }: AnkiDue,
+    { review, stage }: AnkiDue,
     report: Report,
 ): Promise<void> {
+    const target = stage ?? Math.max(0, review.streak - 1);
     const change = await setStages(
         item,
         review,
-        review.streak <= 0 ? [1, 0] : [review.streak - 1],
+        review.streak > target ? [target] : [target + 1, target],
     );
     await report(change, { why: "ankiDue" });
 }

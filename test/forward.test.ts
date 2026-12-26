@@ -221,6 +221,30 @@ describe("forwarding", () => {
         expect(counts(6200)).toBe("counts 6201 6/1");
     });
 
+    // 10 d: stage 7. How far Bunpro lowers a missed item is the user's SRS
+    // strictness, so it may be below that stage or above it.
+    it.each([
+        ["raised", 4, ["set 650 7"]],
+        ["lowered", 9, ["set 650 6", "set 650 7"]],
+    ] as const)(
+        "after a wrap-up, an item is %s to its interval's stage (from %i)",
+        async (_, streak, writes) => {
+            setup([{ ...due(65), streak, next: NOW + 5 * D }]);
+            [false, true].forEach((correct, i) =>
+                t.forwardAnswer({
+                    reviewId: 650,
+                    correct,
+                    at: NOW + i,
+                    token: "t",
+                }),
+            );
+            await t.settled();
+            expect(answers()).toEqual(["answer 6500 1", "answer 6500 3"]);
+            expect(world().bunpro).toEqual(writes);
+            expect(review(65).streak).toBe(7);
+        },
+    );
+
     it("counts a Good with no Agains before it as one answer, no miss", async () => {
         setup([due(63)]);
         // Agains of an attempt Bunpro closed: a Good ended it.

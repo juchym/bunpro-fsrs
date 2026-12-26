@@ -70,18 +70,36 @@ function broken(gp: number, modifier: number, rule: string): string[] {
     ];
 }
 
-/** Midday, and around Bunpro's 3:00 and Anki's 4:00, with some interval modifiers. */
+/**
+ * The keepStage switch: a review card due in Anki and not on Bunpro ends at
+ * rule 6's stage, below Master at most. Judged by the item before the sync.
+ */
+function notKept(item: ItemSpec, modifier: number, rule: string): string[] {
+    const { gp, cardType, isDue, removed, next, goodIvl = 0 } = item;
+    const notDue = next === null || next > Date.now();
+    if (cardType !== 2 || !isDue || removed || !notDue) return [];
+    const wanted = Math.min(11, stageFor(goodIvl, modifier, rule));
+    const { streak } = review(gp);
+    return streak === wanted ? [] : [`kept: ${streak}, not ${wanted}`];
+}
+
+/**
+ * Midday, and around Bunpro's 3:00 and Anki's 4:00, with some interval
+ * modifiers; the last is the keepStage switch.
+ */
 const RUNS = [
-    ["later", 1, "10:00"],
-    ["later", 1, "02:30"],
-    ["later", 0.5, "10:00"],
-    ["earlier", 1, "10:00"],
-    ["earlier", 1.35, "03:30"],
+    ["later", 1, "10:00", false],
+    ["later", 1, "02:30", false],
+    ["later", 0.5, "10:00", false],
+    ["earlier", 1, "10:00", false],
+    ["earlier", 1.35, "03:30", false],
+    ["later", 1, "10:00", true],
+    ["earlier", 1.35, "10:00", true],
 ] as const;
 
 it.each(RUNS)(
-    "the rules hold after one full sync (%s, x%d, %s)",
-    async (rule, modifier, time) => {
+    "the rules hold after one full sync (%s, x%d, %s, keep stage: %s)",
+    async (rule, modifier, time, keep) => {
         const now = new Date(`2026-12-13T${time}`).getTime();
         vi.useFakeTimers({ toFake: ["Date"], now });
         vi.spyOn(console, "log").mockImplementation(() => {});
@@ -90,6 +108,7 @@ it.each(RUNS)(
         world().modifiers = { grammar: modifier, vocab: modifier };
         const t = await load();
         t.stageRule.save(rule);
+        t.keepStage.save(keep);
 
         const items: ItemSpec[] = [];
         const add = (item: Omit<ItemSpec, "gp">) =>
@@ -107,7 +126,10 @@ it.each(RUNS)(
 
         await t.full();
         const wrong = items.flatMap((item) => {
-            const rules = broken(item.gp, modifier, rule);
+            const rules = [
+                ...broken(item.gp, modifier, rule),
+                ...(keep ? notKept(item, modifier, rule) : []),
+            ];
             return rules.length > 0 ? [{ rules, ...item }] : [];
         });
         expect(wrong.slice(0, 5)).toEqual([]);

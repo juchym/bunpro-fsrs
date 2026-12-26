@@ -25,6 +25,7 @@ import {
     clearLink,
     type Experiments,
     indicatorPosition,
+    keepStage,
     loadAnswers,
     loadAutoBridge,
     loadExperiments,
@@ -480,23 +481,45 @@ function ExperimentSettings() {
         saveExperiments(next);
         setValue(next);
     };
+    const [keep, setKeep] = useState(keepStage.load);
+    const toggleKeep = () => {
+        keepStage.save(!keep);
+        setKeep(!keep);
+    };
     return (
-        <div class="auto-bridge">
-            {EXPERIMENTS.map(([key, label]) => (
-                <label class="check" key={key}>
+        <>
+            <div class="auto-bridge">
+                {EXPERIMENTS.map(([key, label]) => (
+                    <label class="check" key={key}>
+                        <input
+                            type="checkbox"
+                            checked={value[key]}
+                            onChange={() => toggle(key)}
+                        />{" "}
+                        {label}
+                    </label>
+                ))}
+                <p class="hint">
+                    Answers given on another device or in the app. Turning one
+                    off means those answers don't reach Anki; Anki keeps its
+                    schedule.
+                </p>
+            </div>
+            <div class="auto-bridge">
+                <label class="check">
                     <input
                         type="checkbox"
-                        checked={value[key]}
-                        onChange={() => toggle(key)}
+                        checked={keep}
+                        onChange={toggleKeep}
                     />{" "}
-                    {label}
+                    Keep due items' stage in line with Anki
                 </label>
-            ))}
-            <p class="hint">
-                Answers given on another device or in the app. Turning one off
-                means those answers don't reach Anki; Anki keeps its schedule.
-            </p>
-        </div>
+                <p class="hint">
+                    Make an item due on Bunpro by raising its stage before
+                    lowering it.
+                </p>
+            </div>
+        </>
     );
 }
 

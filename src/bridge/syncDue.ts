@@ -15,7 +15,9 @@
  *    each answer as it was given; older ones are inferred from the counts.
  *    Each of these sources can be switched off in Experiments (storage.ts).
  * 4. Due in Anki → due on Bunpro: lower the item one stage (lowering makes it
- *    due at once; tested 2026-12-04/11); at stage 0, raise it first.
+ *    due at once; tested 2026-12-04/11); at stage 0, raise it first. With the
+ *    keepStage switch (storage.ts), a review card's item is instead lowered to
+ *    the stage of rule 6, raised above it first if need be.
  * 5. Not due in Anki, nor in a (re)learning step → not due on Bunpro: park it
  *    at the stage of rule 6 (repark.ts).
  * 6. Such an item is at the stage Anki's interval gives: the lowest at least as
@@ -94,6 +96,7 @@ import {
 import {
     type AnkiLink,
     type Change,
+    keepStage,
     lastFullSyncAt,
     lastSyncRunAt,
     loadLink,
@@ -397,11 +400,14 @@ async function sync(
         (stub): stub is Stub & { item: ItemRef } => stub.item !== null,
     );
     const reviews = await fetchRecordsFor(stubs.map((stub) => stub.item));
-    // Only a full check re-parks (rules 5 and 6), which needs the modifiers.
-    // If Bunpro can't give them the check fails, as when it can't give the
-    // reviews: a stage worked out with a wrong modifier would be worse.
+    // Only a full check re-parks (rules 5 and 6), which needs the modifiers;
+    // so does making an item due at its interval's stage (the keepStage
+    // switch), in a quick check too. If Bunpro can't give them the check fails,
+    // as when it can't give the reviews: a stage worked out with a wrong
+    // modifier would be worse.
+    const keep = keepStage.load();
     const modifiers = new Map<string, number>();
-    if (full)
+    if (full || keep)
         for (const type of new Set(stubs.map((stub) => stub.item.type)))
             modifiers.set(type, await strictIntervalModifier(type));
     // Only a card with history can have been reset by the user.
@@ -507,9 +513,11 @@ async function sync(
                 dueInAnki: due.has(stub.cardId),
                 hasHistory: scheduled.has(stub.cardId),
                 now,
-                // A quick check only looks at stubs due or new in Anki: no parking.
+                // Not loaded in a quick check without keepStage, which uses
+                // no stage: it looks only at stubs due or new in Anki.
                 modifier: modifiers.get(item.type) ?? 1,
                 stageRule: stageRule.load(),
+                keepStage: keep,
             });
             if (plan.kind === "problem") {
                 const text = notSyncedEntry(name, plan.reason);

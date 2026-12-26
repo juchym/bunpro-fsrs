@@ -47,6 +47,7 @@ function input(
         now: NOW,
         modifier: 1,
         stageRule: "later",
+        keepStage: false,
         ...over,
     };
 }
@@ -190,6 +191,7 @@ describe("due status", () => {
             {
                 kind: "ankiDue",
                 review: review({ nextReview: iso(NOW + HOUR) }),
+                stage: null,
             },
         ]);
         expect(stepsOf(input({}, { nextReview: r.nextReview }))).toEqual([
@@ -397,6 +399,48 @@ describe("the stage for the interval", () => {
         expect(
             kinds(input({ dueInAnki: true }, { streak: 2, nextReview: past })),
         ).toEqual(["inStep"]);
+    });
+});
+
+describe("the stage of an item made due", () => {
+    const due = (over: Partial<DetectInput["stub"]> = {}) => ({
+        dueInAnki: true,
+        stub: { ...input().stub, interval: 10, ...over },
+    });
+    const stageOf = (over: Partial<DetectInput>) => {
+        const step = stepsOf(input(over)).at(-1);
+        if (step?.kind !== "ankiDue") throw new Error(`step is ${step?.kind}`);
+        return step.stage;
+    };
+
+    it("is not given while the switch is off", () => {
+        expect(stageOf(due())).toBeNull();
+    });
+
+    // 10 d: stage 7 (12 d) under Later, 6 (8 d) under Earlier; at x2, 6
+    // (16 d) and 5 (8 d).
+    it.each([
+        ["later", 1, 7],
+        ["earlier", 1, 6],
+        ["later", 2, 6],
+        ["earlier", 2, 5],
+    ] as const)(
+        "is the interval's with the switch on (%s, x%d)",
+        (stageRule, modifier, stage) => {
+            expect(
+                stageOf({ ...due(), stageRule, modifier, keepStage: true }),
+            ).toBe(stage);
+        },
+    );
+
+    it("is below Master even if the interval gives Master", () => {
+        expect(stageOf({ ...due({ interval: 400 }), keepStage: true })).toBe(
+            11,
+        );
+    });
+
+    it.each([1, 3])("is not given for a card of type %d", (cardType) => {
+        expect(stageOf({ ...due({ cardType }), keepStage: true })).toBeNull();
     });
 });
 

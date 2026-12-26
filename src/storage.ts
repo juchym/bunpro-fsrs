@@ -513,6 +513,13 @@ export const sessionHoldSeconds = stored(
     5,
 );
 
+/**
+ * An Experiments switch: an item made due is raised first and then lowered, so
+ * it ends at the stage its Anki interval gives (bridge/handle.ts). Its own key:
+ * experiments saved by earlier versions lack it and would fail their schema.
+ */
+export const keepStage = stored("keepStageWhenDue", z.boolean(), false);
+
 /** When a sync last got an answer from Anki (ms since epoch; 0: never). */
 export const lastSyncRunAt = stored("syncLastRun", z.number(), 0);
 /** When a full check last got through; the next one is an hour after it. */

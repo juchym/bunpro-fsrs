@@ -278,6 +278,114 @@ describe("rule 4: due in Anki → due on Bunpro", () => {
     });
 });
 
+describe("rule 4 with the stage kept", () => {
+    beforeEach(() => t.keepStage.save(true));
+
+    const dueInAnki = { isDue: true, next: NOW + D };
+
+    // Under Later, 1 d gives stage 3, 4 d stage 5 and 400 d Master.
+    it.each([
+        { streak: 3, goodIvl: 1, stages: [4, 3] },
+        { streak: 7, goodIvl: 1, stages: [3] },
+        { streak: 0, goodIvl: 4, stages: [6, 5] },
+        { streak: 12, goodIvl: 400, stages: [11] },
+        { streak: 5, goodIvl: 400, stages: [12, 11] },
+    ])(
+        "ends due at the interval's stage (stage $streak, $goodIvl d)",
+        async ({ streak, goodIvl, stages }) => {
+            setup([{ gp: 1, ...dueInAnki, streak, goodIvl }]);
+            const id = review(1).id;
+            await t.quick();
+            expect(world().bunpro).toEqual(
+                stages.map((stage) => `set ${id} ${stage}`),
+            );
+            expect(nextOf(1)).toBeLessThanOrEqual(Date.now());
+        },
+    );
+
+    it("logs the move as one, and has nothing to write afterwards", async () => {
+        setup([{ gp: 1, ...dueInAnki, streak: 3, goodIvl: 1 }]);
+        const out = await t.quick();
+        expect(texts(out)).toBe(
+            `gp1: stage 3 → 3, ${nexts(NOW + D, nextOf(1))}. Reason: due in Anki.`,
+        );
+        world().bunpro.length = 0;
+        await t.quick();
+        await t.full();
+        expect(world().bunpro).toEqual([]);
+    });
+
+    it("leaves an item already due on Bunpro at its stage", async () => {
+        setup([{ gp: 1, isDue: true, next: NOW - H, streak: 3, goodIvl: 30 }]);
+        await t.quick();
+        expect(world().bunpro).toEqual([]);
+    });
+
+    it.each([1, 3])(
+        "lowers a card of type %d by one stage, as without the switch",
+        async (cardType) => {
+            setup([
+                { gp: 1, ...dueInAnki, cardType, queue: 1, streak: 5 },
+                { gp: 2, ...dueInAnki, cardType, queue: 1, streak: 0 },
+            ]);
+            await t.quick();
+            expect(world().bunpro).toEqual([
+                "set 10 4",
+                "set 20 1",
+                "set 20 0",
+            ]);
+        },
+    );
+
+    it("lowers by one stage once the switch is off again", async () => {
+        t.keepStage.save(false);
+        setup([{ gp: 1, ...dueInAnki, streak: 3, goodIvl: 1 }]);
+        await t.quick();
+        expect(world().bunpro).toEqual(["set 10 2"]);
+    });
+
+    it("uses the interval modifier in a quick check", async () => {
+        // At x0.5, stage 6 (4 d) is the lowest of at least 3 d; at x1, stage 5.
+        world().modifiers = { grammar: 0.5 };
+        setup([{ gp: 1, ...dueInAnki, streak: 5, goodIvl: 3 }]);
+        await t.quick();
+        expect(world().bunpro).toEqual(["set 10 7", "set 10 6"]);
+    });
+
+    it("lowers from above at the next check when the lowering failed", async () => {
+        setup([{ gp: 1, ...dueInAnki, streak: 3, goodIvl: 1 }]);
+        world().failStage.add(3);
+        const out = await t.quick();
+        expect(world().bunpro).toEqual(["set 10 4"]);
+        expect(nextOf(1)).toBeGreaterThan(Date.now());
+        expect(texts(out)).toMatch(
+            /^gp1: stage 3 → 4, next review .*\. Reason: moving it to stage 3 failed halfway \(.*\)\.$/,
+        );
+        world().failStage.clear();
+        world().bunpro.length = 0;
+        await t.quick();
+        expect(world().bunpro).toEqual(["set 10 3"]);
+        expect(nextOf(1)).toBeLessThanOrEqual(Date.now());
+    });
+
+    it("changes nothing when the raise fails", async () => {
+        setup([{ gp: 1, ...dueInAnki, streak: 3, goodIvl: 1 }]);
+        world().failStage.add(4);
+        const out = await t.quick();
+        expect(world().bunpro).toEqual([]);
+        expect(texts(out)).toContain("gp1: not moved to stage 3. Reason:");
+    });
+
+    it("moves nothing in a quick check that can't read the interval modifiers", async () => {
+        setup([{ gp: 1, ...dueInAnki, streak: 3, goodIvl: 1 }]);
+        world().failPaths.set("/user", 500);
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        await t.quick();
+        expect(world().bunpro).toEqual([]);
+        expect(review(1).streak).toBe(3);
+    });
+});
+
 describe("rules 5 and 6: not due in Anki → not due on Bunpro, at the interval's stage", () => {
     it("raises a stage that is too low, with one write", async () => {
         // 10 d: stage 7 (12 d) is the lowest of at least 10 d.

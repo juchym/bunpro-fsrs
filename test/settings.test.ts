@@ -446,6 +446,34 @@ describe("linked", () => {
         });
     });
 
+    it("has the keepStage switch off, and saves it both ways", async () => {
+        await open();
+        openTab("Experiments");
+        const box = screen.getByLabelText<HTMLInputElement>(
+            "Keep due items' stage in line with Anki",
+        );
+        const experiments = storage.loadExperiments();
+        expect(box.checked).toBe(false);
+        fireEvent.click(box);
+        expect(storage.keepStage.load()).toBe(true);
+        expect(box.checked).toBe(true);
+        fireEvent.click(box);
+        expect(storage.keepStage.load()).toBe(false);
+        expect(box.checked).toBe(false);
+        expect(storage.loadExperiments()).toEqual(experiments);
+    });
+
+    it("shows the stored keepStage switch", async () => {
+        storage.keepStage.save(true);
+        await open();
+        openTab("Experiments");
+        expect(
+            screen.getByLabelText<HTMLInputElement>(
+                "Keep due items' stage in line with Anki",
+            ).checked,
+        ).toBe(true);
+    });
+
     it.each([
         [30e3, "30 s ago"],
         [5 * 60e3, "5 min ago"],
