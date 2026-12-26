@@ -29,10 +29,10 @@ declare module "vitest" {
     }
 }
 
-/** The AnkiConnect release the tests run against: the one the user has. */
-const ANKI_CONNECT_TAG = "26.11.22.0";
+/** The AnkiConnect release the tests run against: the latest release. */
+const ANKI_CONNECT_TAG = "26.12.25.0";
 const ANKI_CONNECT_SHA256 =
-    "2d35d1e389953cd523eb37da1e14772932e08f85e6163a1c779ab17cea168ae1";
+    "18d0ab19466c4425b2e327130865f894f5bcf7bed505f45ebf8526e84fce6540";
 /** AnkiConnect's add-on ID: the folder name it's installed under. */
 const ADDON_ID = "2055492159";
 const STARTUP_MS = 60_000;

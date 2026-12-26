@@ -243,6 +243,7 @@ describe("forwarding", () => {
 
     it("parks after Good though Anki's day number is unknown", async () => {
         setup([due(90)]);
+        world().oldAnkiConnect = true;
         world().dayUnknown = true;
         t.forwardAnswer({ reviewId: 900, correct: true, at: NOW, token: "t" });
         await t.settled();
@@ -1215,6 +1216,7 @@ describe("unusual cases", () => {
 
     it("leaves Bunpro alone for a day-dated learning step on an unknown day", async () => {
         setup([due(82)]);
+        world().oldAnkiConnect = true;
         world().dayUnknown = true;
         atReadAfterAnswer(() => {
             stub(82).queue = 3;

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- With AnkiConnect 26.12.25.0 or later, when a card is due in Anki shows in the Log and the item
+  panel even if no review card is due within 60 days (before, the Log could say "due ? in Anki").
+  Older versions work as before.
+
 ## 1.1.0
 
 Nothing to do when upgrading from 1.0: the existing Log entries are kept.

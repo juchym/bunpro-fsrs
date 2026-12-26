@@ -448,7 +448,13 @@ describe("the statistics of a move in a sync", () => {
 
     it.each([
         ["fails", () => (world().before["statistics.getToday"] = fail)],
-        ["can't tell the day number", () => (world().dayUnknown = true)],
+        [
+            "can't tell the day number",
+            () => {
+                world().oldAnkiConnect = true;
+                world().dayUnknown = true;
+            },
+        ],
     ])("have no due date if Anki's day %s", async (_, break_) => {
         setup([{ gp: 1, isDue: true, next: NOW + D }]);
         break_();
@@ -806,6 +812,7 @@ describe("the statistics of bridging", () => {
 
     it("say the due date is unknown with Anki's day unknown", async () => {
         const entry = await one();
+        world().oldAnkiConnect = true;
         world().dayUnknown = true;
         await items.bridgeItem(link(), entry);
         const [bridged] = await logged();

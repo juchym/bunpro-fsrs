@@ -61,21 +61,30 @@ export interface StubPlan {
  */
 export interface AnkiDay {
     nextDayAt: number;
-    /** Null if no review card near today gave it away (see lookUpDayNumber). */
+    /**
+     * AnkiConnect 26.12.25.0 or later says it. With an older one, null if no
+     * review card near today gave it away (see lookUpDayNumber).
+     */
     number: number | null;
 }
 
-/** Today's day number, kept until Anki's next day starts. */
+/**
+ * Today's day number as looked up, for an AnkiConnect older than 26.12.25.0;
+ * kept until Anki's next day starts.
+ */
 let known: { number: number | null; until: number } | null = null;
 let inFlight: Promise<AnkiDay> | null = null;
 
 /** Anki's today. Callers in parallel share one lookup. */
 export function ankiDay(): Promise<AnkiDay> {
     inFlight ??= (async () => {
-        const { nextDayAt } = await ankiRpc<{ nextDayAt: string }>(
-            "statistics.getToday",
-        );
+        const { nextDayAt, dayNumber } = await ankiRpc<{
+            nextDayAt: string;
+            dayNumber?: unknown;
+        }>("statistics.getToday");
         const until = Date.parse(nextDayAt);
+        if (typeof dayNumber === "number" && Number.isInteger(dayNumber))
+            return { nextDayAt: until, number: dayNumber };
         if (known?.until !== until)
             known = { number: await lookUpDayNumber(), until };
         return { nextDayAt: until, number: known.number };
@@ -616,8 +625,8 @@ export async function stubStatus(
 }
 
 /**
- * Today's day number. AnkiConnect reports due days as day numbers but not
- * today's; `prop:due` searches count from today. One batch finds a review
+ * Today's day number, for an AnkiConnect older than 26.12.25.0: it reports due
+ * days as day numbers but not today's; `prop:due` searches count from today. One batch finds a review
  * card due at a known offset, one read gives its day number.
  */
 async function lookUpDayNumber(): Promise<number | null> {

@@ -161,6 +161,8 @@ export interface World {
      * from today (`prop:due=`); the day-number lookup may find today by it.
      */
     dayCardOffset: number;
+    /** An AnkiConnect older than 26.12.25.0: getToday sends no dayNumber. */
+    oldAnkiConnect: boolean;
     /** Runs once, on the next hydrate request (to act "meanwhile"). */
     onHydrate: (() => void) | null;
     /** The item IDs asked for in hydrate requests, in order. */
@@ -349,6 +351,7 @@ export function resetWorld(): World {
         reviewLog: [],
         dayUnknown: false,
         dayCardOffset: 0,
+        oldAnkiConnect: false,
         onHydrate: null,
         hydrated: [],
         before: {},
@@ -1549,6 +1552,8 @@ function rpc(method: string, p: AnkiParams): unknown {
         return {
             day: ankiToday(),
             nextDayAt: new Date(nextDayAt()).toISOString(),
+            // The fake's clock is always in day DAY0 (see dayStart).
+            ...(world().oldAnkiConnect ? {} : { dayNumber: DAY0 }),
         };
     if (method === "cards.get") {
         if (Number(p.id) === DAY_CARD)

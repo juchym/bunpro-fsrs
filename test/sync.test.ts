@@ -518,6 +518,7 @@ describe("rules 5 and 6: not due in Anki → not due on Bunpro, at the interval'
 
     it("parks an item all the same when Anki's day number is unknown", async () => {
         setup([{ gp: 32, due: DAY0 + 3, next: NOW - H }]);
+        world().oldAnkiConnect = true;
         world().dayUnknown = true;
         const out = await t.full();
         expect(world().bunpro).toEqual(["set 320 7"]);

@@ -747,7 +747,6 @@ describe("a stub's scheduling", () => {
         setup([{ gp: 1, next: null }]);
         const [found] = await st.readStubs([100]);
         if (!found) throw new Error("no stub");
-        await st.ankiDay(); // looked up before the stub's record is hooked
         world().before["cards.get"] = () => ({
             scheduling: {
                 type: "review",
@@ -826,6 +825,7 @@ describe("a stub's scheduling", () => {
     });
 
     it("has no due day if Anki's day number is unknown", async () => {
+        world().oldAnkiConnect = true;
         world().dayUnknown = true;
         expect(await status({})).toMatchObject({
             dueInDays: null,
@@ -834,7 +834,56 @@ describe("a stub's scheduling", () => {
     });
 });
 
-describe("Anki's day number", () => {
+describe("Anki's day number from AnkiConnect", () => {
+    /** The next getToday reply says `dayNumber`. */
+    const says = (dayNumber: unknown) => {
+        world().before["statistics.getToday"] = () => ({
+            nextDayAt: new Date(TODAY.nextDayAt).toISOString(),
+            dayNumber,
+        });
+    };
+
+    it("is used without looking for a card", async () => {
+        world().dayUnknown = true;
+        expect(await st.ankiDay()).toEqual(TODAY);
+        expect(world().searches).toEqual([]);
+    });
+
+    it("may be 0", async () => {
+        says(0);
+        expect((await st.ankiDay()).number).toBe(0);
+        expect(world().searches).toEqual([]);
+    });
+
+    it("follows the next reply", async () => {
+        expect((await st.ankiDay()).number).toBe(DAY0);
+        says(DAY0 + 1);
+        expect((await st.ankiDay()).number).toBe(DAY0 + 1);
+    });
+
+    it.each(["5", 1.5, null])(
+        "is looked up if the reply says %j",
+        async (dayNumber) => {
+            says(dayNumber);
+            expect((await st.ankiDay()).number).toBe(DAY0);
+            expect(world().searches).not.toEqual([]);
+        },
+    );
+
+    it("is used once AnkiConnect is updated, though a lookup failed today", async () => {
+        world().oldAnkiConnect = true;
+        world().dayUnknown = true;
+        expect((await st.ankiDay()).number).toBeNull();
+        world().oldAnkiConnect = false;
+        expect((await st.ankiDay()).number).toBe(DAY0);
+    });
+});
+
+describe("Anki's day number looked up", () => {
+    beforeEach(() => {
+        world().oldAnkiConnect = true;
+    });
+
     it("keeps today's day number until Anki's next day", async () => {
         expect((await st.ankiDay()).number).toBe(DAY0);
         world().dayUnknown = true;

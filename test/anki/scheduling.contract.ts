@@ -53,6 +53,16 @@ scenario(
 );
 
 scenario(
+    "statistics.getToday's dayNumber is today's day number",
+    async (anki) => {
+        const { dayNumber } = await anki.rpc<{ dayNumber?: number }>(
+            "statistics.getToday",
+        );
+        expect(dayNumber).toBe(await today(anki));
+    },
+);
+
+scenario(
     "prop:due=N finds the review card due N days from today",
     async (anki) => {
         const { card } = await reviewCard(anki, 2);
