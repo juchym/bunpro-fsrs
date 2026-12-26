@@ -498,6 +498,21 @@ export const stageRule = stored<StageRule>(
     "later",
 );
 
+/** The longest hold of a review session's start that can be set (s). */
+export const MAX_SESSION_HOLD_SECONDS = 60;
+
+/**
+ * How long, at most, Bunpro's page holds the start of a review session for the
+ * script (s; 0: not at all). Read when the page hook is installed (answers.ts).
+ */
+export const sessionHoldSeconds = stored(
+    "sessionHoldSeconds",
+    z
+        .number()
+        .check(z.int(), z.nonnegative(), z.maximum(MAX_SESSION_HOLD_SECONDS)),
+    5,
+);
+
 /** When a sync last got an answer from Anki (ms since epoch; 0: never). */
 export const lastSyncRunAt = stored("syncLastRun", z.number(), 0);
 /** When a full check last got through; the next one is an hour after it. */

@@ -29,10 +29,12 @@ import {
     loadAutoBridge,
     loadExperiments,
     loadLink,
+    MAX_SESSION_HOLD_SECONDS,
     onIndicatorMoved,
     saveAutoBridge,
     saveExperiments,
     saveLink,
+    sessionHoldSeconds,
     stageRule,
 } from "@/storage";
 
@@ -177,6 +179,7 @@ function Tabs({
                     <Caveats />
                     <AutoBridgeSettings />
                     <StageRuleSettings />
+                    <SessionHoldSettings />
                     <ResetIconPosition />
                 </div>
                 {tab === "experiments" && <ExperimentSettings />}
@@ -408,6 +411,44 @@ function StageRuleSettings() {
                 the bridge runs, both follow Anki, but Earlier moves more items
                 on Bunpro. A change applies at the next full check (within the
                 hour).
+            </p>
+        </div>
+    );
+}
+
+/** How long a review session's start waits for the script, at most. */
+function SessionHoldSettings() {
+    // On commit, not on each keystroke: a half-typed number isn't the choice.
+    const commit = (input: HTMLInputElement) => {
+        const typed = input.valueAsNumber;
+        if (Number.isFinite(typed))
+            sessionHoldSeconds.save(
+                Math.min(
+                    MAX_SESSION_HOLD_SECONDS,
+                    Math.max(0, Math.round(typed)),
+                ),
+            );
+        // What was saved, also when the field can't be read.
+        input.value = String(sessionHoldSeconds.load());
+    };
+    return (
+        <div class="auto-bridge">
+            <label class="inline">
+                Allow up to{" "}
+                <input
+                    type="number"
+                    min="0"
+                    max={MAX_SESSION_HOLD_SECONDS}
+                    step="1"
+                    defaultValue={String(sessionHoldSeconds.load())}
+                    onChange={(e) => commit(e.currentTarget)}
+                />{" "}
+                seconds to sync before a review session
+            </label>
+            <p class="hint">
+                The session starts as soon as syncing is done. Each item that
+                has to move takes 1–2 seconds. A change applies when you next
+                load a Bunpro page.
             </p>
         </div>
     );

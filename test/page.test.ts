@@ -953,6 +953,88 @@ describe("holding the start of a review session", () => {
         expect(pending).toEqual([[]]);
     });
 
+    describe("with the limit set", () => {
+        /** A page loaded with the setting at `seconds`; `sent`: the URLs out. */
+        async function heldPage(
+            seconds: number,
+            session: () => Promise<void> = slow,
+        ) {
+            timers();
+            world().gm.set("sessionHoldSeconds", seconds);
+            const sent: string[] = [];
+            const loaded = await page(
+                (url) => {
+                    sent.push(url);
+                    return new Response("{}");
+                },
+                slow,
+                undefined,
+                session,
+                slow,
+            );
+            return { ...loaded, sent };
+        }
+
+        it("sends the request at that limit and not before", async () => {
+            const { win, sent } = await heldPage(12);
+            void win.fetch(quizIndex);
+            await vi.advanceTimersByTimeAsync(11_999);
+            expect(sent).toEqual([]);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(sent).toEqual([quizIndex]);
+        });
+
+        it("doesn't wait at 0, but still starts the check", async () => {
+            const check = vi.fn(slow);
+            const { win, sent } = await heldPage(0, check);
+            void win.fetch(quizIndex);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(sent).toEqual([quizIndex]);
+            expect(check).toHaveBeenCalledOnce();
+        });
+
+        it("still lets go as soon as the script has settled", async () => {
+            let release = () => {};
+            const { win, sent } = await heldPage(
+                30,
+                () => new Promise<void>((resolve) => (release = resolve)),
+            );
+            const answered = win.fetch(quizIndex);
+            await vi.advanceTimersByTimeAsync(20_000);
+            expect(sent).toEqual([]);
+            release();
+            await answered;
+            expect(sent).toEqual([quizIndex]);
+        });
+
+        it("reads it once, when the page loads", async () => {
+            const { win, sent } = await heldPage(2);
+            world().gm.set("sessionHoldSeconds", 60);
+            void win.fetch(quizIndex);
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(sent).toEqual([quizIndex]);
+        });
+
+        it("leaves the holds of due counts and answers as they are", async () => {
+            const { win, sent } = await heldPage(60);
+            const due = `${API}/user/due`;
+            const answer = `${API}/reviews/123/update`;
+            void win.fetch(due);
+            void win.fetch(answer, {
+                method: "POST",
+                body: JSON.stringify({ correct: true }),
+            });
+            await vi.advanceTimersByTimeAsync(999);
+            expect(sent).toEqual([]);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(sent).toEqual([answer]);
+            await vi.advanceTimersByTimeAsync(1999);
+            expect(sent).toEqual([answer]);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(sent).toEqual([answer, due]);
+        });
+    });
+
     it("doesn't hold other requests", async () => {
         timers();
         const { win } = await page(undefined, undefined, undefined, slow);

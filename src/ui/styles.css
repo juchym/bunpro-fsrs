@@ -428,6 +428,15 @@ label.check input {
     width: auto;
     accent-color: var(--accent);
 }
+/* A field within its sentence. */
+label.inline {
+    margin: 4px 0;
+    font-weight: 400;
+}
+label.inline input {
+    width: 64px;
+    padding: 2px 6px;
+}
 .sync-check button {
     margin-left: 12px;
     padding: 4px 12px;

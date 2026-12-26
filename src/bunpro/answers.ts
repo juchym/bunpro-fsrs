@@ -16,7 +16,7 @@
  * shim.ts; this module is the script's side of it.
  */
 import * as z from "@/schema";
-import { queueChanged } from "@/storage";
+import { queueChanged, sessionHoldSeconds } from "@/storage";
 import {
     readReview,
     ReviewRecord,
@@ -339,5 +339,5 @@ export function watchAnswers(handlers: AnswerHandlers): void {
         });
     });
 
-    installShim();
+    installShim(sessionHoldSeconds.load() * 1000);
 }

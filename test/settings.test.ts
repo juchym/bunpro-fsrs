@@ -370,6 +370,44 @@ describe("linked", () => {
         expect(storage.stageRule.load()).toBe("later");
     });
 
+    const HOLD = "Allow up to seconds to sync before a review session";
+    const commit = (value: string) =>
+        fireEvent.change(field(HOLD), { target: { value } });
+
+    it("shows the stored session hold, and saves a change once committed", async () => {
+        storage.sessionHoldSeconds.save(12);
+        await open();
+        expect(field(HOLD).value).toBe("12");
+        type(HOLD, "3");
+        expect(storage.sessionHoldSeconds.load()).toBe(12);
+        commit("30");
+        expect(storage.sessionHoldSeconds.load()).toBe(30);
+        expect(field(HOLD).value).toBe("30");
+    });
+
+    it.each([
+        ["61", 60],
+        ["-3", 0],
+        ["7.6", 8],
+        ["0", 0],
+    ])(
+        "saves a session hold of %s as %i, and shows that",
+        async (typed, saved) => {
+            await open();
+            commit(typed);
+            expect(storage.sessionHoldSeconds.load()).toBe(saved);
+            expect(field(HOLD).value).toBe(String(saved));
+        },
+    );
+
+    it("restores the saved session hold when the field is left empty", async () => {
+        storage.sessionHoldSeconds.save(12);
+        await open();
+        commit("");
+        expect(storage.sessionHoldSeconds.load()).toBe(12);
+        expect(field(HOLD).value).toBe("12");
+    });
+
     it("shows the stored stage rule", async () => {
         storage.stageRule.save("earlier");
         await open();

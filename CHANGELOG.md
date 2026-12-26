@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- _Settings → General_ has a new setting: how long a review session you start waits, at most,
+  while Bunpro's due items are made to match Anki's (0 to 60 seconds, 5 by default, as before).
+  A change applies when you next load a Bunpro page.
 - With AnkiConnect 26.12.25.0 or later, when a card is due in Anki shows in the Log and the item
   panel even if no review card is due within 60 days (before, the Log could say "due ? in Anki").
   Older versions work as before.

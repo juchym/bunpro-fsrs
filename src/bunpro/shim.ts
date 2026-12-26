@@ -23,8 +23,8 @@
  * - An answer is never held beyond ACK_WAIT_MS, the wait for the script to
  *   mark it as in flight.
  * - The start of a review session (`GET reviews/quiz_index`) is held, never
- *   beyond SESSION_HOLD_MS: the script makes the items due on Bunpro match
- *   Anki's first, so the session loads exactly those.
+ *   beyond the limit `installShim` is given (a setting): the script makes the
+ *   items due on Bunpro match Anki's first, so the session loads exactly those.
  * - The page's reads of its due counts (`GET user/due`, `GET user/queue`) are
  *   the last hold, never beyond DUE_HOLD_MS: the script lets a sync that is
  *   running finish first, so the counts shown are those after it. Reads that
@@ -42,8 +42,6 @@ export const ACK_EVENT = "bunpro-fsrs:answer-ack";
 export const FAILED_EVENT = "bunpro-fsrs:answer-failed";
 /** How long the page waits for the script's acknowledgement before sending the request anyway. */
 const ACK_WAIT_MS = 1000;
-/** How long the page holds the start of a review session for the script to reconcile. */
-const SESSION_HOLD_MS = 5000;
 /** How long the page holds a read of its due counts while a sync runs. */
 const DUE_HOLD_MS = 3000;
 export const DUE_START_EVENT = "bunpro-fsrs:due-start";
@@ -58,8 +56,11 @@ export const REFRESH_EVENT = "bunpro-fsrs:refresh-due";
 /** A page read this soon after our own focus nudge is taken to be its effect. */
 const NUDGE_WINDOW_MS = 2000;
 
-/** Runs in the page. Plain JavaScript source with no imports. */
-const PAGE_HOOK = `(() => {
+/**
+ * Runs in the page. Plain JavaScript source with no imports. `sessionHoldMs`:
+ * how long, at most, the start of a review session is held.
+ */
+const pageHook = (sessionHoldMs: number) => `(() => {
     if (window.__bunproFsrsHook) return;
     window.__bunproFsrsHook = true;
     // When the script last fired a focus itself. A real focus (the user coming
@@ -167,7 +168,7 @@ const PAGE_HOOK = `(() => {
             // The request that opens a review session loads the items due on
             // Bunpro now: held until the script has made them match Anki's.
             before: () =>
-                hold(${JSON.stringify(SESSION_START_EVENT)}, ${JSON.stringify(SESSION_ACK_EVENT)}, {}, ${SESSION_HOLD_MS}),
+                hold(${JSON.stringify(SESSION_START_EVENT)}, ${JSON.stringify(SESSION_ACK_EVENT)}, {}, ${sessionHoldMs}),
             after: (response) => reportPending(response),
         },
         {
@@ -260,9 +261,9 @@ const PAGE_HOOK = `(() => {
 })();`;
 
 /** Installs the hook in the page, before Bunpro's app loads (@run-at document-start). */
-export function installShim(): void {
+export function installShim(sessionHoldMs: number): void {
     const script = document.createElement("script");
-    script.textContent = PAGE_HOOK;
+    script.textContent = pageHook(sessionHoldMs);
     (pageHead() ?? document.documentElement).append(script);
     script.remove();
 }

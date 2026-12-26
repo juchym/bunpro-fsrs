@@ -100,6 +100,10 @@ export const nonnegative = (): Check<number> => ({
     test: (n) => n >= 0,
     expected: "number ≥ 0",
 });
+export const maximum = (limit: number): Check<number> => ({
+    test: (n) => n <= limit,
+    expected: `number ≤ ${limit}`,
+});
 
 /**
  * zod's date and time patterns, as `iso.datetime()` uses them by default:

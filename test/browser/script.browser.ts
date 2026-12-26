@@ -290,6 +290,22 @@ describe("the built userscript", () => {
         await tab.checked("session quick");
     });
 
+    it("holds a session's start only as long as the setting says", async () => {
+        setup([due(61)]);
+        const tab = await (await start({ sessionHoldSeconds: 1 })).open();
+        await tab.checked("load");
+        const hold = holdAnki("findCards");
+        const took = await tab.page.evaluate(async () => {
+            const from = performance.now();
+            await window.sim.startSession();
+            return performance.now() - from;
+        });
+        expect(took).toBeGreaterThan(900);
+        expect(took).toBeLessThan(4_000);
+        hold.release();
+        await tab.checked("session quick");
+    });
+
     it("opens Settings, searches, shows more, exports and clears the Log", async () => {
         const tab = await (await start({ notifications: oldLog(130) })).open();
         await tab.checked("load");
