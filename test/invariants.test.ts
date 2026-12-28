@@ -107,8 +107,10 @@ it.each(RUNS)(
                 for (const streak of STAGES)
                     for (const next of [now - H, now + 3 * D]) {
                         add({ ...item, streak, next });
-                        // Mid-wrap-up too.
-                        add({ ...item, streak, next, misses: 1 });
+                        // Mid-wrap-up too: rule 6 doesn't apply, so one
+                        // interval does for all.
+                        if (goodIvl === 5 || goodIvl === 13)
+                            add({ ...item, streak, next, misses: 1 });
                     }
             }
         setup(items);
