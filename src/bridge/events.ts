@@ -19,7 +19,8 @@
  *    remembered between checks, so a change shows only as the mismatch it
  *    leaves. Found by polling, in two directions with different data and
  *    actions:
- *    - `ankiDue`: due in Anki, not on Bunpro;
+ *    - `ankiDue`: due in Anki, not on Bunpro (or, in a full check, due on
+ *      both but not at the stage Anki's interval gives);
  *    - `park`: not in Anki, and not being (re)learned there (including a
  *      stub that stopped being due in Anki, and a suspended or buried one),
  *      but due on Bunpro or not at the stage Anki's interval gives.
@@ -35,8 +36,8 @@
  *    learned. Found by polling, `ankiNew`; the item is removed from reviews on
  *    Bunpro (it comes back as a lesson). Once removed it stays so: nothing to do.
  * 6. Removed from reviews on Bunpro while the card isn't new in Anki: found by
- *    polling, `addBack`; the item is added to reviews again (and parked, if
- *    Anki isn't due for it). To stop studying an item, unbridge it.
+ *    polling, `addBack`; the item is added to reviews again (and moved to the
+ *    stage Anki's interval gives). To stop studying an item, unbridge it.
  *
  * Syncing detects them (detect.ts, pure) and carries them out (handle.ts).
  */
@@ -96,9 +97,10 @@ export interface BunproReset {
 }
 
 /**
- * A due status mismatch: due in Anki, not on Bunpro. Lowering makes it due:
- * by one stage (at stage 0, raise it to 1 first), or to `stage`, raising it
- * above that first if need be.
+ * Due in Anki, but not on Bunpro, or (full checks) due there too at another
+ * stage than Anki's interval gives. Lowering makes it due: to `stage`, raising
+ * it above that first if need be, or by one stage (at stage 0, raise it to 1
+ * first).
  */
 export interface AnkiDue {
     kind: "ankiDue";
@@ -126,8 +128,8 @@ export interface AddBack {
     kind: "addBack";
     /** The removed item's record. */
     review: ReviewState;
-    /** Where to park it once added (it comes back at stage 0, due now); null if Anki is due for it or is (re)learning it. */
-    park: { stage: number } | null;
+    /** Where to move it once added (it comes back at stage 0, due now): `due` keeps it due, else it is parked. Null if Anki is (re)learning it. */
+    move: { stage: number; due: boolean } | null;
 }
 
 /**

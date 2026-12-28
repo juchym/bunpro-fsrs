@@ -84,10 +84,24 @@ describe("a move's entry", () => {
     it.each([
         [
             "made due",
-            { why: "ankiDue" },
+            { why: "ankiDue", interval: 11 },
             state(7, later),
             state(6, NOW),
             `銀行: stage 7 → 6, next review ${when(later)} → ${when(NOW)}. Reason: due in Anki.`,
+        ],
+        [
+            "made due, with no date before",
+            { why: "ankiDue", interval: 11 },
+            state(7, null),
+            state(6, NOW),
+            `銀行: stage 7 → 6, next review none → ${when(NOW)}. Reason: due in Anki.`,
+        ],
+        [
+            "moved while due",
+            { why: "ankiDue", interval: 11 },
+            state(5, NOW - H),
+            state(7, NOW),
+            `銀行: stage 5 → 7, next review ${when(NOW - H)} → ${when(NOW)}. Reason: its Anki interval is 11 d.`,
         ],
         [
             "due on Bunpro at the right stage",
@@ -119,14 +133,14 @@ describe("a move's entry", () => {
         ],
         [
             "added back and parked",
-            { why: "addBack", parked: true, blocked: null },
+            { why: "addBack", moved: true, blocked: null },
             state(0, null),
             state(5, later),
             `銀行: added back to Bunpro reviews, stage 0 → 5, next review ${when(later)}. Reason: it isn't new in Anki.`,
         ],
         [
             "added back, the state unknown",
-            { why: "addBack", parked: false, blocked: null },
+            { why: "addBack", moved: false, blocked: null },
             state(0, null),
             null,
             "銀行: added back to Bunpro reviews, stage ?, next review ?. Reason: it isn't new in Anki.",

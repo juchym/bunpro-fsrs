@@ -233,8 +233,22 @@ describe("the script on a real Anki", () => {
         const item = makeItem({ streak: 5 });
         const card = await script.bridge(item);
         await anki.call("setDueDate", { cards: [card], days: "0" });
+        // With FSRS on, Anki counts the interval from the last review: today.
+        expect((await cardInfo(card)).interval).toBe(0);
+        await anki.call("setSpecificValueOfCard", {
+            card,
+            keys: ["ivl"],
+            newValues: [4],
+            warning_check: true,
+        });
+        world().bunpro.length = 0;
         await script.t.full();
-        expect(review(item.id).streak).toBe(4);
+        // 4 d gives the stage it's at: raised, then lowered to it.
+        expect(world().bunpro).toEqual([
+            `set ${item.id * 10} 6`,
+            `set ${item.id * 10} 5`,
+        ]);
+        expect(review(item.id).streak).toBe(5);
         expect(review(item.id).next).toBeLessThanOrEqual(Date.now());
         expect(errors()).toEqual([]);
         await expectInSync([card]);

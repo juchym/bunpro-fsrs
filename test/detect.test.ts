@@ -47,7 +47,7 @@ function input(
         now: NOW,
         modifier: 1,
         stageRule: "later",
-        keepStage: false,
+        correctDueStage: false,
         ...over,
     };
 }
@@ -128,28 +128,44 @@ describe("an item removed from reviews on Bunpro", () => {
     const removed = (stub: DetectInput["stub"], over = {}) =>
         input({ removed: true, stub, ...over }, gone);
 
+    const addBack = (move: { stage: number; due: boolean } | null) => [
+        { kind: "addBack", review: review(gone), move },
+    ];
+
     it("is added back and parked when a review card isn't due in Anki", () => {
-        expect(stepsOf(removed(stubOf(2)))).toEqual([
-            { kind: "addBack", review: review(gone), park: { stage: 5 } },
-        ]);
+        expect(stepsOf(removed(stubOf(2)))).toEqual(
+            addBack({ stage: 5, due: false }),
+        );
     });
     it("is added back and parked at the stage of the Anki setting", () => {
         const stub = stubOf(2, { interval: 10 });
-        expect(stepsOf(removed(stub, { stageRule: "earlier" }))).toEqual([
-            { kind: "addBack", review: review(gone), park: { stage: 6 } },
-        ]);
+        expect(stepsOf(removed(stub, { stageRule: "earlier" }))).toEqual(
+            addBack({ stage: 6, due: false }),
+        );
     });
-    it("is added back, not parked, when due in Anki", () => {
-        expect(stepsOf(removed(stubOf(2), { dueInAnki: true }))).toEqual([
-            { kind: "addBack", review: review(gone), park: null },
-        ]);
-    });
-    it.each([1, 3])(
-        "is added back, not parked, while (re)learning in Anki (type %i)",
-        (cardType) => {
-            expect(stepsOf(removed(stubOf(cardType)))).toEqual([
-                { kind: "addBack", review: review(gone), park: null },
-            ]);
+    it.each([
+        [4, 5],
+        [400, 11],
+    ])(
+        "is added back and left due at its stage when due in Anki (%i d)",
+        (interval, stage) => {
+            const stub = stubOf(2, { interval });
+            expect(stepsOf(removed(stub, { dueInAnki: true }))).toEqual(
+                addBack({ stage, due: true }),
+            );
+        },
+    );
+    it.each([
+        [1, false],
+        [3, false],
+        [1, true],
+        [3, true],
+    ])(
+        "is added back, not moved, while (re)learning in Anki (type %i, due: %s)",
+        (cardType, dueInAnki) => {
+            expect(stepsOf(removed(stubOf(cardType), { dueInAnki }))).toEqual(
+                addBack(null),
+            );
         },
     );
     it("is nothing to do when new in Anki", () => {
@@ -191,7 +207,7 @@ describe("due status", () => {
             {
                 kind: "ankiDue",
                 review: review({ nextReview: iso(NOW + HOUR) }),
-                stage: null,
+                stage: 5,
             },
         ]);
         expect(stepsOf(input({}, { nextReview: r.nextReview }))).toEqual([
@@ -413,10 +429,6 @@ describe("the stage of an item made due", () => {
         return step.stage;
     };
 
-    it("is not given while the switch is off", () => {
-        expect(stageOf(due())).toBeNull();
-    });
-
     // 10 d: stage 7 (12 d) under Later, 6 (8 d) under Earlier; at x2, 6
     // (16 d) and 5 (8 d).
     it.each([
@@ -424,23 +436,84 @@ describe("the stage of an item made due", () => {
         ["earlier", 1, 6],
         ["later", 2, 6],
         ["earlier", 2, 5],
-    ] as const)(
-        "is the interval's with the switch on (%s, x%d)",
-        (stageRule, modifier, stage) => {
-            expect(
-                stageOf({ ...due(), stageRule, modifier, keepStage: true }),
-            ).toBe(stage);
-        },
-    );
+    ] as const)("is the interval's (%s, x%d)", (stageRule, modifier, stage) => {
+        expect(stageOf({ ...due(), stageRule, modifier })).toBe(stage);
+    });
 
     it("is below Master even if the interval gives Master", () => {
-        expect(stageOf({ ...due({ interval: 400 }), keepStage: true })).toBe(
-            11,
-        );
+        expect(stageOf(due({ interval: 400 }))).toBe(11);
     });
 
     it.each([1, 3])("is not given for a card of type %d", (cardType) => {
-        expect(stageOf({ ...due({ cardType }), keepStage: true })).toBeNull();
+        expect(stageOf(due({ cardType }))).toBeNull();
+    });
+});
+
+describe("an item due on both sides", () => {
+    const past = iso(NOW - HOUR);
+    const both = (
+        over: Partial<DetectInput> = {},
+        rev: Partial<ReviewState> = {},
+        stub: Partial<DetectInput["stub"]> = {},
+    ) =>
+        input(
+            {
+                dueInAnki: true,
+                correctDueStage: true,
+                stub: { ...input().stub, interval: 10, ...stub },
+                ...over,
+            },
+            { nextReview: past, ...rev },
+        );
+    const moveTo = (stage: number) => [{ kind: "ankiDue", stage }];
+
+    // 10 d: stage 7 under Later, 6 under Earlier; at x2 stage 6.
+    it.each([
+        ["later", 1, 7],
+        ["earlier", 1, 6],
+        ["later", 2, 6],
+    ] as const)(
+        "is moved to its interval's stage in a full check (%s, x%d)",
+        (stageRule, modifier, stage) => {
+            for (const streak of [stage - 1, stage + 1])
+                expect(
+                    stepsOf(both({ stageRule, modifier }, { streak })),
+                ).toMatchObject(moveTo(stage));
+            expect(
+                kinds(both({ stageRule, modifier }, { streak: stage })),
+            ).toEqual(["inStep"]);
+        },
+    );
+
+    it("is left alone in a quick check", () => {
+        expect(kinds(both({ correctDueStage: false }, { streak: 3 }))).toEqual([
+            "inStep",
+        ]);
+    });
+
+    it("is moved below Master when its interval gives Master", () => {
+        const long = { interval: 400 };
+        expect(stepsOf(both({}, { streak: 12 }, long))).toMatchObject(
+            moveTo(11),
+        );
+        expect(kinds(both({}, { streak: 11 }, long))).toEqual(["inStep"]);
+    });
+
+    it.each([1, 3])(
+        "is left alone at any stage while (re)learning (type %i)",
+        (cardType) => {
+            for (const streak of [0, 3, 7, 12])
+                expect(kinds(both({}, { streak }, { cardType }))).toEqual([
+                    "inStep",
+                ]);
+        },
+    );
+
+    it("isn't moved mid-wrap-up", () => {
+        expect(kinds(both({}, { streak: 3, pendingMisses: 1 }))).toEqual([
+            "unheardMisses",
+            "inStep",
+        ]);
     });
 });
 

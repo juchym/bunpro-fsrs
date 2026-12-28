@@ -289,13 +289,24 @@ export async function handleReset(
 }
 
 /**
- * Lowers the item, which makes it due on Bunpro at once: one stage, or to
- * `stage` if given. Where that isn't below the present stage (or at stage 0,
- * with none given), it is raised to one above first. If the lowering then
- * fails, the item stays up there, not due, and the next check lowers it with
- * one write: it is due in Anki still.
+ * The stage changes that leave an item at `streak` due at `target`: only a
+ * lowering makes it due, so it is raised to one above first if it isn't above
+ * already.
+ */
+const stagesToDue = (
+    streak: number,
+    target: number,
+): [number] | [number, number] =>
+    streak > target ? [target] : [target + 1, target];
+
+/**
+ * Lowers the item, which makes it due on Bunpro at once: to `stage`, or one
+ * stage if none is given. If the lowering after a raise fails, the item stays
+ * up there, not due, and the next check lowers it with one write: it is due in
+ * Anki still.
  */
 export async function handleAnkiDue(
+    stub: Stub,
     item: ItemRef,
     { review, stage }: AnkiDue,
     report: Report,
@@ -304,9 +315,9 @@ export async function handleAnkiDue(
     const change = await setStages(
         item,
         review,
-        review.streak > target ? [target] : [target + 1, target],
+        stagesToDue(review.streak, target),
     );
-    await report(change, { why: "ankiDue" });
+    await report(change, { why: "ankiDue", interval: stub.interval });
 }
 
 /**
@@ -336,25 +347,35 @@ export async function handleAnkiNew(
     return true;
 }
 
+/** Moves an item just added back: left due at the stage, or parked at it. */
+const moveAdded = (
+    item: ItemRef,
+    review: ReviewState,
+    { stage, due }: NonNullable<AddBack["move"]>,
+) =>
+    due
+        ? setStages(item, review, stagesToDue(review.streak, stage))
+        : repark(item, review.id, stage);
+
 /**
- * Adds the removed item back to reviews (stage 0, due now) and parks it if
- * Anki isn't due for it. Bunpro's counts are recorded as the stub's, whatever
+ * Adds the removed item back to reviews (stage 0, due now) and moves it to the
+ * stage of `move`, if any. Bunpro's counts are recorded as the stub's, whatever
  * they are after the removal: if they dropped, the next sync would take it for
  * a reset on Bunpro. The item is reported as added even if what follows fails.
  */
 export async function handleAddBack(
     stub: Stub,
     item: ItemRef,
-    { review: before, park }: AddBack,
+    { review: before, move }: AddBack,
     report: Report,
 ): Promise<void> {
     await addReview(item);
     let after: ReviewState | null = null;
-    let parked = false;
+    let moved = false;
     const added = () =>
         report(
             { item, reviewId: after?.id ?? before.id, before, after },
-            { why: "addBack", parked, blocked: blockedBy(stub.queue) },
+            { why: "addBack", moved, blocked: blockedBy(stub.queue) },
         );
     const reviews = await fetchReviewsFor([item]).catch(
         async (error: unknown) => {
@@ -370,11 +391,11 @@ export async function handleAddBack(
     after = review;
     try {
         await writeCounts(stub.noteId, countsOf(review));
-        if (!park) return;
-        const change = await repark(item, review.id, park.stage);
+        if (!move) return;
+        const change = await moveAdded(item, review, move);
         if (change) {
             after = change.after;
-            parked = true;
+            moved = true;
         }
     } finally {
         await added();

@@ -50,14 +50,14 @@ unbridge a whole deck, and _Settings → Unlink…_ stops the bridge altogether
 Anki decides the schedule and Bunpro follows. While a bunpro.jp tab is open (in the
 background too), the script keeps these true for every bridged item:
 
-| #   | Rule                                                             | If it isn't so, the script                                        | Within   |
-| --- | ---------------------------------------------------------------- | ----------------------------------------------------------------- | -------- |
-| 1   | An item that isn't new in Anki is in your Bunpro reviews.        | adds it back                                                      | an hour  |
-| 2   | An item that is new in Anki isn't in your Bunpro reviews.        | removes it; it comes back as a lesson                             | a minute |
-| 3   | Every answer Bunpro has counted has reached Anki.                | sends Anki the missing answers                                    | an hour  |
-| 4   | An item due in Anki is due on Bunpro.                            | lowers its stage (from stage 0, raises it first)                  | a minute |
-| 5   | An item not due in Anki isn't due on Bunpro.                     | sets the stage of rule 6 (if it's there already, lowers it first) | a minute |
-| 6   | An item not due in Anki is at the stage its Anki interval gives. | sets that stage                                                   | an hour  |
+| #   | Rule                                                                        | If it isn't so, the script                                                                        | Within   |
+| --- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | -------- |
+| 1   | An item that isn't new in Anki is in your Bunpro reviews.                   | adds it back                                                                                      | an hour  |
+| 2   | An item that is new in Anki isn't in your Bunpro reviews.                   | removes it; it comes back as a lesson                                                             | a minute |
+| 3   | Every answer Bunpro has counted has reached Anki.                           | sends Anki the missing answers                                                                    | an hour  |
+| 4   | An item due in Anki is due on Bunpro.                                       | lowers it to the stage of rule 6 (raising it first if need be; in a (re)learning step, one stage) | a minute |
+| 5   | An item not due in Anki isn't due on Bunpro.                                | sets the stage of rule 6 (if it's there already, lowers it first)                                 | a minute |
+| 6   | An item not in a (re)learning step is at the stage its Anki interval gives. | sets that stage (a due item stays due)                                                            | an hour  |
 
 What it changes is listed in _Settings → Log_.
 
@@ -84,6 +84,9 @@ the stage errs. Both count your interval modifier.
   If the script stops, Bunpro brings items back around Anki's date or earlier.
   While it runs, an item whose interval is between two stages comes due on Bunpro too
   early and is moved again (rule 5), so there are more writes to Bunpro.
+
+An item due in Anki is at stage 11 at most: making it due takes lowering it, and there's
+nothing above Master to lower from.
 
 **What the rules leave out**
 
@@ -191,10 +194,6 @@ the stage errs. Both count your interval modifier.
   Recover on its entry in Settings → Log, unless the item changed since. With the wrap-ups
   switch off, a miss given elsewhere whose wrap-up you then pass here reaches Anki as Good
   only.
-- **Experiments also has a switch to keep due items' stage in line with Anki, off by
-  default.** Rule 4 then raises the item before lowering it where needed, so it ends at
-  the stage of rule 6 (at most the stage below Master), with more writes to Bunpro. Items in a
-  learning or relearning step are lowered as usual.
 - **Each miss is its own Again.** Missing a wrap-up re-ask several times in the
   browser reaches Anki as several Agains. So do misses given elsewhere that are still
   in wrap-up: when a review page opens here, the script reads the misses Bunpro counts

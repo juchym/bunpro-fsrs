@@ -112,7 +112,8 @@ describe("an item changed elsewhere", () => {
         expect(asked()).toEqual([420, 421]);
         expect(world().bunpro).toEqual([
             expect.stringMatching(/^set 4200 /),
-            expect.stringMatching(/^set 4210 /),
+            "set 4210 8",
+            "set 4210 7",
         ]);
         expect(nextOf(420)).toBeGreaterThan(Date.now());
     });

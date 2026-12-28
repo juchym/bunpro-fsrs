@@ -3,7 +3,7 @@
  * follows, by the rules of INVARIANTS.md:
  *
  * 1. Not new in Anki → in reviews on Bunpro: an item removed from them is added
- *    back (and parked, if Anki isn't due for it). To stop studying an item,
+ *    back (and moved to the stage of rule 6). To stop studying an item,
  *    unbridge it.
  * 2. New in Anki (its card was reset) → not in reviews on Bunpro: it is
  *    removed, and comes back as a lesson. A card never scheduled wasn't reset:
@@ -14,14 +14,16 @@
  *    them now). Bunpro's history (the last 24 hours and the last session) gives
  *    each answer as it was given; older ones are inferred from the counts.
  *    Each of these sources can be switched off in Experiments (storage.ts).
- * 4. Due in Anki → due on Bunpro: lower the item one stage (lowering makes it
- *    due at once; tested 2026-12-04/11); at stage 0, raise it first. With the
- *    keepStage switch (storage.ts), a review card's item is instead lowered to
- *    the stage of rule 6, raised above it first if need be.
+ * 4. Due in Anki → due on Bunpro: lower the item (lowering makes it due at
+ *    once; tested 2026-12-04/11) to the stage of rule 6, raised above it first
+ *    if need be. A (re)learning card's item is lowered one stage (from stage 0,
+ *    raised first).
  * 5. Not due in Anki, nor in a (re)learning step → not due on Bunpro: park it
  *    at the stage of rule 6 (repark.ts).
- * 6. Such an item is at the stage Anki's interval gives: the lowest at least as
- *    long (Later) or the highest no longer (Earlier; the Settings choice).
+ * 6. An item not in a (re)learning step is at the stage Anki's interval gives:
+ *    the lowest at least as long (Later) or the highest no longer (Earlier; the
+ *    Settings choice), below Master at most if due. A full check also corrects
+ *    one due on both sides.
  *
  * An item mid-wrap-up on Bunpro, or one Bunpro schedules with its own FSRS,
  * isn't moved.
@@ -96,7 +98,6 @@ import {
 import {
     type AnkiLink,
     type Change,
-    keepStage,
     lastFullSyncAt,
     lastSyncRunAt,
     loadLink,
@@ -400,16 +401,13 @@ async function sync(
         (stub): stub is Stub & { item: ItemRef } => stub.item !== null,
     );
     const reviews = await fetchRecordsFor(stubs.map((stub) => stub.item));
-    // Only a full check re-parks (rules 5 and 6), which needs the modifiers;
-    // so does making an item due at its interval's stage (the keepStage
-    // switch), in a quick check too. If Bunpro can't give them the check fails,
-    // as when it can't give the reviews: a stage worked out with a wrong
-    // modifier would be worse.
-    const keep = keepStage.load();
-    const modifiers = new Map<string, number>();
-    if (full || keep)
-        for (const type of new Set(stubs.map((stub) => stub.item.type)))
-            modifiers.set(type, await strictIntervalModifier(type));
+    // Every check works out stages (rules 4 to 6), which needs the modifiers.
+    // If Bunpro can't give them the check fails, as when it can't give the
+    // reviews: a stage worked out with a wrong modifier would be worse.
+    const modifiers = {
+        GrammarPoint: await strictIntervalModifier("GrammarPoint"),
+        Vocab: await strictIntervalModifier("Vocab"),
+    };
     // Only a card with history can have been reset by the user.
     const newCards = stubs.filter((s) => s.cardType === 0).map((s) => s.cardId);
     const scheduled =
@@ -513,11 +511,10 @@ async function sync(
                 dueInAnki: due.has(stub.cardId),
                 hasHistory: scheduled.has(stub.cardId),
                 now,
-                // Not loaded in a quick check without keepStage, which uses
-                // no stage: it looks only at stubs due or new in Anki.
-                modifier: modifiers.get(item.type) ?? 1,
+                modifier: modifiers[item.type],
                 stageRule: stageRule.load(),
-                keepStage: keep,
+                // Not in a quick check: a session's start waits for it.
+                correctDueStage: full,
             });
             if (plan.kind === "problem") {
                 const text = notSyncedEntry(name, plan.reason);
@@ -573,7 +570,7 @@ async function sync(
                             await tell(stub, review, notice);
                         break;
                     case "ankiDue":
-                        await handleAnkiDue(item, step, moved(stub));
+                        await handleAnkiDue(stub, item, step, moved(stub));
                         break;
                     case "ankiNew":
                         if (

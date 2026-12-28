@@ -193,12 +193,17 @@ export async function expectInSync(cards: number[]): Promise<void> {
         expect(await counts(card), `${what}: counts`).toMatchObject({
             times_studied: r.studied,
         });
-        if (due.includes(card))
+        const isDue = due.includes(card);
+        if (isDue)
             expect(r.next, `${what}: due`).toBeLessThanOrEqual(Date.now());
         // Card types 1 and 3 are (re)learning: Bunpro isn't moved.
-        else if (info.type === 2) {
+        if (info.type !== 2) continue;
+        if (!isDue)
             expect(r.next, `${what}: not due`).toBeGreaterThan(Date.now());
-            expect(r.streak, `${what}: stage`).toBe(stageFor(info.interval));
-        }
+        // A due item is below Master at most.
+        const stage = stageFor(info.interval);
+        expect(r.streak, `${what}: stage`).toBe(
+            isDue ? Math.min(11, stage) : stage,
+        );
     }
 }

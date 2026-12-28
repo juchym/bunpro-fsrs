@@ -64,10 +64,10 @@ export type Moved = Change & { before: ReviewState };
 
 /** Why the item was moved on Bunpro. */
 export type Why =
-    | { why: "ankiDue" }
+    | { why: "ankiDue"; interval: number }
     | { why: "park"; stage: number; interval: number; blocked: Blocked }
-    /** `parked`: moved on from stage 0, where it comes back. */
-    | { why: "addBack"; parked: boolean; blocked: Blocked }
+    /** `moved`: moved on from stage 0, where it comes back. */
+    | { why: "addBack"; moved: boolean; blocked: Blocked }
     | { why: "ankiNew" }
     /** Only the first stage change of the move to `stage` went through. */
     | { why: "halfway"; stage: number; error: string };
@@ -85,6 +85,8 @@ function dateOf(review: ReviewState | null): string {
 const inAnki = (blocked: Blocked) =>
     blocked ? ` (its card is ${blocked} in Anki)` : "";
 
+const intervalIs = (interval: number) => `its Anki interval is ${interval} d`;
+
 /** Due on Bunpro though not in Anki, at another stage than its interval gives, or both. */
 function parkReason(
     before: ReviewState,
@@ -93,10 +95,17 @@ function parkReason(
     const due =
         before.nextReview === null ||
         Date.parse(before.nextReview) <= Date.now();
-    if (!due) return `its Anki interval is ${interval} d`;
+    if (!due) return intervalIs(interval);
     return before.streak === stage
         ? "not due in Anki"
         : `not due in Anki, where its interval is ${interval} d`;
+}
+
+/** Made due, or, already due on Bunpro, moved to its interval's stage. */
+function dueReason({ nextReview }: ReviewState, interval: number): string {
+    return nextReview !== null && Date.parse(nextReview) <= Date.now()
+        ? intervalIs(interval)
+        : "due in Anki";
 }
 
 /** Every move on Bunpro. */
@@ -108,7 +117,7 @@ export function moveEntry(
     const moved = `stage ${before.streak} → ${stageOf(after)}, next review ${dateOf(before)} → ${dateOf(after)}`;
     switch (why.why) {
         case "ankiDue":
-            return entry(name, moved, "due in Anki");
+            return entry(name, moved, dueReason(before, why.interval));
         case "park":
             return entry(
                 name,
@@ -116,7 +125,7 @@ export function moveEntry(
                 parkReason(before, why) + inAnki(why.blocked),
             );
         case "addBack": {
-            const stage = why.parked
+            const stage = why.moved
                 ? `${before.streak} → ${stageOf(after)}`
                 : stageOf(after);
             return entry(

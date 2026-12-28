@@ -5,11 +5,11 @@
 - _Settings → General_ has a new setting: how long a review session you start waits, at most,
   while Bunpro's due items are made to match Anki's (0 to 60 seconds, 5 by default, as before).
   A change applies when you next load a Bunpro page.
-- _Settings → Experiments_ has a new switch, off by default: _Keep due items' stage
-  in line with Anki_. An item due in Anki is then raised before it's lowered
-  where needed, so it ends at the stage that matches its Anki interval (at most the one below
-  Master), not one below its present stage.
-  Items in a learning step are lowered as before.
+- An item due in Anki is now at the stage that matches its Anki interval (at most the one
+  below Master), not one below its present stage: the script raises it before lowering it where
+  needed. Items due on both sides at another stage are corrected once an hour, and an item added
+  back to your reviews while due in Anki gets that stage too. Items in a learning step are lowered
+  as before.
 - With AnkiConnect 26.12.25.0 or later, when a card is due in Anki shows in the Log and the item
   panel even if no review card is due within 60 days (before, the Log could say "due ? in Anki").
   Older versions work as before.

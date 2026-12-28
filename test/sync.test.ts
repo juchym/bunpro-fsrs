@@ -63,13 +63,13 @@ const nexts = (before: number | null, after: number | null) => {
 };
 
 describe("rule 4: due in Anki → due on Bunpro", () => {
-    it("lowers an item Bunpro shows later by one stage, due now", async () => {
+    it("leaves an item Bunpro shows later at its interval's stage, due now", async () => {
         setup([{ gp: 1, isDue: true, next: NOW + D }]);
         const out = await t.quick();
-        expect(review(1).streak).toBe(4);
+        expect(review(1).streak).toBe(7);
         expect(nextOf(1)).toBeLessThanOrEqual(Date.now());
         expect(texts(out)).toBe(
-            `gp1: stage 5 → 4, ${nexts(NOW + D, nextOf(1))}. Reason: due in Anki.`,
+            `gp1: stage 5 → 7, ${nexts(NOW + D, nextOf(1))}. Reason: due in Anki.`,
         );
         expect(world().refreshes).toBe(1);
     });
@@ -86,7 +86,7 @@ describe("rule 4: due in Anki → due on Bunpro", () => {
                     nextReview: new Date(NOW + D).toISOString(),
                 },
                 after: {
-                    streak: 4,
+                    streak: 7,
                     nextReview: new Date(nextOf(1)).toISOString(),
                 },
             },
@@ -105,9 +105,9 @@ describe("rule 4: due in Anki → due on Bunpro", () => {
         const out = await t.quick();
         expect(world().hydrated).toEqual([1, 1]);
         expect(texts(out)).toBe(
-            `gp1: stage 5 → 4, ${nexts(NOW + D, nextOf(1))}. Reason: due in Anki.`,
+            `gp1: stage 5 → 7, ${nexts(NOW + D, nextOf(1))}. Reason: due in Anki.`,
         );
-        expect(world().notices[0]?.stats?.[0]?.review.after?.streak).toBe(4);
+        expect(world().notices[0]?.stats?.[0]?.review.after?.streak).toBe(7);
     });
 
     it.each([
@@ -122,7 +122,7 @@ describe("rule 4: due in Anki → due on Bunpro", () => {
             const id = review(1).id;
             atHydrate(2, break_);
             const out = await t.quick();
-            expect(world().bunpro).toEqual([`set ${id} 4`]);
+            expect(world().bunpro).toEqual([`set ${id} 8`, `set ${id} 7`]);
             expect(texts(out)).toBe(
                 `gp1: stage 5 → ?, next review ${when(NOW + D)} → ?. Reason: due in Anki.`,
             );
@@ -143,7 +143,7 @@ describe("rule 4: due in Anki → due on Bunpro", () => {
             world().stubs.delete(gone ?? 0);
         };
         const out = await t.quick();
-        expect(review(2).streak).toBe(4);
+        expect(review(2).streak).toBe(7);
         expect(texts(out)).toContain("Reason: due in Anki.");
         // Only what it changed: nothing about the deleted one.
         expect(world().notices.map((n) => n.text)).toEqual(
@@ -158,69 +158,96 @@ describe("rule 4: due in Anki → due on Bunpro", () => {
         expect(world().refreshes).toBe(0);
     });
 
-    it("raises an item at stage 0 to 1, then lowers it to 0, due now", async () => {
-        setup([{ gp: 3, streak: 0, isDue: true, next: NOW + H }]);
-        const id = review(3).id;
-        const out = await t.quick();
-        expect(world().bunpro).toEqual([`set ${id} 1`, `set ${id} 0`]);
-        expect(review(3).streak).toBe(0);
-        expect(nextOf(3)).toBeLessThanOrEqual(Date.now());
-        // Told as one move: nothing of the raise in between.
-        expect(texts(out)).toBe(
-            `gp3: stage 0 → 0, ${nexts(NOW + H, nextOf(3))}. Reason: due in Anki.`,
+    describe("a card in a (re)learning step", () => {
+        const learning = { cardType: 1, queue: 1 };
+
+        it.each([1, 3])(
+            "has its item lowered by one stage, whatever the interval (type %i)",
+            async (cardType) => {
+                setup([
+                    { gp: 1, isDue: true, next: NOW + D, cardType, queue: 1 },
+                ]);
+                await t.quick();
+                expect(world().bunpro).toEqual(["set 10 4"]);
+            },
         );
-    });
 
-    it("does the same for a stage 0 item Bunpro has no next date for", async () => {
-        setup([{ gp: 59, streak: 0, isDue: true, next: null }]);
-        const id = review(59).id;
-        await t.quick();
-        expect(world().bunpro).toEqual([`set ${id} 1`, `set ${id} 0`]);
-    });
+        it("raises an item at stage 0 to 1, then lowers it to 0, due now", async () => {
+            setup([
+                { gp: 3, streak: 0, isDue: true, ...learning, next: NOW + H },
+            ]);
+            const id = review(3).id;
+            const out = await t.quick();
+            expect(world().bunpro).toEqual([`set ${id} 1`, `set ${id} 0`]);
+            expect(review(3).streak).toBe(0);
+            expect(nextOf(3)).toBeLessThanOrEqual(Date.now());
+            // Told as one move: nothing of the raise in between.
+            expect(texts(out)).toBe(
+                `gp3: stage 0 → 0, ${nexts(NOW + H, nextOf(3))}. Reason: due in Anki.`,
+            );
+        });
 
-    it("leaves a stage 0 item already due on Bunpro", async () => {
-        setup([{ gp: 60, streak: 0, isDue: true, next: NOW - H }]);
-        await t.quick();
-        expect(world().bunpro).toEqual([]);
-    });
+        it("does the same for a stage 0 item Bunpro has no next date for", async () => {
+            setup([
+                { gp: 59, streak: 0, isDue: true, ...learning, next: null },
+            ]);
+            const id = review(59).id;
+            await t.quick();
+            expect(world().bunpro).toEqual([`set ${id} 1`, `set ${id} 0`]);
+        });
 
-    it("lowers a stage 1 item with one write", async () => {
-        setup([{ gp: 61, streak: 1, isDue: true, next: NOW + D }]);
-        const id = review(61).id;
-        await t.quick();
-        expect(world().bunpro).toEqual([`set ${id} 0`]);
-    });
+        it("leaves a stage 0 item already due on Bunpro", async () => {
+            setup([
+                { gp: 60, streak: 0, isDue: true, ...learning, next: NOW - H },
+            ]);
+            await t.quick();
+            expect(world().bunpro).toEqual([]);
+        });
 
-    it("doesn't lower a stage 0 item whose raising failed", async () => {
-        setup([{ gp: 62, streak: 0, isDue: true, next: NOW + H }]);
-        world().failStage.add(1);
-        const out = await t.quick();
-        expect(world().bunpro).toEqual([]);
-        expect(texts(out)).toContain("gp62: not moved to stage 0. Reason:");
-        expect(texts(out)).not.toContain("due in Anki");
-    });
+        it("lowers a stage 1 item with one write", async () => {
+            setup([
+                { gp: 61, streak: 1, isDue: true, ...learning, next: NOW + D },
+            ]);
+            const id = review(61).id;
+            await t.quick();
+            expect(world().bunpro).toEqual([`set ${id} 0`]);
+        });
 
-    it("lowers 1 → 0 at the next check when the lowering of a stage 0 item failed", async () => {
-        setup([{ gp: 63, streak: 0, isDue: true, next: NOW + H }]);
-        const id = review(63).id;
-        world().failStage.add(0);
-        const out = await t.quick();
-        expect(world().bunpro).toEqual([`set ${id} 1`]);
-        expect(review(63).streak).toBe(1);
-        expect(texts(out)).toMatch(
-            /^gp63: stage 0 → 1, next review .*\. Reason: moving it to stage 0 failed halfway \(.*\)\.$/,
-        );
-        world().failStage.clear();
-        world().bunpro.length = 0;
-        await t.quick();
-        expect(world().bunpro).toEqual([`set ${id} 0`]);
-        expect(review(63).streak).toBe(0);
+        it("doesn't lower a stage 0 item whose raising failed", async () => {
+            setup([
+                { gp: 62, streak: 0, isDue: true, ...learning, next: NOW + H },
+            ]);
+            world().failStage.add(1);
+            const out = await t.quick();
+            expect(world().bunpro).toEqual([]);
+            expect(texts(out)).toContain("gp62: not moved to stage 0. Reason:");
+            expect(texts(out)).not.toContain("due in Anki");
+        });
+
+        it("lowers 1 → 0 at the next check when the lowering of a stage 0 item failed", async () => {
+            setup([
+                { gp: 63, streak: 0, isDue: true, ...learning, next: NOW + H },
+            ]);
+            const id = review(63).id;
+            world().failStage.add(0);
+            const out = await t.quick();
+            expect(world().bunpro).toEqual([`set ${id} 1`]);
+            expect(review(63).streak).toBe(1);
+            expect(texts(out)).toMatch(
+                /^gp63: stage 0 → 1, next review .*\. Reason: moving it to stage 0 failed halfway \(.*\)\.$/,
+            );
+            world().failStage.clear();
+            world().bunpro.length = 0;
+            await t.quick();
+            expect(world().bunpro).toEqual([`set ${id} 0`]);
+            expect(review(63).streak).toBe(0);
+        });
     });
 
     it("lowers an item Bunpro has no next date for", async () => {
         setup([{ gp: 56, isDue: true, next: null }]);
         await t.quick();
-        expect(review(56).streak).toBe(4);
+        expect(review(56).streak).toBe(7);
     });
 
     it("gives each of several items made due its own entry", async () => {
@@ -232,7 +259,7 @@ describe("rule 4: due in Anki → due on Bunpro", () => {
         expect(out.map((r) => r.text)).toEqual(
             [57, 58].map(
                 (gp) =>
-                    `gp${gp}: stage 5 → 4, ${nexts(NOW + D, nextOf(gp))}. Reason: due in Anki.`,
+                    `gp${gp}: stage 5 → 7, ${nexts(NOW + D, nextOf(gp))}. Reason: due in Anki.`,
             ),
         );
     });
@@ -274,13 +301,11 @@ describe("rule 4: due in Anki → due on Bunpro", () => {
         await t.saveAnswer({ reviewId: 160, grade: 3, at: NOW });
         world().refuse.add(1600); // so it stays waiting
         await t.quick();
-        expect(review(17).streak).toBe(4);
+        expect(review(17).streak).toBe(7);
     });
 });
 
-describe("rule 4 with the stage kept", () => {
-    beforeEach(() => t.keepStage.save(true));
-
+describe("rule 4: the stage of an item made due", () => {
     const dueInAnki = { isDue: true, next: NOW + D };
 
     // Under Later, 1 d gives stage 3, 4 d stage 5 and 400 d Master.
@@ -313,35 +338,6 @@ describe("rule 4 with the stage kept", () => {
         await t.quick();
         await t.full();
         expect(world().bunpro).toEqual([]);
-    });
-
-    it("leaves an item already due on Bunpro at its stage", async () => {
-        setup([{ gp: 1, isDue: true, next: NOW - H, streak: 3, goodIvl: 30 }]);
-        await t.quick();
-        expect(world().bunpro).toEqual([]);
-    });
-
-    it.each([1, 3])(
-        "lowers a card of type %d by one stage, as without the switch",
-        async (cardType) => {
-            setup([
-                { gp: 1, ...dueInAnki, cardType, queue: 1, streak: 5 },
-                { gp: 2, ...dueInAnki, cardType, queue: 1, streak: 0 },
-            ]);
-            await t.quick();
-            expect(world().bunpro).toEqual([
-                "set 10 4",
-                "set 20 1",
-                "set 20 0",
-            ]);
-        },
-    );
-
-    it("lowers by one stage once the switch is off again", async () => {
-        t.keepStage.save(false);
-        setup([{ gp: 1, ...dueInAnki, streak: 3, goodIvl: 1 }]);
-        await t.quick();
-        expect(world().bunpro).toEqual(["set 10 2"]);
     });
 
     it("uses the interval modifier in a quick check", async () => {
@@ -383,6 +379,71 @@ describe("rule 4 with the stage kept", () => {
         await t.quick();
         expect(world().bunpro).toEqual([]);
         expect(review(1).streak).toBe(3);
+    });
+});
+
+describe("rule 6: an item due on both sides is at its interval's stage", () => {
+    const dueInBoth = { gp: 1, isDue: true, next: NOW - H, goodIvl: 1 };
+
+    // 1 d gives stage 3.
+    it.each([
+        { streak: 1, stages: [4, 3] },
+        { streak: 7, stages: [3] },
+    ])(
+        "is moved there by a full check, still due (from stage $streak)",
+        async ({ streak, stages }) => {
+            setup([{ ...dueInBoth, streak }]);
+            const out = await t.full();
+            expect(world().bunpro).toEqual(
+                stages.map((stage) => `set 10 ${stage}`),
+            );
+            expect(nextOf(1)).toBeLessThanOrEqual(Date.now());
+            expect(texts(out)).toBe(
+                `gp1: stage ${streak} → 3, ${nexts(NOW - H, nextOf(1))}. Reason: its Anki interval is 1 d.`,
+            );
+            world().bunpro.length = 0;
+            await t.full();
+            expect(world().bunpro).toEqual([]);
+        },
+    );
+
+    it("is left alone by a quick check", async () => {
+        setup([{ ...dueInBoth, streak: 7 }]);
+        await t.full();
+        world().bunpro.length = 0;
+        review(1).streak = 7;
+        await t.quick();
+        expect(world().bunpro).toEqual([]);
+    });
+
+    it("is left alone mid-wrap-up", async () => {
+        setup([{ ...dueInBoth, streak: 7, misses: 1, updated: NOW }]);
+        await t.full();
+        expect(world().bunpro).toEqual([]);
+    });
+
+    it("is lowered at the next check when the lowering after the raise failed", async () => {
+        setup([{ ...dueInBoth, streak: 1 }]);
+        world().failStage.add(3);
+        const out = await t.full();
+        expect(world().bunpro).toEqual(["set 10 4"]);
+        expect(nextOf(1)).toBeGreaterThan(Date.now());
+        expect(texts(out)).toContain("moving it to stage 3 failed halfway");
+        world().failStage.clear();
+        world().bunpro.length = 0;
+        await t.quick();
+        expect(world().bunpro).toEqual(["set 10 3"]);
+        expect(nextOf(1)).toBeLessThanOrEqual(Date.now());
+    });
+
+    it("is moved back at once after its stage is changed on its page", async () => {
+        setup([{ ...dueInBoth, streak: 3 }]);
+        await t.full();
+        world().bunpro.length = 0;
+        review(1).streak = 7;
+        await t.syncAfterAction([review(1).id]);
+        expect(world().bunpro).toEqual(["set 10 3"]);
+        expect(nextOf(1)).toBeLessThanOrEqual(Date.now());
     });
 });
 
@@ -2701,8 +2762,8 @@ describe("problems", () => {
         ]);
         world().failSet.add(420);
         const out = await t.full();
-        expect(review(43).streak).toBe(4);
-        expect(texts(out)).toContain("gp42: not moved to stage 4. Reason:");
+        expect(review(43).streak).toBe(7);
+        expect(texts(out)).toContain("gp42: not moved to stage 7. Reason:");
         expect(out.map((r) => r.kind)).toEqual(["error", "ok"]);
     });
 
@@ -2715,7 +2776,7 @@ describe("problems", () => {
         world().failSet.add(420);
         const out = await t.full();
         expect(out.map((r) => r.kind)).toEqual(["error", "warn"]);
-        expect(out[0]?.text).toMatch(/^gp42: not moved to stage 4\. /);
+        expect(out[0]?.text).toMatch(/^gp42: not moved to stage 7\. /);
         expect(out[1]?.text).toMatch(/^gp46: not synced\. /);
     });
 
@@ -2743,7 +2804,7 @@ describe("problems", () => {
         expect(review(46).streak).toBe(5);
         expect(stub(46).counts).toBe(state);
         expect(world().anki).toEqual([]);
-        expect(review(47).streak).toBe(4);
+        expect(review(47).streak).toBe(7);
         expect(texts(out)).toContain(
             "gp46: not synced. Reason: its stub was written by a newer version of this script; update the script.",
         );
@@ -2862,7 +2923,7 @@ describe("runs", () => {
         };
         await t.full();
         expect(await second).toEqual([]);
-        expect(world().bunpro).toEqual(["set 520 4"]);
+        expect(world().bunpro).toEqual(["set 520 8", "set 520 7"]);
     });
 
     it("two manual syncs at once both finish", async () => {
@@ -2933,7 +2994,7 @@ describe("runs", () => {
             review(53).streak = 5;
             review(53).next = NOW + D;
             trigger();
-            await viWaitFor(() => expect(review(53).streak).toBe(4));
+            await viWaitFor(() => expect(review(53).streak).toBe(7));
             // Let the run finish: a run still going makes the next one skip.
             await t.settled();
         };
@@ -2992,7 +3053,7 @@ describe("before a review session", () => {
         setup([{ gp: 81, isDue: true, next: NOW + D }]);
         world().gm.set("syncLastFull", Date.now());
         await session();
-        expect(review(81).streak).toBe(4);
+        expect(review(81).streak).toBe(7);
     });
 
     it("changes nothing when the two agree, and is no full check", async () => {
@@ -3023,7 +3084,7 @@ describe("before a review session", () => {
         await t.syncDue();
         expect(review(85).streak).toBe(5);
         await waiting;
-        expect(review(85).streak).toBe(4);
+        expect(review(85).streak).toBe(7);
     });
 
     it("ends quietly when Anki can't be reached", async () => {
@@ -3085,7 +3146,7 @@ describe("syncsSettled", () => {
         };
         const first = t.syncDue();
         await t.syncsSettled();
-        expect(review(93).streak).toBe(4);
+        expect(review(93).streak).toBe(7);
         await Promise.all([first, later]);
     });
 
@@ -3255,33 +3316,58 @@ describe("rule 1: removed from Bunpro's reviews → added back", () => {
         expect(review(81).streak).toBe(6);
     });
 
-    it("leaves an item at stage 0, due now, when it is due in Anki", async () => {
+    it("leaves an item at its stage, still due, when it is due in Anki", async () => {
         setup([{ gp: 82, ...removed, ...later, isDue: true }]);
         const out = await t.quick();
-        expect(world().bunpro).toEqual(["add 820"]);
+        expect(world().bunpro).toEqual(["add 820", "set 820 8", "set 820 7"]);
         expect(world().notices[0]?.stats?.[0]?.review).toMatchObject({
             before: { streak: 0, nextReview: null },
             after: {
-                streak: 0,
+                streak: 7,
                 nextReview: new Date(nextOf(82)).toISOString(),
             },
         });
-        expect(review(82).streak).toBe(0);
         expect(nextOf(82)).toBeLessThanOrEqual(Date.now());
         expect(texts(out)).toBe(
-            `gp82: added back to Bunpro reviews, stage 0, next review ${when(nextOf(82))}. Reason: it isn't new in Anki.`,
+            `gp82: added back to Bunpro reviews, stage 0 → 7, next review ${when(nextOf(82))}. Reason: it isn't new in Anki.`,
         );
-        // Due in both: nothing more.
+        // In step: nothing more.
         world().bunpro.length = 0;
-        expect(texts(await t.quick())).toBe("");
+        await t.full();
         expect(world().bunpro).toEqual([]);
     });
+
+    it.each([
+        {
+            failing: 8,
+            writes: ["add 820"],
+            failure: "gp82: not moved to stage 7. Reason:",
+        },
+        {
+            failing: 7,
+            writes: ["add 820", "set 820 8"],
+            failure: "moving it to stage 7 failed halfway",
+        },
+    ])(
+        "still says a due item was added when setting stage $failing fails",
+        async ({ failing, writes, failure }) => {
+            setup([{ gp: 82, ...removed, ...later, isDue: true }]);
+            world().failStage.add(failing);
+            const out = await t.quick();
+            expect(world().bunpro).toEqual(writes);
+            expect(texts(out)).toContain(
+                "gp82: added back to Bunpro reviews, stage 0,",
+            );
+            expect(texts(out)).toContain(failure);
+        },
+    );
 
     it.each([1, 3])(
         "leaves an item at stage 0 while Anki is (re)learning it (type %i)",
         async (cardType) => {
             setup([{ gp: 83, ...removed, ...later, cardType, queue: 1 }]);
-            await t.full();
+            const out = await t.full();
+            expect(out.map((r) => r.kind)).toEqual(["ok"]);
             expect(world().bunpro).toEqual(["add 830"]);
             expect(review(83).streak).toBe(0);
         },
@@ -3304,7 +3390,7 @@ describe("rule 1: removed from Bunpro's reviews → added back", () => {
         const out = await t.full();
         expect(out.map((r) => r.text)).toEqual([
             `gp85: added back to Bunpro reviews, stage 0 → 7, next review ${when(nextOf(85))}. Reason: it isn't new in Anki.`,
-            `gp86: added back to Bunpro reviews, stage 0, next review ${when(nextOf(86))}. Reason: it isn't new in Anki.`,
+            `gp86: added back to Bunpro reviews, stage 0 → 7, next review ${when(nextOf(86))}. Reason: it isn't new in Anki.`,
         ]);
     });
 

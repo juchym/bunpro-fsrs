@@ -10,7 +10,7 @@ import {
     type StageRule,
 } from "@/bunpro/stages";
 
-import type { Problem, Step } from "./events";
+import type { AddBack, Problem, Step } from "./events";
 
 export interface DetectInput {
     stub: Pick<
@@ -35,8 +35,8 @@ export interface DetectInput {
     modifier: number;
     /** Which side of Anki's interval the parking stage errs on. */
     stageRule: StageRule;
-    /** The switch: an item made due ends at its interval's stage. */
-    keepStage: boolean;
+    /** A full check: also move an item due on both sides to its stage. */
+    correctDueStage: boolean;
 }
 
 /** What to do with the stub, in order. */
@@ -57,7 +57,9 @@ interface Context {
     dueOnBunpro: boolean;
     /** The stage invariant 6 wants (see stageForInterval). */
     parkStage: number;
-    keepStage: boolean;
+    /** The same for a due item; null for a card with no interval to follow. */
+    dueStage: number | null;
+    correctDueStage: boolean;
 }
 
 /** Not an invariant: never overwrite what a newer version of this script wrote. */
@@ -105,6 +107,11 @@ function contextOf(input: DetectInput, review: ReviewState): Context {
     const known = review.id !== stub.reviewId ? null : stub.counts;
     const next =
         review.nextReview === null ? null : Date.parse(review.nextReview);
+    const parkStage = stageForInterval(
+        stub.interval,
+        input.modifier,
+        input.stageRule,
+    );
     return {
         stub,
         review,
@@ -115,12 +122,12 @@ function contextOf(input: DetectInput, review: ReviewState): Context {
         countsDiffer:
             known?.studied !== counts.studied || known.misses !== counts.misses,
         dueOnBunpro: next !== null && next <= now,
-        parkStage: stageForInterval(
-            stub.interval,
-            input.modifier,
-            input.stageRule,
-        ),
-        keepStage: input.keepStage,
+        parkStage,
+        // Below Master at most: there is nothing above Master to lower from,
+        // to make the item due. A (re)learning card has no interval.
+        dueStage:
+            stub.cardType === 2 ? Math.min(parkStage, MASTER_STAGE - 1) : null,
+        correctDueStage: input.correctDueStage,
     };
 }
 
@@ -210,27 +217,21 @@ function midWrapUp({ review }: Context): Step[] | null {
         : null;
 }
 
+/** The step that makes the item due at its stage, or moves a due one there. */
+const ankiDueStep = ({ review, dueStage }: Context): Step => ({
+    kind: "ankiDue",
+    review,
+    stage: dueStage,
+});
+
 /**
  * Invariant 4: an item due in Anki is due on Bunpro. Reconciled by lowering
- * its stage (`ankiDue`), as Bunpro doesn't show it otherwise: once, or with
- * `keepStage` to invariant 6's stage. That is below Master at most, as there is
- * nothing above Master to lower from. A (re)learning card has no interval to
- * follow. handle.ts raises the item first where needed.
+ * its stage (`ankiDue`), as Bunpro doesn't show it otherwise: to invariant 6's
+ * stage, or once for a (re)learning card. handle.ts raises the item first
+ * where needed.
  */
-function dueInAnkiIsDueOnBunpro({
-    stub,
-    review,
-    dueInAnki,
-    dueOnBunpro,
-    parkStage,
-    keepStage,
-}: Context): Step[] | null {
-    if (!dueInAnki || dueOnBunpro) return null;
-    const stage =
-        keepStage && stub.cardType === 2
-            ? Math.min(parkStage, MASTER_STAGE - 1)
-            : null;
-    return [{ kind: "ankiDue", review, stage }];
+function dueInAnkiIsDueOnBunpro(ctx: Context): Step[] | null {
+    return ctx.dueInAnki && !ctx.dueOnBunpro ? [ankiDueStep(ctx)] : null;
 }
 
 /** Whether Anki isn't due for the item and isn't (re)learning it: 5 and 6 apply. (Re)learning is Anki's `is:learn`, card type 1 or 3 in whatever queue. */
@@ -258,31 +259,40 @@ function notDueInAnkiIsNotDueOnBunpro(ctx: Context): Step[] | null {
 }
 
 /**
- * Invariant 6: an item not due in Anki that is not being (re)learned is at
- * the stage its Anki interval gives (stageForInterval): under Later the lowest
- * Bunpro stage at least as long (or Master if none), under Earlier the highest
- * no longer. Reconciled by `park`.
+ * Invariant 6: an item that is not being (re)learned is at the stage its Anki
+ * interval gives (stageForInterval): under Later the lowest Bunpro stage at
+ * least as long (or Master if none), under Earlier the highest no longer.
+ * Reconciled by `park`; for an item due on both sides, which stays due and so
+ * is below Master at most, by `ankiDue`, in a full check only: a quick one
+ * runs before review sessions, which mustn't wait longer for it.
  */
 function atStageForInterval(ctx: Context): Step[] | null {
-    return settled(ctx) &&
-        !ctx.dueOnBunpro &&
-        ctx.review.streak !== ctx.parkStage
-        ? [parkStep(ctx)]
+    if (settled(ctx))
+        return !ctx.dueOnBunpro && ctx.review.streak !== ctx.parkStage
+            ? [parkStep(ctx)]
+            : null;
+    // Rule 4 has had the items not due on Bunpro: this one is due on both.
+    return ctx.correctDueStage &&
+        ctx.dueStage !== null &&
+        ctx.review.streak !== ctx.dueStage
+        ? [ankiDueStep(ctx)]
         : null;
 }
 
 /**
  * Invariants 1 and 2 for an item removed from reviews on Bunpro: not in
  * reviews is right if it's new in Anki, else it is added back (`addBack`).
- * It comes back at stage 0, due now: right if Anki is due for it, or is
- * (re)learning it; else invariants 5 and 6 park it.
+ * It comes back at stage 0, due now: right if Anki is (re)learning it; else
+ * invariant 6 moves it to its stage, due if Anki is, else parked (invariant 5).
  */
 function removedFromReviews(input: DetectInput, review: ReviewState): Plan {
     if (input.stub.cardType === 0)
         return { kind: "steps", steps: [{ kind: "inStep" }] };
     const ctx = contextOf(input, review);
-    const park = settled(ctx) ? { stage: ctx.parkStage } : null;
-    return { kind: "steps", steps: [{ kind: "addBack", review, park }] };
+    let move: AddBack["move"] = null;
+    if (settled(ctx)) move = { stage: ctx.parkStage, due: false };
+    else if (ctx.dueStage !== null) move = { stage: ctx.dueStage, due: true };
+    return { kind: "steps", steps: [{ kind: "addBack", review, move }] };
 }
 
 export function detect(input: DetectInput): Plan {

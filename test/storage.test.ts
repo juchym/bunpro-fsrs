@@ -50,31 +50,6 @@ describe("the experiments", () => {
     });
 });
 
-describe("the keepStage switch", () => {
-    it("is off by default, and when what's stored doesn't fit", () => {
-        expect(st.keepStage.load()).toBe(false);
-        world().gm.set("keepStageWhenDue", "yes");
-        expect(st.keepStage.load()).toBe(false);
-    });
-
-    it("loads back as saved", () => {
-        st.keepStage.save(true);
-        expect(st.keepStage.load()).toBe(true);
-    });
-
-    it("leaves experiments saved without it as they were", () => {
-        const saved = {
-            wrapups: false,
-            lastSession: true,
-            last24h: false,
-            older: true,
-        };
-        world().gm.set("experiments", saved);
-        expect(st.loadExperiments()).toEqual(saved);
-        expect(st.keepStage.load()).toBe(false);
-    });
-});
-
 describe("the stage rule", () => {
     it("is Later by default, and when what's stored doesn't fit", () => {
         expect(st.stageRule.load()).toBe("later");

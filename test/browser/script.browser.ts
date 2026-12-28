@@ -60,9 +60,10 @@ afterEach(async () => {
     expect((await opened?.close()) ?? []).toEqual([]);
 });
 
-/** An item due now in both, 5 answers, no misses. */
+/** An item due now in both at its interval's stage, 5 answers, no misses. */
 const due = (gp: number) => ({
     gp,
+    streak: 7,
     isDue: true,
     studied: 5,
     acc: 100,
@@ -188,7 +189,7 @@ describe("the browser", () => {
 
 describe("the built userscript", () => {
     it("starts before the page's scripts and syncs", async () => {
-        setup([{ ...onlyInAnki(60), streak: 7 }]);
+        setup([onlyInAnki(60)]);
         const tab = await (await start()).open();
         const { sim, startedAt } = await tab.page.evaluate(() => ({
             sim: {
@@ -204,7 +205,7 @@ describe("the built userscript", () => {
         });
         await tab.checked("load");
         expect(world().searches.length).toBeGreaterThan(0);
-        expect(world().bunpro).toEqual(["set 600 6"]);
+        expect(world().bunpro).toEqual(["set 600 8", "set 600 7"]);
         expect(nextOf(60)).toBeLessThanOrEqual(Date.now());
     });
 
@@ -217,12 +218,12 @@ describe("the built userscript", () => {
             window.sim.answer(600, true),
         );
         expect(reply).toBe('{"sim":"answer 600"}');
-        await logged(tab, "gp60: stage 5 → 7");
+        await logged(tab, "gp60: stage 7 → 7");
         await tab.page.evaluate(() => window.sim.answer(640, false));
         await logged(tab, "gp64: Again sent to Anki");
         // The wrap-up asks the missed item again.
         await tab.page.evaluate(() => window.sim.answer(640, true));
-        await logged(tab, "gp64: stage 5 →");
+        await logged(tab, "gp64: stage 7 →");
 
         expect(answers()).toEqual([
             "answer 6000 3",
@@ -396,7 +397,7 @@ describe("the built userscript", () => {
         );
         hold.release();
         await b.checked("manual full");
-        await logged(a, "gp60: stage 5 → 7");
+        await logged(a, "gp60: stage 7 → 7");
         expect(answers()).toEqual(["answer 6000 3"]);
     });
 
@@ -431,7 +432,7 @@ describe("the built userscript", () => {
         world().ankiDown = false;
         const b = await both.open();
         await b.checked("load");
-        await logged(b, "gp60: stage 5 → 7");
+        await logged(b, "gp60: stage 7 → 7");
         await b.page.evaluate(() => window.__tm.menu("Sync with Anki now"));
         await b.checked("manual full");
         expect(answers()).toEqual(["answer 6000 3"]);
