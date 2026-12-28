@@ -44,6 +44,8 @@ export const FAILED_EVENT = "bunpro-fsrs:answer-failed";
 const ACK_WAIT_MS = 1000;
 /** How long the page holds a read of its due counts while a sync runs. */
 const DUE_HOLD_MS = 3000;
+/** The longest wait `setTimeout` takes: given a longer one, it fires at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 export const DUE_START_EVENT = "bunpro-fsrs:due-start";
 export const DUE_ACK_EVENT = "bunpro-fsrs:due-ack";
 export const SESSION_START_EVENT = "bunpro-fsrs:session-start";
@@ -263,7 +265,8 @@ const pageHook = (sessionHoldMs: number) => `(() => {
 /** Installs the hook in the page, before Bunpro's app loads (@run-at document-start). */
 export function installShim(sessionHoldMs: number): void {
     const script = document.createElement("script");
-    script.textContent = pageHook(sessionHoldMs);
+    // A huge setting must mean "very long", not "no wait".
+    script.textContent = pageHook(Math.min(sessionHoldMs, MAX_TIMER_MS));
     (pageHead() ?? document.documentElement).append(script);
     script.remove();
 }

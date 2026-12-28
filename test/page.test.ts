@@ -984,6 +984,15 @@ describe("holding the start of a review session", () => {
             expect(sent).toEqual([quizIndex]);
         });
 
+        it("waits as long as a timer can at a setting past that", async () => {
+            const { win, sent } = await heldPage(Number.MAX_SAFE_INTEGER);
+            void win.fetch(quizIndex);
+            await vi.advanceTimersByTimeAsync(2 ** 31 - 2);
+            expect(sent).toEqual([]);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(sent).toEqual([quizIndex]);
+        });
+
         it("doesn't wait at 0, but still starts the check", async () => {
             const check = vi.fn(slow);
             const { win, sent } = await heldPage(0, check);

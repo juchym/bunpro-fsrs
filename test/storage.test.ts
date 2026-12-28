@@ -66,14 +66,14 @@ describe("the stage rule", () => {
 describe("the session hold", () => {
     it("is 5 s by default, and when what's stored doesn't fit", () => {
         expect(st.sessionHoldSeconds.load()).toBe(5);
-        for (const value of ["10", 2.5, -1, 61]) {
+        for (const value of ["10", 2.5, -1, 2 ** 53]) {
             world().gm.set("sessionHoldSeconds", value);
             expect(st.sessionHoldSeconds.load()).toBe(5);
         }
     });
 
-    it("loads back as saved, the ends of the range too", () => {
-        for (const seconds of [0, 12, 60]) {
+    it("loads back as saved, with no upper limit", () => {
+        for (const seconds of [0, 12, 61, 3600, Number.MAX_SAFE_INTEGER]) {
             st.sessionHoldSeconds.save(seconds);
             expect(st.sessionHoldSeconds.load()).toBe(seconds);
         }

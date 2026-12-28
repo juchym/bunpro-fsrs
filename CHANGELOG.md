@@ -6,9 +6,9 @@
   shorter texts; _Sync now_ is a button with an icon; _Set up again_ and _Unlink…_ are under
   _Anki deck_; _Reset position_ is always shown, and greyed out while the status icon is in its
   default place.
-- _Settings → General_ has a new setting: how long a review session you start waits, at most,
-  while Bunpro's due items are made to match Anki's (0 to 60 seconds, 5 by default, as before).
-  A change applies when you next load a Bunpro page.
+- _Settings → General_ has a new setting, _Pre-session sync timeout_: how long a review
+  session you start waits, at most, while Bunpro's due items are made to match Anki's (in
+  seconds, 5 by default, as before). A change applies when you next load a Bunpro page.
 - An item due in Anki is now at the stage that matches its Anki interval (at most the one
   below Master), not one below its present stage: the script raises it before lowering it where
   needed. Items due on both sides at another stage are corrected once an hour, and an item added

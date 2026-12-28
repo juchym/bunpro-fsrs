@@ -71,9 +71,10 @@ may slow the checks down in background tabs. Two things don't wait:
 - A bridged item you change on its Bunpro page in this browser (reset, remove, set stage)
   is checked by all the rules within a second or two.
 - When you start a review session here, the script first makes Bunpro's due items match
-  Anki's (waiting up to 5 seconds by default; set 0 to 60 in _Settings → General_), so the
-  session holds what Anki has due. While a check runs, Bunpro's page waits up to 3 seconds
-  before reading its due counts, so the review button shows the counts after it.
+  Anki's (waiting up to 5 seconds by default; change that with _Pre-session sync timeout_ in
+  _Settings → General_), so the session holds what Anki has due. While a check runs, Bunpro's
+  page waits up to 3 seconds before reading its due counts, so the review button shows the
+  counts after it.
 
 **The stage (rule 6).** Bunpro sets stages, not dates, so you choose in Settings which way
 the stage errs. Both count your interval modifier.

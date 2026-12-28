@@ -36,7 +36,6 @@ import {
     loadAutoBridge,
     loadExperiments,
     loadLink,
-    MAX_SESSION_HOLD_SECONDS,
     onIndicatorMoved,
     saveAutoBridge,
     saveExperiments,
@@ -517,9 +516,10 @@ function SessionHoldSettings() {
     const commit = (input: HTMLInputElement) => {
         const typed = input.valueAsNumber;
         if (Number.isFinite(typed))
+            // Past the safe integers it would load as the default.
             sessionHoldSeconds.save(
                 Math.min(
-                    MAX_SESSION_HOLD_SECONDS,
+                    Number.MAX_SAFE_INTEGER,
                     Math.max(0, Math.round(typed)),
                 ),
             );
@@ -536,7 +536,6 @@ function SessionHoldSettings() {
                     id={id}
                     type="number"
                     min="0"
-                    max={MAX_SESSION_HOLD_SECONDS}
                     step="1"
                     defaultValue={String(sessionHoldSeconds.load())}
                     onChange={(e) => commit(e.currentTarget)}
