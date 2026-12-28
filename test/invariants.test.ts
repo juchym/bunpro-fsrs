@@ -62,7 +62,8 @@ function broken(gp: number, modifier: number, rule: string): string[] {
     if (cardType === 0) return removed ? [] : ["2"];
     if (removed) return ["1"];
     const due = isDue && !dueOnBunpro ? ["4"] : [];
-    if (cardType !== 2) return due;
+    // Rules 5 and 6 don't apply mid-wrap-up.
+    if (cardType !== 2 || (review(gp).misses ?? 0) > 0) return due;
     // A due item is below Master at most: nothing above it to lower from.
     const stage = stageFor(goodIvl, modifier, rule);
     const wanted = isDue ? Math.min(11, stage) : stage;
@@ -104,10 +105,17 @@ it.each(RUNS)(
                 add({ ...item, streak: 0, next: null, removed: true });
                 add({ ...item, streak: 0, next: null });
                 for (const streak of STAGES)
-                    for (const next of [now - H, now + 3 * D])
+                    for (const next of [now - H, now + 3 * D]) {
                         add({ ...item, streak, next });
+                        // Mid-wrap-up too.
+                        add({ ...item, streak, next, misses: 1 });
+                    }
             }
         setup(items);
+        // Anki heard those misses: ones it lacks would change the cards.
+        for (const { gp, misses } of items)
+            if (misses)
+                world().reviewLog.push({ cardId: gp * 100, id: now, ease: 1 });
 
         await t.full();
         const wrong = items.flatMap((item) => {

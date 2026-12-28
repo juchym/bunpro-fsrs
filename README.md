@@ -91,8 +91,8 @@ nothing above Master to lower from.
 **What the rules leave out**
 
 - An item in a learning or relearning step in Anki isn't moved by rules 5 and 6.
-- An item with misses in an unfinished wrap-up on Bunpro isn't moved until the wrap-up is
-  passed. Its misses still reach Anki.
+- An item with misses in an unfinished wrap-up on Bunpro isn't moved by rules 5 and 6 until
+  the wrap-up is passed. Its misses still reach Anki.
 - An item with an answer still on its way to Bunpro or Anki waits for the next check.
 - An item Bunpro schedules with its own FSRS is left alone (see below).
 - A stub that was never scheduled in Anki (the tab closed while it was being made) is only

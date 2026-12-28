@@ -245,21 +245,52 @@ describe("an item mid-wrap-up on Bunpro", () => {
             "inStep",
         ]);
     });
-    it("is left alone though due in Anki and not on Bunpro", () => {
-        const nextReview = iso(NOW + HOUR);
-        expect(
-            kinds(input({ dueInAnki: true }, { ...open, nextReview })),
-        ).toEqual(["unheardMisses", "inStep"]);
-    });
-    it("is left alone at stage 0 or without a date", () => {
-        expect(
-            kinds(input({ dueInAnki: true }, { ...open, streak: 0 })),
-        ).toEqual(["unheardMisses", "inStep"]);
-        expect(kinds(input({}, { ...open, nextReview: past }))).toEqual([
-            "unheardMisses",
-            "inStep",
-        ]);
-    });
+    // Review and relearning cards, in quick and full checks. The interval
+    // gives stage 5; a relearning card goes one down (null).
+    const cases = [
+        { cardType: 2, correctDueStage: false, stage: 5 },
+        { cardType: 2, correctDueStage: true, stage: 5 },
+        { cardType: 3, correctDueStage: false, stage: null },
+        { cardType: 3, correctDueStage: true, stage: null },
+    ];
+    const mid = (
+        cardType: number,
+        over: Partial<DetectInput>,
+        nextReview: string,
+    ) =>
+        input(
+            { stub: { ...input().stub, cardType }, ...over },
+            { ...open, streak: 7, nextReview },
+        );
+
+    it.each(cases)(
+        "is made due when due in Anki and not on Bunpro (type $cardType, full $correctDueStage)",
+        ({ cardType, correctDueStage, stage }) => {
+            const over = { dueInAnki: true, correctDueStage };
+            expect(stepsOf(mid(cardType, over, iso(NOW + HOUR)))).toMatchObject(
+                [{ kind: "unheardMisses" }, { kind: "ankiDue", stage }],
+            );
+        },
+    );
+    it.each(cases)(
+        "isn't moved while due on both sides (type $cardType, full $correctDueStage)",
+        ({ cardType, correctDueStage }) => {
+            const over = { dueInAnki: true, correctDueStage };
+            expect(kinds(mid(cardType, over, past))).toEqual([
+                "unheardMisses",
+                "inStep",
+            ]);
+        },
+    );
+    it.each(cases)(
+        "isn't moved while not due in Anki (type $cardType, full $correctDueStage)",
+        ({ cardType, correctDueStage }) => {
+            for (const nextReview of [past, iso(NOW + HOUR)])
+                expect(
+                    kinds(mid(cardType, { correctDueStage }, nextReview)),
+                ).toEqual(["unheardMisses", "inStep"]);
+        },
+    );
     it("still has its counts recorded", () => {
         const stub = { ...input().stub, counts: null };
         expect(kinds(input({ stub }, { ...open, nextReview: past }))).toEqual([

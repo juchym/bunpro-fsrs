@@ -553,11 +553,53 @@ describe("rules 5 and 6: not due in Anki → not due on Bunpro, at the interval'
             expect(world().bunpro).toEqual([]);
         });
 
-        it("leaves an item due in Anki but not on Bunpro", async () => {
-            setup([{ gp: 10, isDue: true, next: NOW + D, misses: 2 }]);
-            await t.quick();
+        // Raised during its wrap-up: dated ahead, the misses kept.
+        const raised = { gp: 10, isDue: true, next: NOW + D, misses: 2 };
+        /** Anki's log rows for both misses: it has heard them. */
+        const heard = () =>
+            [2, 1].forEach((ago) =>
+                world().reviewLog.push({
+                    cardId: 1000,
+                    id: NOW - ago,
+                    ease: 1,
+                }),
+            );
+
+        it("makes due an item due in Anki but not on Bunpro, keeping its misses", async () => {
+            setup([{ ...raised, queue: 1, due: Math.floor(NOW / 1000) - 60 }]);
+            heard();
+            const out = await t.quick();
+            expect(world().bunpro).toEqual(["set 100 4"]);
+            expect(nextOf(10)).toBeLessThanOrEqual(Date.now());
+            expect(review(10).misses).toBe(2);
+            expect(texts(out)).toBe(
+                `gp10: stage 5 → 4, ${nexts(NOW + D, nextOf(10))}. Reason: due in Anki.`,
+            );
+            world().bunpro.length = 0;
+            await t.full();
             expect(world().bunpro).toEqual([]);
-            expect(review(10).streak).toBe(5);
+        });
+
+        it("sends the misses Anki lacks before moving it", async () => {
+            setup([raised]);
+            await t.full();
+            expect(world().anki.filter((w) => w.startsWith("answer"))).toEqual([
+                "answer 1000 1",
+                "answer 1000 1",
+            ]);
+            expect(world().bunpro).toEqual([]);
+            // Once Anki has it due again, a later check makes it due.
+            stub(10).isDue = true;
+            await t.quick();
+            expect(world().bunpro).toEqual(["set 100 4"]);
+        });
+
+        it("moves it at once with the wrap-up switch off, as nothing is queued", async () => {
+            t.saveExperiments({ ...t.loadExperiments(), wrapups: false });
+            setup([raised]);
+            await t.full();
+            expect(world().bunpro).toEqual(["set 100 8", "set 100 7"]);
+            expect(nextOf(10)).toBeLessThanOrEqual(Date.now());
         });
     });
 

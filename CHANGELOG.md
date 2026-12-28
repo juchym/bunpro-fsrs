@@ -13,6 +13,8 @@
 - With AnkiConnect 26.12.25.0 or later, when a card is due in Anki shows in the Log and the item
   panel even if no review card is due within 60 days (before, the Log could say "due ? in Anki").
   Older versions work as before.
+- An item due in Anki is now made due on Bunpro even with misses in an unfinished wrap-up there.
+  Before, one whose stage was raised during the wrap-up stayed hidden until its new date.
 
 ## 1.1.0
 

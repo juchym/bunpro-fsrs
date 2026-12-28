@@ -25,7 +25,8 @@
  *    Settings choice), below Master at most if due. A full check also corrects
  *    one due on both sides.
  *
- * An item mid-wrap-up on Bunpro, or one Bunpro schedules with its own FSRS,
+ * Rules 5 and 6 don't move an item mid-wrap-up on Bunpro; rule 4 does, but not
+ * in the check that queues its misses. One Bunpro schedules with its own FSRS
  * isn't moved.
  *
  * These are the events in events.ts. For each stub, this reads both sides,
@@ -521,6 +522,7 @@ async function sync(
                 await problem(stub, review, plan.key, { text });
                 continue;
             }
+            let missesQueued = false;
             for (const step of plan.steps) {
                 switch (step.kind) {
                     case "reviewReplaced":
@@ -544,12 +546,13 @@ async function sync(
                         told = true;
                         break;
                     case "unheardMisses":
-                        // Left alone either way (inStep follows); only the
-                        // Agains aren't queued when the switch is off, which
-                        // is told once.
+                        // With the switch off the Agains aren't queued,
+                        // which is told once.
                         if (loadExperiments().wrapups) {
-                            if (await queueUnheard(stub, step.review, now))
+                            if (await queueUnheard(stub, step.review, now)) {
                                 told = true;
+                                missesQueued = true;
+                            }
                         } else {
                             const ignored = await ignoreUnheard(
                                 stub,
@@ -570,7 +573,10 @@ async function sync(
                             await tell(stub, review, notice);
                         break;
                     case "ankiDue":
-                        await handleAnkiDue(stub, item, step, moved(stub));
+                        // Agains on their way change when the card is due: a
+                        // later check moves it, once Anki has it due.
+                        if (!missesQueued)
+                            await handleAnkiDue(stub, item, step, moved(stub));
                         break;
                     case "ankiNew":
                         if (

@@ -200,23 +200,6 @@ function newInAnki({ stub, review, hasHistory }: Context): Step[] | null {
     return [{ kind: "ankiNew", review }];
 }
 
-/**
- * Invariant 3 again: an item mid-wrap-up on Bunpro has its misses reach
- * Anki. It isn't moved: the user is answering it, and it's due on Bunpro
- * already, so invariant 4 holds.
- * Ends the plan if the review has misses pending.
- */
-function midWrapUp({ review }: Context): Step[] | null {
-    // Mid-wrap-up on Bunpro (a miss given, the re-ask not passed yet; also
-    // if the user left it unfinished): the user is answering it, and moving
-    // it now would break Bunpro's re-ask. It's due on Bunpro anyway; once the
-    // wrap-up is passed the answer reaches Anki, and the next check follows
-    // Anki again. Its misses reach Anki meanwhile.
-    return review.pendingMisses > 0
-        ? [{ kind: "unheardMisses", review }, { kind: "inStep" }]
-        : null;
-}
-
 /** The step that makes the item due at its stage, or moves a due one there. */
 const ankiDueStep = ({ review, dueStage }: Context): Step => ({
     kind: "ankiDue",
@@ -232,6 +215,28 @@ const ankiDueStep = ({ review, dueStage }: Context): Step => ({
  */
 function dueInAnkiIsDueOnBunpro(ctx: Context): Step[] | null {
     return ctx.dueInAnki && !ctx.dueOnBunpro ? [ankiDueStep(ctx)] : null;
+}
+
+/**
+ * Invariant 3 again: an item mid-wrap-up on Bunpro has its misses reach
+ * Anki. Invariants 5 and 6 don't apply to it, but 4 does.
+ * Ends the plan if the review has misses pending.
+ */
+function midWrapUp(ctx: Context): Step[] | null {
+    // Mid-wrap-up on Bunpro (a miss given, the re-ask not passed yet; also
+    // if the user left it unfinished): the user is answering it, and moving
+    // it while due would break Bunpro's re-ask. It's normally due there, as
+    // a miss leaves the date alone. But a stage raised meanwhile (as the miss
+    // was given, or by hand) dates it ahead and keeps the miss: then it is
+    // made due as usual. Once the wrap-up is passed the answer reaches Anki,
+    // and the next check follows Anki again.
+    const { review } = ctx;
+    return review.pendingMisses > 0
+        ? [
+              { kind: "unheardMisses", review },
+              ...(dueInAnkiIsDueOnBunpro(ctx) ?? [{ kind: "inStep" }]),
+          ]
+        : null;
 }
 
 /** Whether Anki isn't due for the item and isn't (re)learning it: 5 and 6 apply. (Re)learning is Anki's `is:learn`, card type 1 or 3 in whatever queue. */
