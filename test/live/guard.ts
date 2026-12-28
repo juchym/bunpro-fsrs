@@ -16,10 +16,11 @@ const SESSION_URL = `${API}/reviews/quiz_index?only_review=Vocab`;
 const DUE_URL = `${API}/user/due`;
 const answerUrl = (id: number) => `${API}/reviews/${id}/update`;
 
-// What the run's scenarios need, and no more: one session of its own each for
-// the two that answer, and their answers.
-const MAX_SESSIONS = 2;
-const MAX_ANSWERS = 12;
+// What the run's scenarios need, and no more: a session each for the five that
+// answer (two for the one that opens a new one), and their answers
+// (4 + 8 + 3 + 4 + 5, in the live file's order).
+const MAX_SESSIONS = 6;
+const MAX_ANSWERS = 24;
 
 /** The actions of the PATCH route. */
 type Action = "set_streak" | "remove" | "add";

@@ -7,7 +7,7 @@ import { expect } from "vitest";
 
 import { countsOf } from "@/anki/stubs";
 import { strictIntervalModifier } from "@/bunpro/account";
-import { bunproRequest } from "@/bunpro/api";
+import { BunproError, bunproRequest } from "@/bunpro/api";
 import { fetchHistory } from "@/bunpro/history";
 import {
     fetchRecordsFor,
@@ -20,7 +20,13 @@ import { MASTER_STAGE, stageDays } from "@/bunpro/stages";
 import { addReview, removeReview, setStreak } from "@/bunpro/streak";
 import { messageOf } from "@/util";
 
-import { sessionId, sessionProblems, totalDueVocab } from "./checks";
+import {
+    listsHolding,
+    sessionId,
+    sessionProblems,
+    strangerProblems,
+    totalDueVocab,
+} from "./checks";
 import { allowWrites, lastReply, together } from "./gm";
 import type { WriteGuard } from "./guard";
 import { WHITELIST, type Whitelisted, whitelisted } from "./whitelist";
@@ -243,51 +249,57 @@ async function blockedNow(): Promise<string | null> {
 }
 
 /**
- * Opens one review session, if it may, and checks that it holds the whitelisted
- * items and no others; answers nothing.
+ * Opens one review session, if it may, and checks its start with `problems`
+ * (by default: it holds the whitelisted items and no others); answers nothing.
  */
-export async function reviewSession(): Promise<
-    { blocked: string } | { sessionId: number }
-> {
+export async function reviewSession(
+    problems = sessionProblems,
+): Promise<{ blocked: string } | { sessionId: number; reply: unknown }> {
     const blocked = await blockedNow();
     if (blocked !== null) return { blocked };
     const reply = await bunproRequest<unknown>(
         "GET",
         "/reviews/quiz_index?only_review=Vocab",
     );
-    expect(sessionProblems(reply)).toEqual([]);
-    return { sessionId: sessionId(reply) };
+    expect(problems(reply)).toEqual([]);
+    return { sessionId: sessionId(reply), reply };
 }
 
 /** Sends one answer, as Bunpro's page does. */
 type Send = (target: Target, correct: boolean) => Promise<unknown>;
 
+/** Sends answers to the session just opened. */
+function sender(run: Run, id: number): Send {
+    run.guard.openedSession(id);
+    return (target, correct) =>
+        bunproRequest("POST", `/reviews/${target.reviewId}/update`, {
+            review_session_id: id,
+            correct,
+            ...(correct ? {} : { incorrect_answer: WRONG_ANSWER }),
+            fsrs_input: null,
+            loaded_review_ids: run.targets.map((t) => t.reviewId),
+            deck_id: null,
+            only_review: "Vocab",
+        });
+}
+
 /**
- * Adds the items, opens a session for them, runs `answering` and removes them
- * again. Returns why no session could be opened; else null.
+ * Adds the items, does `arrange`, opens a session for them, runs `answering`
+ * and removes them again. Returns why no session could be opened; else null.
  */
 async function inSession(
     run: Run,
     answering: (send: Send) => Promise<void>,
+    arrange: (run: Run) => Promise<void> = () => Promise.resolve(),
 ): Promise<string | null> {
     // Asked before adding too, so that a blocked scenario changes nothing.
     const blocked = await blockedNow();
     if (blocked !== null) return blocked;
     return withWords(run, async () => {
+        await arrange(run);
         const session = await reviewSession();
         if ("blocked" in session) return session.blocked;
-        run.guard.openedSession(session.sessionId);
-        await answering((target, correct) =>
-            bunproRequest("POST", `/reviews/${target.reviewId}/update`, {
-                review_session_id: session.sessionId,
-                correct,
-                ...(correct ? {} : { incorrect_answer: WRONG_ANSWER }),
-                fsrs_input: null,
-                loaded_review_ids: run.targets.map((t) => t.reviewId),
-                deck_id: null,
-                only_review: "Vocab",
-            }),
-        );
+        await answering(sender(run, session.sessionId));
         return null;
     });
 }
@@ -319,9 +331,10 @@ async function historyFrom(run: Run, from: number) {
 const oneMore = (
     { first, second }: Awaited<ReturnType<typeof historyFrom>>,
     correct: boolean,
+    secondCorrect = correct,
 ) => ({
     first: [...first, correct].sort(),
-    second: [...second, correct].sort(),
+    second: [...second, secondCorrect].sort(),
 });
 
 const thisHour = () => Math.floor(Date.now() / HOUR) * HOUR;
@@ -353,10 +366,19 @@ async function passedFirstTry(target: Target): Promise<ReviewState> {
 /** Passed after its misses: one wrong answer, however many there were. */
 const wrappedUp = (target: Target) => countedOnce(target, 0, 1);
 
-/** Missed and waiting for the wrap-up: nothing counted, the stage not raised. */
-async function missed({ item }: Target, pendingMisses: number): Promise<void> {
+/** Waiting for the wrap-up, with nothing counted. */
+async function waiting(
+    { item }: Target,
+    pendingMisses: number,
+): Promise<ReviewState> {
     const { review } = await read(item);
     expect(review).toMatchObject({ timesStudied: 0, pendingMisses });
+    return review;
+}
+
+/** Missed and waiting for the wrap-up: nothing counted, the stage not raised. */
+async function missed(target: Target, pendingMisses: number): Promise<void> {
+    const review = await waiting(target, pendingMisses);
     // It was added at stage 0.
     expect(review.streak).toBeLessThanOrEqual(0);
 }
@@ -431,6 +453,203 @@ export async function answerAfterMisses(run: Run): Promise<string | null> {
         expect((await read(two.item)).review).toEqual(first);
         expect(await historyFrom(run, from)).toEqual(oneMore(before, false));
     });
+}
+
+/** Due at `stage`: raised past it and lowered to it, as the script does. */
+async function dueAt(
+    run: Run,
+    target: Target,
+    stage: number,
+): Promise<ReviewState> {
+    await raiseTo(run, target, stage + 1);
+    const review = await move(run, target, stage);
+    expect(isDue(review)).toBe(true);
+    return review;
+}
+
+/** Both words due at stage 5, where a rise and a drop show. */
+async function atStageFive(run: Run): Promise<void> {
+    const [one, two] = run.targets;
+    await dueAt(run, one, 5);
+    await dueAt(run, two, 5);
+}
+
+const FIRST_WORD = "first word";
+const SECOND_WORD = "second word";
+
+/** A line of what one live run shows of Bunpro: no IDs, tokens or replies. */
+function observe(word: string, step: string, review: ReviewState): void {
+    console.log(
+        `${word}, ${step}: stage ${review.streak}, ${isDue(review) ? "due" : "not due"}, pendingMisses ${review.pendingMisses}, timesStudied ${review.timesStudied}, accuracy ${review.accuracy}`,
+    );
+}
+
+/** The status of an HTTP error reply; null for any other failure. */
+function refusedWith(error: unknown): string | null {
+    if (!(error instanceof BunproError)) return null;
+    return / responded (\d+)$/.exec(error.message)?.[1] ?? null;
+}
+
+/**
+ * The word's stage changes while a session is open: does Bunpro count the
+ * answers after that, and from which stage?
+ */
+export async function answerAfterStageChange(run: Run): Promise<string | null> {
+    const from = thisHour();
+    return inSession(
+        run,
+        async (send) => {
+            const [one, two] = run.targets;
+            const before = await historyFrom(run, from);
+            await dueAt(run, one, 7);
+            await dueAt(run, two, 7);
+
+            await send(one, true);
+            observe(
+                FIRST_WORD,
+                "correct answer (expected stage 8 if counted from the set stage, 6 if from the session's)",
+                await countedOnce(one, 100, 0),
+            );
+            await send(two, false);
+            observe(SECOND_WORD, "miss", await waiting(two, 1));
+            await send(two, true);
+            observe(SECOND_WORD, "pass", await wrappedUp(two));
+            expect(await historyFrom(run, from)).toEqual(
+                oneMore(before, true, false),
+            );
+        },
+        atStageFive,
+    );
+}
+
+/**
+ * Misses the first word once and the second `secondMisses` times, then moves
+ * both while they wait: the first up to stage 8, the second to 8 and down to 7.
+ * Returns them as they are then.
+ */
+async function moveInWrapup(
+    run: Run,
+    send: Send,
+    secondMisses: 1 | 2,
+): Promise<[ReviewState, ReviewState]> {
+    const [one, two] = run.targets;
+    await send(one, false);
+    observe(FIRST_WORD, "miss", await waiting(one, 1));
+    await send(two, false);
+    observe(SECOND_WORD, "miss", await waiting(two, 1));
+    if (secondMisses === 2) {
+        await send(two, false);
+        observe(SECOND_WORD, "second miss", await waiting(two, 2));
+    }
+
+    const first = await raiseTo(run, one, 8);
+    observe(FIRST_WORD, "raised to 8", first);
+    const second = await dueAt(run, two, 7);
+    observe(SECOND_WORD, "set to 8, then 7", second);
+    return [first, second];
+}
+
+/** Sends a pass that Bunpro may refuse or not count, and prints what it did. */
+async function tryPass(
+    send: Send,
+    target: Target,
+    word: string,
+    before: ReviewState,
+): Promise<void> {
+    let status: string | null = null;
+    try {
+        await send(target, true);
+    } catch (error) {
+        status = refusedWith(error);
+        if (status === null) throw error;
+        console.log(`${word}, pass: refused with ${status}`);
+    }
+    const { review } = await read(target.item);
+    if (status === null && review.timesStudied === before.timesStudied)
+        console.log(`${word}, pass: accepted, but not counted`);
+    observe(word, "after the pass", review);
+}
+
+/** The answers in `now` that `before` lacks, in words. */
+function newEntries(before: boolean[], now: boolean[]): string {
+    const rest = [...now];
+    for (const correct of before) {
+        const i = rest.indexOf(correct);
+        if (i !== -1) rest.splice(i, 1);
+    }
+    return (
+        rest.map((c) => (c ? "correct" : "not correct")).join(", ") || "none"
+    );
+}
+
+/** Passes both words that were moved in their wrap-up, and prints the result. */
+async function passMoved(
+    run: Run,
+    send: Send,
+    [first, second]: [ReviewState, ReviewState],
+    from: number,
+    before: Awaited<ReturnType<typeof historyFrom>>,
+): Promise<void> {
+    const [one, two] = run.targets;
+    await tryPass(send, one, FIRST_WORD, first);
+    await tryPass(send, two, SECOND_WORD, second);
+    const now = await historyFrom(run, from);
+    console.log(
+        `${FIRST_WORD}, new history entries: ${newEntries(before.first, now.first)}`,
+    );
+    console.log(
+        `${SECOND_WORD}, new history entries: ${newEntries(before.second, now.second)}`,
+    );
+}
+
+/** Words waiting for their wrap-up are moved, and passed in the same session. */
+export async function passMovedInSession(run: Run): Promise<string | null> {
+    const from = thisHour();
+    return inSession(
+        run,
+        async (send) => {
+            const before = await historyFrom(run, from);
+            const moved = await moveInWrapup(run, send, 1);
+            await passMoved(run, send, moved, from, before);
+        },
+        atStageFive,
+    );
+}
+
+/** Prints where a new session has the words, which it may lack. */
+function observeSession(run: Run, reply: unknown): void {
+    const [one, two] = run.targets;
+    for (const [word, { item }] of [
+        [FIRST_WORD, one],
+        [SECOND_WORD, two],
+    ] as const)
+        console.log(
+            `${word}, in the new session: ${listsHolding(reply, item).join(" and ") || "neither list"}`,
+        );
+    const total = (list: string) =>
+        `total_pending_${list}_count ${String(Reflect.get(Object(reply), `total_pending_${list}_count`))}`;
+    console.log(`new session: ${total("attempt")}, ${total("wrapup")}`);
+}
+
+/** Words waiting for their wrap-up are moved, and passed in a new session. */
+export async function passMovedInNewSession(run: Run): Promise<string | null> {
+    const from = thisHour();
+    return inSession(
+        run,
+        async (send) => {
+            const before = await historyFrom(run, from);
+            const moved = await moveInWrapup(run, send, 2);
+            const session = await reviewSession(strangerProblems);
+            if ("blocked" in session) {
+                console.log(`new session: blocked, ${session.blocked}`);
+                return;
+            }
+            observeSession(run, session.reply);
+            const again = sender(run, session.sessionId);
+            await passMoved(run, again, moved, from, before);
+        },
+        atStageFive,
+    );
 }
 
 /**

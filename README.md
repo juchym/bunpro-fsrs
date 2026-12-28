@@ -235,7 +235,8 @@ The script changes data on Bunpro and in Anki, so here is what is checked, and w
 - **Writing to the real Bunpro, by hand:** a second run sets stages, adds and removes, and
   opens review sessions, on a short list of vocab only (`test/live/whitelist.ts`), none of it
   in reviews, then removes it again. On the first two words it also answers, correct and
-  wrong, each answer sent twice, to check how Bunpro counts a repeat.
+  wrong, each answer sent twice, to check how Bunpro counts a repeat, and it changes their
+  stage while a session is open, to see how Bunpro takes the answers after that.
 - **In a real browser, by hand** (`pnpm test:browser`, not on GitHub): the built userscript in a
   new headless Zen or Helium with an empty profile, on a simulated Bunpro page, with the same
   simulated Bunpro and Anki. It checks that the script starts before the page's own scripts,

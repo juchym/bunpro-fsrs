@@ -19,7 +19,10 @@ import {
 import type { WriteGuard } from "./live/guard";
 import {
     answerAfterMisses,
+    answerAfterStageChange,
     answerCorrectly,
+    passMovedInNewSession,
+    passMovedInSession,
     prepare,
     restore,
     reviewSession,
@@ -65,6 +68,8 @@ interface Item {
     misses?: number;
     /** How its last answer was counted. */
     answered?: "correct" | "pass";
+    /** Its stage was set while it waited for its wrap-up. */
+    movedInWrapup?: boolean;
 }
 
 interface Call {
@@ -114,7 +119,24 @@ let miscount:
     | "a move changes startedAt"
     | "a move changes accuracy"
     | "a lowering isn't due"
+    | "an answer counted as two"
+    | "an answer twice in history"
+    | "a miss counts"
+    | "a miss pending twice"
     | null;
+/**
+ * What Bunpro may do to an item whose stage is set in its wrap-up: not known, so
+ * each scenario must get through all of these.
+ */
+let wrapupMove: {
+    clearsMisses: boolean;
+    /** What happens to its pass. */
+    pass: "counted" | "not counted" | "refused";
+    /** Where a new session has it. */
+    list: "pending_wrapup" | "pending_attempt" | "neither";
+};
+/** An answer the fake refuses, as a 422. */
+const REFUSED = Symbol("refused");
 /** Removing an item leaves this counted, though Bunpro's doesn't. */
 let survives: { studied?: number; misses?: number };
 
@@ -193,20 +215,29 @@ function answer(path: string, field: (key: string) => unknown): unknown {
                       },
                   ],
         );
-    if (path === "/reviews/quiz_index")
-        return {
-            review_session_id: ++session,
-            pending_wrapup: [],
-            pending_attempt: dueVocab().map((i) => ({ data: record(i) })),
-            total_pending_attempt_count: dueVocab().length,
-            total_pending_wrapup_count: 0,
-        };
+    if (path === "/reviews/quiz_index") return quizIndex();
     if (path === "/reviews/update_via_action_type") return change(field);
     if (path.startsWith("/summary/"))
         return summary(path === "/summary/last_session");
     const answered = /^\/reviews\/(\d+)\/update$/.exec(path);
     if (answered) return answerReview(Number(answered[1]), field);
     throw new Error(`no fake for ${path}`);
+}
+
+function quizIndex(): unknown {
+    const moved = items.filter((i) => i.movedInWrapup);
+    const due = dueVocab().filter((i) => !i.movedInWrapup);
+    const attempt =
+        wrapupMove.list === "pending_attempt" ? [...due, ...moved] : due;
+    const wrapup = wrapupMove.list === "pending_wrapup" ? moved : [];
+    const entries = (of: Item[]) => of.map((i) => ({ data: record(i) }));
+    return {
+        review_session_id: ++session,
+        pending_wrapup: entries(wrapup),
+        pending_attempt: entries(attempt),
+        total_pending_attempt_count: attempt.length,
+        total_pending_wrapup_count: wrapup.length,
+    };
 }
 
 /** Both history routes, all within 24 hours and filed under this hour. */
@@ -236,21 +267,26 @@ const fileAnswer = (i: Item, correct: boolean) =>
 /** A passed review: a wrap-up's doesn't raise the stage. */
 function count(i: Item, how: "correct" | "pass"): void {
     i.answered = how;
-    i.studied++;
+    i.studied += miscount === "an answer counted as two" ? 2 : 1;
     i.accuracy = how === "correct" ? 100 : 0;
     i.misses = 0;
     if (how === "correct" && miscount !== "no raise") i.streak++;
     i.next = miscount === "no next review" ? null : Date.now() + DAY;
     fileAnswer(i, how === "correct");
+    if (miscount === "an answer twice in history")
+        fileAnswer(i, how === "correct");
 }
 
 /**
  * An answer, as Bunpro counts it. A copy sent "at once" is one that arrives
  * before the reply to the first is out, here a microtask after its request:
  * requests started together arrive before that, awaited ones after it. The
- * reply (the rest of the session) isn't read, so it's always null.
+ * reply (the rest of the session) isn't read, so it's null unless refused.
  */
-function answerReview(reviewId: number, field: (key: string) => unknown): null {
+function answerReview(
+    reviewId: number,
+    field: (key: string) => unknown,
+): typeof REFUSED | null {
     const i = items.find((x) => x.reviewId === reviewId);
     if (!i || i.removed) throw new Error(`no review ${reviewId} to answer`);
     if (field("review_session_id") !== session)
@@ -264,13 +300,19 @@ function answerReview(reviewId: number, field: (key: string) => unknown): null {
     const when = together ? "at once" : "later";
     const due = i.next !== null && i.next <= Date.now();
 
-    if (!correct) {
+    if (correct && i.movedInWrapup) {
+        if (wrapupMove.pass === "refused") return REFUSED;
+        if (wrapupMove.pass === "counted")
+            count(i, i.misses ? "pass" : "correct");
+    } else if (!correct) {
         if (!due) throw new Error(`${reviewId} isn't due`);
         if (together && miscount !== "miss at once") return null;
         if (!i.misses) i.streak = Math.max(i.streak - 1, 0);
         i.misses = (i.misses ?? 0) + 1;
         if (miscount === "a miss raises the stage") i.streak = 1;
         if (miscount === "a miss in history") fileAnswer(i, false);
+        if (miscount === "a miss counts") i.studied++;
+        if (miscount === "a miss pending twice") i.misses++;
     } else if (due) {
         count(i, i.misses ? "pass" : "correct");
     } else {
@@ -297,6 +339,10 @@ function change(field: (key: string) => unknown): unknown {
     });
     if (!target) throw new Error(`no review to ${String(action)}`);
     if (action === "set_streak") {
+        if (target.misses) {
+            target.movedInWrapup = true;
+            if (wrapupMove.clearsMisses) target.misses = 0;
+        }
         const stage = Number(field("new_streak"));
         const raised = stage > target.streak;
         const at = Date.now() + (days[stage] ?? 0) * DAY;
@@ -311,6 +357,7 @@ function change(field: (key: string) => unknown): unknown {
         if (miscount === "a move changes accuracy") target.accuracy = 0;
     } else {
         target.removed = action === "remove";
+        target.movedInWrapup = false;
         target.streak = 0;
         target.next = action === "remove" ? null : Date.now();
         target.started = new Date().toISOString();
@@ -345,6 +392,8 @@ const fakeFetch = vi.fn((url: URL, init: RequestInit): Promise<Response> => {
     if (faulty === "limit")
         return Promise.resolve(new Response(null, { status: 429 }));
     const reply = answer(path, field);
+    if (reply === REFUSED)
+        return Promise.resolve(new Response(null, { status: 422 }));
     if (faulty === "stall")
         return Promise.reject(new DOMException("too slow", "TimeoutError"));
     return faulty === "lose"
@@ -416,6 +465,11 @@ beforeEach(() => {
     unanswered = new Set();
     atOnce = [];
     miscount = null;
+    wrapupMove = {
+        clearsMisses: false,
+        pass: "counted",
+        list: "pending_wrapup",
+    };
     survives = {};
     duringWait = () => undefined;
     fakeFetch.mockClear();
@@ -507,14 +561,14 @@ describe("the write run's guard", () => {
         expect(fakeFetch).toHaveBeenCalledTimes(1);
     });
 
-    it("lets /user/due through, and two review sessions", async () => {
+    it("lets /user/due through, and six review sessions", async () => {
         await permission();
         send("GET", `${API}/user/due`);
-        for (let i = 0; i < 2; i++) send("GET", SESSION);
+        for (let i = 0; i < 6; i++) send("GET", SESSION);
         await idle();
-        expect(fakeFetch).toHaveBeenCalledTimes(3);
-        expect(() => send("GET", SESSION)).toThrow("2 review sessions");
-        expect(fakeFetch).toHaveBeenCalledTimes(3);
+        expect(fakeFetch).toHaveBeenCalledTimes(7);
+        expect(() => send("GET", SESSION)).toThrow("6 review sessions");
+        expect(fakeFetch).toHaveBeenCalledTimes(7);
     });
 
     /** A permission that was told of session 7. */
@@ -587,14 +641,14 @@ describe("the write run's guard", () => {
         expect(fakeFetch).toHaveBeenCalledTimes(1);
     });
 
-    it("lets twelve answers through, and no more", async () => {
+    it("lets twenty-four answers through, and no more", async () => {
         await inSession();
-        for (let i = 0; i < 12; i++) post(answerUrl(22), passBody());
+        for (let i = 0; i < 24; i++) post(answerUrl(22), passBody());
         expect(() => post(answerUrl(22), passBody())).toThrow(
-            "12 answers were sent",
+            "24 answers were sent",
         );
         await idle();
-        expect(fakeFetch).toHaveBeenCalledTimes(12);
+        expect(fakeFetch).toHaveBeenCalledTimes(24);
     });
 
     it.each([
@@ -788,6 +842,9 @@ async function everything(run: Run): Promise<void> {
     await stages(run);
     expect(await answerCorrectly(run)).toBeNull();
     expect(await answerAfterMisses(run)).toBeNull();
+    expect(await answerAfterStageChange(run)).toBeNull();
+    expect(await passMovedInSession(run)).toBeNull();
+    expect(await passMovedInNewSession(run)).toBeNull();
 }
 
 const GIVEN = [...WHITELIST];
@@ -827,8 +884,8 @@ describe.each<[string, () => void]>([
             await restore(run);
 
             expectAsBefore();
-            expect(sessions()).toHaveLength(2);
-            expect(answers()).toHaveLength(12);
+            expect(sessions()).toHaveLength(6);
+            expect(answers()).toHaveLength(24);
             // The first word's copies; the second's go after the reply.
             expect(atOnce).toEqual(["right 22", "wrong 22", "right 22"]);
             const each = (action: string) =>
@@ -856,6 +913,36 @@ describe.each<[string, () => void]>([
                 "right 22",
                 "right 22",
                 "right 33",
+                "right 33",
+                ...each("remove"),
+
+                // The stage changed in an open session.
+                ...each("add"),
+                ...moves(4),
+                ...moves(4),
+                "right 22",
+                "wrong 33",
+                "right 33",
+                ...each("remove"),
+
+                // Moved in the wrap-up, passed in the same session.
+                ...each("add"),
+                ...moves(4),
+                "wrong 22",
+                "wrong 33",
+                ...moves(3),
+                "right 22",
+                "right 33",
+                ...each("remove"),
+
+                // The same, passed in a new session.
+                ...each("add"),
+                ...moves(4),
+                "wrong 22",
+                "wrong 33",
+                "wrong 33",
+                ...moves(3),
+                "right 22",
                 "right 33",
                 ...each("remove"),
             ]);
@@ -1065,8 +1152,12 @@ describe.each<[string, () => void]>([
 
 describe("the write run's answers", () => {
     const scenarios = [
-        ["correct", answerCorrectly],
-        ["after misses", answerAfterMisses],
+        ["correct", answerCorrectly, 0],
+        ["after misses", answerAfterMisses, 0],
+        // These put both words at stage 5 before the session.
+        ["after a stage change", answerAfterStageChange, 4],
+        ["moved in wrap-up", passMovedInSession, 4],
+        ["moved, new session", passMovedInNewSession, 4],
     ] as const;
     it("sends what Bunpro's page does", async () => {
         const run = await prepare();
@@ -1174,7 +1265,7 @@ describe("the write run's answers", () => {
 
     it.each(scenarios)(
         "removes the words if blocked after adding (%s)",
-        async (_, scenario) => {
+        async (_, scenario, moves) => {
             const run = await prepare();
             fault = (c) => {
                 if (c.action === "add" && !items.some((i) => i.id === UNLISTED))
@@ -1187,6 +1278,7 @@ describe("the write run's answers", () => {
             expect(writes().map((c) => c.action)).toEqual([
                 "add",
                 "add",
+                ...Array<string>(moves).fill("set_streak"),
                 "remove",
                 "remove",
             ]);
@@ -1235,6 +1327,284 @@ describe("the write run's answers", () => {
             await expect(restore(run)).rejects.toThrow(report);
         },
     );
+});
+
+describe("the write run's stage changes in a session", () => {
+    const moving = [
+        ["in the same session", passMovedInSession],
+        ["in a new session", passMovedInNewSession],
+    ] as const;
+    const lines = () => printed().split("\n");
+    const expectRemoved = () => {
+        for (const word of [first(), second()])
+            expect(word).toMatchObject({ removed: true, studied: 0 });
+    };
+    const state = (
+        stage: number,
+        due: "due" | "not due",
+        pending: number,
+        studied: number,
+        accuracy: number,
+    ) =>
+        `stage ${stage}, ${due}, pendingMisses ${pending}, timesStudied ${studied}, accuracy ${accuracy}`;
+
+    it("prints the stages Bunpro counts from", async () => {
+        expect(await answerAfterStageChange(await prepare())).toBeNull();
+        expect(lines()).toEqual(
+            expect.arrayContaining([
+                `first word, correct answer (expected stage 8 if counted from the set stage, 6 if from the session's): ${state(8, "not due", 0, 1, 100)}`,
+                `second word, miss: ${state(6, "due", 1, 0, 100)}`,
+                `second word, pass: ${state(6, "not due", 0, 1, 0)}`,
+            ]),
+        );
+        expectRemoved();
+    });
+
+    it.each(moving)(
+        "prints a counted pass and where the words are (%s)",
+        async (where, scenario) => {
+            // The new session's scenario misses the second word twice.
+            const misses = where === "in a new session" ? 2 : 1;
+            expect(await scenario(await prepare())).toBeNull();
+            expect(lines()).toEqual(
+                expect.arrayContaining([
+                    `first word, miss: ${state(4, "due", 1, 0, 100)}`,
+                    `first word, raised to 8: ${state(8, "not due", 1, 0, 100)}`,
+                    `second word, set to 8, then 7: ${state(7, "due", misses, 0, 100)}`,
+                    `first word, after the pass: ${state(8, "not due", 0, 1, 0)}`,
+                    "first word, new history entries: not correct",
+                    "second word, new history entries: not correct",
+                ]),
+            );
+            const inNew = [
+                "first word, in the new session: pending_wrapup",
+                "second word, in the new session: pending_wrapup",
+                "new session: total_pending_attempt_count 0, total_pending_wrapup_count 2",
+            ];
+            if (where === "in a new session")
+                expect(lines()).toEqual(expect.arrayContaining(inNew));
+            else expect(printed()).not.toContain("new session");
+            expectRemoved();
+        },
+    );
+
+    it.each(moving)(
+        "prints a pass after the misses were cleared (%s)",
+        async (_, scenario) => {
+            wrapupMove.clearsMisses = true;
+            expect(await scenario(await prepare())).toBeNull();
+            expect(lines()).toEqual(
+                expect.arrayContaining([
+                    `first word, raised to 8: ${state(8, "not due", 0, 0, 100)}`,
+                    "first word, new history entries: correct",
+                ]),
+            );
+            expectRemoved();
+        },
+    );
+
+    it.each(moving)(
+        "goes on after a refused pass (%s)",
+        async (where, scenario) => {
+            const misses = where === "in a new session" ? 2 : 1;
+            wrapupMove.pass = "refused";
+            expect(await scenario(await prepare())).toBeNull();
+            expect(lines()).toEqual(
+                expect.arrayContaining([
+                    "first word, pass: refused with 422",
+                    "second word, pass: refused with 422",
+                    `second word, after the pass: ${state(7, "due", misses, 0, 100)}`,
+                    "second word, new history entries: none",
+                ]),
+            );
+            expect(printed()).not.toContain("not counted");
+            expectRemoved();
+        },
+    );
+
+    it.each(moving)(
+        "says that an accepted pass wasn't counted (%s)",
+        async (_, scenario) => {
+            wrapupMove.pass = "not counted";
+            expect(await scenario(await prepare())).toBeNull();
+            expect(lines()).toEqual(
+                expect.arrayContaining([
+                    "first word, pass: accepted, but not counted",
+                    "second word, pass: accepted, but not counted",
+                    "first word, new history entries: none",
+                ]),
+            );
+            expectRemoved();
+        },
+    );
+
+    it.each([
+        [
+            "pending_attempt",
+            "pending_attempt",
+            "total_pending_attempt_count 2, total_pending_wrapup_count 0",
+        ],
+        [
+            "neither",
+            "neither list",
+            "total_pending_attempt_count 0, total_pending_wrapup_count 0",
+        ],
+    ] as const)(
+        "prints moved words in %s in a new session",
+        async (list, shown, totals) => {
+            wrapupMove.list = list;
+            expect(await passMovedInNewSession(await prepare())).toBeNull();
+            expect(lines()).toEqual(
+                expect.arrayContaining([
+                    `first word, in the new session: ${shown}`,
+                    `second word, in the new session: ${shown}`,
+                    `new session: ${totals}`,
+                ]),
+            );
+            expect(answers()).toHaveLength(5);
+        },
+    );
+
+    it("prints why a new session is blocked, and ends normally", async () => {
+        const run = await prepare();
+        fault = (c) => {
+            if (c.action === "set_streak" && answers().length > 0)
+                if (!items.some((i) => i.id === UNLISTED)) items.push(other());
+            return null;
+        };
+        expect(await passMovedInNewSession(run)).toBeNull();
+        expect(lines()).toContain(
+            "new session: blocked, 1 due vocab reviews aren't whitelisted",
+        );
+        expect(sessions()).toHaveLength(1);
+        expect(answers()).toHaveLength(3);
+        expectRemoved();
+    });
+
+    it("sends nothing to a new session with another item", async () => {
+        const run = await prepare();
+        fault = (c) => {
+            if (c.path === "/reviews/quiz_index" && sessions().length === 2)
+                items.push(other());
+            return null;
+        };
+        await expect(passMovedInNewSession(run)).rejects.toMatchObject({
+            actual: ["1 entries aren't the expected items"],
+        });
+        // The misses of the first session.
+        expect(answers()).toHaveLength(3);
+    });
+
+    it.each([
+        ["a second count", "an answer counted as two"],
+        ["a second history entry", "an answer twice in history"],
+        ["a miss in history", "a miss in history"],
+        ["a miss that counts", "a miss counts"],
+        ["a miss pending twice", "a miss pending twice"],
+        ["a lowered word not due", "a lowering isn't due"],
+    ] as const)(
+        "fails on %s after a stage change in the session",
+        async (_, wrong) => {
+            const run = await prepare();
+            miscount = wrong;
+            await expect(answerAfterStageChange(run)).rejects.toThrow(
+                "expected",
+            );
+        },
+    );
+
+    it.each(
+        moving.flatMap(([where, scenario]) =>
+            (
+                [
+                    "a miss counts",
+                    "a miss pending twice",
+                    "a lowering isn't due",
+                ] as const
+            ).map((wrong) => [wrong, where, scenario] as const),
+        ),
+    )("fails on %s before a pass %s", async (wrong, _, scenario) => {
+        const run = await prepare();
+        miscount = wrong;
+        await expect(scenario(run)).rejects.toThrow("expected");
+    });
+
+    it.each(moving)(
+        "stops at a pass with no reply (%s)",
+        async (_, scenario) => {
+            for (const how of ["lose", "stall"] as const) {
+                const run = await prepare();
+                const faulty = once((c) => c.action === "right 22", "lose");
+                fault = (c) => (faulty(c) ? how : null);
+                await expect(scenario(run)).rejects.toThrow(
+                    how === "lose" ? "Can't reach" : "timed out",
+                );
+                await restore(run);
+                expectRemoved();
+            }
+        },
+    );
+
+    it.each(moving)(
+        "stops at a pass the guard refuses (%s)",
+        async (_, scenario) => {
+            const run = await prepare();
+            const refusal = run.guard.refusal;
+            vi.spyOn(run.guard, "refusal").mockImplementation(
+                (method, url, body) =>
+                    body?.includes('"correct":true')
+                        ? "no more answers"
+                        : refusal(method, url, body),
+            );
+            await expect(scenario(run)).rejects.toThrow("no more answers");
+            await restore(run);
+            expectRemoved();
+        },
+    );
+
+    it.each([
+        [
+            "a stage before the session fails",
+            answerAfterStageChange,
+            once((c) => c.action === "set_streak", "fail"),
+        ],
+        [
+            "a stage change in the session fails",
+            answerAfterStageChange,
+            once(
+                (c) => c.action === "set_streak" && sessions().length > 0,
+                "fail",
+            ),
+        ],
+        [
+            "a stage change in the wrap-up fails",
+            passMovedInSession,
+            once(
+                (c) => c.action === "set_streak" && answers().length > 0,
+                "fail",
+            ),
+        ],
+        [
+            "a miss fails",
+            passMovedInSession,
+            once((c) => c.action === "wrong 33", "fail"),
+        ],
+        [
+            "the new session fails",
+            passMovedInNewSession,
+            once(
+                (c) =>
+                    c.path === "/reviews/quiz_index" && sessions().length === 2,
+                "fail",
+            ),
+        ],
+    ])("restores the items when %s", async (_, scenario, faulty) => {
+        const run = await prepare();
+        fault = faulty;
+        await expect(scenario(run)).rejects.toThrow("responded 500");
+        await restore(run);
+        expectRemoved();
+    });
 });
 
 describe("the write run's preconditions and dates", () => {

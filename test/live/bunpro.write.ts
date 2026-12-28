@@ -9,7 +9,10 @@ import { afterAll, beforeAll, it } from "vitest";
 import { readToken } from "./gm";
 import {
     answerAfterMisses,
+    answerAfterStageChange,
     answerCorrectly,
+    passMovedInNewSession,
+    passMovedInSession,
     prepare,
     restore,
     type Run,
@@ -47,5 +50,20 @@ it("counts a correct answer sent twice once, and keeps it", async (ctx) => {
 
 it("counts misses and their wrap-up, sent twice", async (ctx) => {
     const reason = await answerAfterMisses(run());
+    if (reason !== null) ctx.skip(reason);
+});
+
+it("keeps counting an answer after the item's stage changed in an open session", async (ctx) => {
+    const reason = await answerAfterStageChange(run());
+    if (reason !== null) ctx.skip(reason);
+});
+
+it("shows an item in wrap-up whose stage is changed, passed in the same session", async (ctx) => {
+    const reason = await passMovedInSession(run());
+    if (reason !== null) ctx.skip(reason);
+});
+
+it("shows an item in wrap-up whose stage is changed, in a new session", async (ctx) => {
+    const reason = await passMovedInNewSession(run());
     if (reason !== null) ctx.skip(reason);
 });

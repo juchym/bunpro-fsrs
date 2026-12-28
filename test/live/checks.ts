@@ -5,7 +5,7 @@
  */
 import { ReviewRecord } from "@/bunpro/items";
 
-import { WHITELIST, whitelisted } from "./whitelist";
+import { WHITELIST, type Whitelisted, whitelisted } from "./whitelist";
 
 interface Kind {
     name: string;
@@ -131,11 +131,39 @@ export const totalDueVocab = (reply: unknown): unknown =>
 export const sessionId = (reply: unknown): number =>
     Number(at(reply, "review_session_id"));
 
+const SESSION_LISTS = ["pending_attempt", "pending_wrapup"];
+
+const listEntries = (reply: unknown, list: string): unknown[] => {
+    const entries = at(reply, list);
+    return Array.isArray(entries) ? entries : [];
+};
+
+/** The whitelisted item an entry of a session's list is for, if it is one's. */
+function entryItem(record: ReturnType<typeof ReviewRecord.safeParse>) {
+    return record.success
+        ? whitelisted(
+              record.data.attributes.reviewable_type,
+              record.data.attributes.reviewable_id,
+          )
+        : undefined;
+}
+
+const readEntry = (entry: unknown) => ReviewRecord.safeParse(at(entry, "data"));
+
+/** The session's lists that hold the item. */
+export const listsHolding = (reply: unknown, item: Whitelisted): string[] =>
+    SESSION_LISTS.filter((list) =>
+        listEntries(reply, list).some(
+            (entry) => entryItem(readEntry(entry)) === item,
+        ),
+    );
+
 /**
- * `GET /reviews/quiz_index?only_review=Vocab` while the whitelisted items are
- * due. Other items are only counted: they may be any of the account's.
+ * `GET /reviews/quiz_index?only_review=Vocab`: its shape, and no items but the
+ * whitelisted, which may be missing. Other items are only counted: they may be
+ * any of the account's.
  */
-export function sessionProblems(reply: unknown): string[] {
+export function strangerProblems(reply: unknown): string[] {
     const problems = check(reply, {
         review_session_id: number,
         pending_attempt: array,
@@ -143,31 +171,27 @@ export function sessionProblems(reply: unknown): string[] {
         total_pending_attempt_count: number,
         total_pending_wrapup_count: number,
     });
-    const items = ["pending_attempt", "pending_wrapup"]
-        .flatMap((path): unknown[] => {
-            const list = at(reply, path);
-            return Array.isArray(list) ? list : [];
-        })
-        .map((entry, i) => {
-            const record = ReviewRecord.safeParse(at(entry, "data"));
+    const items = SESSION_LISTS.flatMap((list) => listEntries(reply, list)).map(
+        (entry, i) => {
+            const record = readEntry(entry);
             if (!record.success)
                 problems.push(`entry ${i}: not a review record`);
-            return record.success
-                ? whitelisted(
-                      record.data.attributes.reviewable_type,
-                      record.data.attributes.reviewable_id,
-                  )
-                : undefined;
-        });
+            return entryItem(record);
+        },
+    );
     const others = items.filter((item) => !item).length;
     if (others > 0)
         problems.push(`${others} entries aren't the expected items`);
-    for (const item of WHITELIST) {
-        if (!items.includes(item))
-            problems.push(`${item.title} isn't in either list`);
-    }
     return problems;
 }
+
+/** A session's start while the whitelisted items are due: it holds them all. */
+export const sessionProblems = (reply: unknown): string[] => [
+    ...strangerProblems(reply),
+    ...WHITELIST.filter((item) => listsHolding(reply, item).length === 0).map(
+        (item) => `${item.title} isn't in either list`,
+    ),
+];
 
 /** `POST /reviews/hydrate_reviewables`, for items that are in reviews. */
 export const recordProblems = (reply: unknown): string[] =>

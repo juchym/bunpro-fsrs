@@ -36,9 +36,9 @@ export default defineConfig({
         bail: 1,
         // A timed out scenario would go on writing while the restore runs, so
         // these outlast every request at its worst. With two items the longest
-        // scenario makes 36 (4 more per further item), the restore 6 (3 per
+        // scenario makes 44 (4 more per further item), the restore 6 (3 per
         // item): room for five.
-        testTimeout: 50 * REQUEST_MS,
+        testTimeout: 60 * REQUEST_MS,
         hookTimeout: 15 * REQUEST_MS,
     },
 });
