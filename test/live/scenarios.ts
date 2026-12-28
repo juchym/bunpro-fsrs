@@ -434,8 +434,8 @@ export async function answerCorrectly(run: Run): Promise<string | null> {
 
 /**
  * Misses and then a pass, each sent twice: the first word's copies at the same
- * moment, the second's after the reply. Only a miss copied after the reply
- * counts again.
+ * moment, the second's after the reply. A miss copied after the reply counts
+ * again; one copied at the same moment may or may not.
  */
 export async function answerAfterMisses(run: Run): Promise<string | null> {
     const from = thisHour();
@@ -443,7 +443,11 @@ export async function answerAfterMisses(run: Run): Promise<string | null> {
         const [one, two] = run.targets;
         const before = await historyFrom(run, from);
         await twice(() => send(one, false));
-        await missed(one, 1);
+        const { review } = await read(one.item);
+        observe(FIRST_WORD, "miss sent twice at once", review);
+        // Bunpro counted 1 on 2026-12-23 and 12-26, 2 on 12-29.
+        expect([1, 2]).toContain(review.pendingMisses);
+        await missed(one, review.pendingMisses);
         await send(two, false);
         await missed(two, 1);
         await send(two, false);

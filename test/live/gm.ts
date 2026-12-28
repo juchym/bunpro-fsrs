@@ -2,7 +2,8 @@
  * Tampermonkey's API (`$`) for `pnpm test:bunpro`: storage in memory, and
  * requests to the real Bunpro, limited to the ones that only read. The write
  * run (`pnpm test:bunpro:write`) may allow more: see guard.ts. It also paces
- * its requests and waits out Bunpro's rate limit.
+ * its requests, waits out Bunpro's rate limit and sends a read again that a
+ * 502, 503 or 504 answered.
  */
 import { setTimeout } from "node:timers/promises";
 
@@ -15,6 +16,9 @@ const BASE = "/api/frontend";
 const PACE_MS = 1000;
 /** After a 429, 30 to 60 s have been enough; no Retry-After was seen. */
 const LIMIT_WAIT_MS = 60_000;
+/** Bunpro or its gateway is briefly unavailable. */
+const UNAVAILABLE = new Set([502, 503, 504]);
+const UNAVAILABLE_WAIT_MS = 10_000;
 const RETRIES = 3;
 
 /**
@@ -92,6 +96,8 @@ interface Allowed {
     req: Request;
     url: URL;
     route: string;
+    /** The read-only run may send it too: it changes nothing. */
+    read: boolean;
 }
 
 let writes: WriteGuard | null = null;
@@ -120,31 +126,31 @@ function allow(
     method: string,
     raw: string,
     body: string | undefined,
-): { url: URL; route: string } {
+): Omit<Allowed, "req"> {
     // Checked and sent in its normalised form, with any ".." resolved.
     const url = new URL(raw);
     const path = url.pathname.slice(BASE.length);
-    const reads =
+    const read =
         url.origin === ORIGIN &&
         url.pathname.startsWith(`${BASE}/`) &&
         // A server may read an encoded slash as another path.
         !/%2f|%5c/i.test(path) &&
-        ALLOWED.get(method)?.test(path);
-    if (!reads) {
+        ALLOWED.get(method)?.test(path) === true;
+    if (!read) {
         const refused = `Not allowed: ${method} ${url.origin}${url.pathname}`;
         if (!writes) throw new Error(refused);
         const reason = writes.refusal(method, raw, body);
         if (reason !== null) throw new Error(`${refused} (${reason})`);
     }
-    return { url, route: `${method} ${path}` };
+    return { url, route: `${method} ${path}`, read };
 }
 
 export function GM_xmlhttpRequest(req: Request): void {
-    const { url, route } = allow(req.method, req.url, req.data);
+    const { url, route, read } = allow(req.method, req.url, req.data);
     // An account API token gets a 401 without this (checked 2026-12-25); the
     // token in the browser's cookie, which the script uses, needs none.
     url.searchParams.set("dangerously_authenticate_using_api_token", "true");
-    const allowed = { req, url, route };
+    const allowed = { req, url, route, read };
     // The read-only run makes few requests: sent as they come.
     if (!writes) void exchange(allowed).then(({ deliver }) => deliver());
     else if (group) group.push(allowed);
@@ -169,7 +175,7 @@ export function together<T>(make: () => T): T {
 /** When everything queued so far has had its reply. */
 export const idle = (): Promise<void> => lastSlot ?? Promise.resolve();
 
-/** One slot after another, so nothing is sent while one waits out a 429. */
+/** One slot after another, so nothing is sent while one waits. */
 function enqueue(batch: Allowed[]): void {
     const before = lastSlot;
     const slot: Promise<void> = (
@@ -186,28 +192,46 @@ async function sendSlot(batch: Allowed[]): Promise<void> {
     for (let retries = 0; ; retries++) {
         freeAt = Date.now() + batch.length * PACE_MS;
         const replies = await Promise.all(batch.map(exchange));
-        // Copies aren't sent again: a minute apart, they'd count differently.
-        const limited = replies.some((reply) => reply.limited);
-        if (!limited || batch.length > 1 || retries === RETRIES) {
+        // Copies aren't sent again: seconds apart, they'd count differently.
+        const again = replies.find((reply) => reply.again)?.again;
+        if (!again || batch.length > 1 || retries === RETRIES) {
             for (const { deliver } of replies) deliver();
             return;
         }
         // It says why the run stands still.
         console.log(
-            `429, too many requests: ${batch[0]?.route} again in ${LIMIT_WAIT_MS / 1000} s`,
+            `${again.why}: ${batch[0]?.route} again in ${again.wait / 1000} s`,
         );
-        await setTimeout(LIMIT_WAIT_MS);
+        await setTimeout(again.wait);
     }
+}
+
+/** Why a request is to be sent again, and after how long. */
+interface Again {
+    why: string;
+    wait: number;
+}
+
+/**
+ * A 429 refuses a request unhandled. After the others a write may have been
+ * applied, so only a read is sent again.
+ */
+function sendAgain(status: number, read: boolean): Again | null {
+    if (status === 429)
+        return { why: "429, too many requests", wait: LIMIT_WAIT_MS };
+    return read && UNAVAILABLE.has(status)
+        ? { why: `${status}, Bunpro unavailable`, wait: UNAVAILABLE_WAIT_MS }
+        : null;
 }
 
 /** How a request went; `deliver` tells whoever made it. */
 interface Outcome {
-    limited: boolean;
+    again: Again | null;
     deliver: () => void;
 }
 
 /** Sends a request, once. */
-async function exchange({ req, url, route }: Allowed): Promise<Outcome> {
+async function exchange({ req, url, route, read }: Allowed): Promise<Outcome> {
     let res: Response;
     let text: string;
     try {
@@ -224,7 +248,7 @@ async function exchange({ req, url, route }: Allowed): Promise<Outcome> {
         const timedOut =
             error instanceof Error && error.name === "TimeoutError";
         return {
-            limited: false,
+            again: null,
             deliver: timedOut ? req.ontimeout : req.onerror,
         };
     }
@@ -238,7 +262,10 @@ async function exchange({ req, url, route }: Allowed): Promise<Outcome> {
             .map(([name, value]) => `${name}: ${value}\r\n`)
             .join(""),
     };
-    return { limited: res.status === 429, deliver: () => req.onload(reply) };
+    return {
+        again: sendAgain(res.status, read),
+        deliver: () => req.onload(reply),
+    };
 }
 
 /** Null if it isn't JSON, as Tampermonkey gives it; a parse error would quote it. */

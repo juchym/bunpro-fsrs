@@ -82,10 +82,13 @@ interface Call {
 }
 
 /**
- * "fail": a 500, "limit": a 429, both with nothing done. "lose": done, but no
- * reply arrives; "stall": done, but the reply takes too long.
+ * "fail": a 500, "limit": a 429, a number: that status, all with nothing done.
+ * "lose": done, but no reply arrives; "stall": done, but the reply takes too
+ * long.
  */
-type Fault = (call: Call) => "fail" | "limit" | "lose" | "stall" | null;
+type Fault = (
+    call: Call,
+) => "fail" | "limit" | "lose" | "stall" | 502 | 503 | 504 | null;
 
 let items: Item[];
 /** How many days ahead the fake dates a raise to each stage. */
@@ -105,9 +108,11 @@ let history: {
 let unanswered: Set<string>;
 /** The answers that arrived while the same one was unanswered. */
 let atOnce: string[];
+/** The misses two sent at once count: Bunpro has shown 1 and 2. */
+let missesAtOnce: number;
 /** What the fake does wrong: a way Bunpro could differ from what's expected. */
 let miscount:
-    | `${"correct" | "pass" | "miss"} ${"at once" | "later"}`
+    | `${"correct" | "pass"} ${"at once" | "later"}`
     | "history"
     | "a miss in history"
     | "a miss raises the stage"
@@ -306,7 +311,10 @@ function answerReview(
             count(i, i.misses ? "pass" : "correct");
     } else if (!correct) {
         if (!due) throw new Error(`${reviewId} isn't due`);
-        if (together && miscount !== "miss at once") return null;
+        if (together) {
+            i.misses = (i.misses ?? 0) + missesAtOnce - 1;
+            return null;
+        }
         if (!i.misses) i.streak = Math.max(i.streak - 1, 0);
         i.misses = (i.misses ?? 0) + 1;
         if (miscount === "a miss raises the stage") i.streak = 1;
@@ -391,6 +399,8 @@ const fakeFetch = vi.fn((url: URL, init: RequestInit): Promise<Response> => {
         return Promise.resolve(new Response(null, { status: 500 }));
     if (faulty === "limit")
         return Promise.resolve(new Response(null, { status: 429 }));
+    if (typeof faulty === "number")
+        return Promise.resolve(new Response(null, { status: faulty }));
     const reply = answer(path, field);
     if (reply === REFUSED)
         return Promise.resolve(new Response(null, { status: 422 }));
@@ -408,7 +418,7 @@ const sessions = () => calls.filter((c) => c.path === "/reviews/quiz_index");
 /** True the first time the call matches. */
 const once = (
     matches: (call: Call) => boolean,
-    how: "fail" | "limit" | "lose",
+    how: NonNullable<ReturnType<Fault>>,
 ) => {
     let used = false;
     return (call: Call) => {
@@ -464,6 +474,7 @@ beforeEach(() => {
     history = [];
     unanswered = new Set();
     atOnce = [];
+    missesAtOnce = 1;
     miscount = null;
     wrapupMove = {
         clearsMisses: false,
@@ -1011,10 +1022,10 @@ describe.each<[string, () => void]>([
             expectAsBefore();
         });
 
-        const limited = () =>
+        const resends = () =>
             printed()
                 .split("\n")
-                .filter((line) => line.startsWith("429"));
+                .filter((line) => line.includes(" again in "));
 
         it.each([
             ["a read", (c: Call) => c.path === "/user/due", "GET /user/due"],
@@ -1041,7 +1052,7 @@ describe.each<[string, () => void]>([
                 ...refused,
                 at: (refused?.at ?? 0) + 60_000,
             });
-            expect(limited()).toEqual([
+            expect(resends()).toEqual([
                 `429, too many requests: ${route} again in 60 s`,
             ]);
         });
@@ -1057,11 +1068,51 @@ describe.each<[string, () => void]>([
                     "responded 429",
                 );
                 expect(answers()).toHaveLength(2);
-                expect(limited()).toEqual([]);
+                expect(resends()).toEqual([]);
                 await restore(run);
                 expectAsBefore();
             },
         );
+
+        it.each([502, 503, 504] as const)(
+            "waits out a %i on a read",
+            async (status) => {
+                const run = await prepare();
+                const matches = (c: Call) =>
+                    c.path === "/user_stats/review_queue";
+                fault = once(matches, status);
+                await everything(run);
+                await restore(run);
+
+                expectAsBefore();
+                const at = calls.findIndex(matches);
+                const [refused, again] = calls.slice(at, at + 2);
+                expect(again).toEqual({
+                    ...refused,
+                    at: (refused?.at ?? 0) + 10_000,
+                });
+                expect(resends()).toEqual([
+                    `${status}, Bunpro unavailable: GET /user_stats/review_queue again in 10 s`,
+                ]);
+            },
+        );
+
+        it.each([
+            ["a PATCH", (c: Call) => c.action === "set_streak"],
+            ["an answer", (c: Call) => c.action === "right 33"],
+            [
+                "a session's opening",
+                (c: Call) => c.path === "/reviews/quiz_index",
+            ],
+        ])("doesn't send %s again after a 503", async (_, matches) => {
+            const run = await prepare();
+            fault = once(matches, 503);
+            await expect(answerCorrectly(run)).rejects.toThrow("responded 503");
+            expect(calls.filter(matches)).toHaveLength(1);
+            expect(resends()).toEqual([]);
+            await restore(run);
+            expectAsBefore();
+        });
 
         it("restores after a 429 that lasts into the restore", async () => {
             const run = await prepare();
@@ -1076,7 +1127,7 @@ describe.each<[string, () => void]>([
             await restore(run);
 
             expect(left).toBeLessThanOrEqual(0);
-            expect(limited()).toHaveLength(8);
+            expect(resends()).toHaveLength(8);
             expect(answers()).toEqual([]);
             expectAsBefore();
         });
@@ -1100,6 +1151,14 @@ describe.each<[string, () => void]>([
             Object.assign(first(), inReviews);
             await restore(run);
             expect(writes()).toEqual([]);
+        });
+
+        it("waits out a 503 on its first read", async () => {
+            const run = await changed();
+            Object.assign(first(), inReviews);
+            fault = once((c) => c.path === "/reviews/hydrate_reviewables", 503);
+            await restore(run);
+            expectAsBefore();
         });
 
         it("removes words left in reviews", async () => {
@@ -1176,7 +1235,6 @@ describe("the write run's answers", () => {
         ["a correct answer twice, later", "correct later", answerCorrectly],
         ["a pass twice at once", "pass at once", answerAfterMisses],
         ["a pass twice, later", "pass later", answerAfterMisses],
-        ["a miss twice at once", "miss at once", answerAfterMisses],
         ["a second history entry", "history", answerCorrectly],
         ["a second entry for a pass", "history", answerAfterMisses],
         ["a miss in history", "a miss in history", answerAfterMisses],
@@ -1220,6 +1278,27 @@ describe("the write run's answers", () => {
         miscount = wrong;
         await expect(scenario(run)).rejects.toThrow("expected");
     });
+
+    it.each([1, 2])(
+        "takes %i pending misses from a miss sent twice at once",
+        async (count) => {
+            const run = await prepare();
+            missesAtOnce = count;
+            expect(await answerAfterMisses(run)).toBeNull();
+            expect(printed()).toContain(
+                `first word, miss sent twice at once: stage 0, due, pendingMisses ${count}, timesStudied 0, accuracy 100`,
+            );
+        },
+    );
+
+    it.each([0, 3])(
+        "fails on %i pending misses from a miss sent twice at once",
+        async (count) => {
+            const run = await prepare();
+            missesAtOnce = count;
+            await expect(answerAfterMisses(run)).rejects.toThrow("expected");
+        },
+    );
 
     it("passes nothing once a miss is in the history", async () => {
         const run = await prepare();
@@ -1732,6 +1811,16 @@ describe("the write run's pace", () => {
             "responded 429",
         );
         expect(gaps(calls)).toEqual([60_000, 60_000, 60_000]);
+        expect(log).toHaveBeenCalledTimes(3);
+    });
+
+    it("passes a 503 on after three retries", async () => {
+        allowWrites();
+        fault = () => 503;
+        await expect(bunproRequest("GET", "/user")).rejects.toThrow(
+            "responded 503",
+        );
+        expect(gaps(calls)).toEqual([10_000, 10_000, 10_000]);
         expect(log).toHaveBeenCalledTimes(3);
     });
 
