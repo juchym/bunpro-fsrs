@@ -270,20 +270,28 @@ export function unlinkedEntry(deckId: number, dropped: number): string {
     return `Unlinked from Anki deck did:${deckId}. Its stubs stay in Anki.${waited}`;
 }
 
-/** The ways of recovering answers given elsewhere, as Settings names them. */
-const LABELS: Record<keyof Experiments, string> = {
-    wrapups:
-        "Recover answers from unfinished wrap-ups (exact times of misses are lost)",
-    lastSession:
-        "Recover answers from the last session (exact times and repeated misses are lost)",
-    last24h:
-        "Recover answers from the last 24 hours (exact times and repeated misses are lost)",
-    older: "Recover answers older than 24 hours (exact times, number and order are lost)",
+/** The ways of recovering answers given elsewhere: which, and what each loses. */
+const SWITCHES: Record<keyof Experiments, readonly [string, string]> = {
+    wrapups: ["from unfinished wrap-ups", "Exact times of misses are lost."],
+    lastSession: [
+        "from the last session",
+        "Exact times and repeated misses are lost.",
+    ],
+    last24h: [
+        "from the last 24 hours",
+        "Exact times and repeated misses are lost.",
+    ],
+    older: ["older than 24 hours", "Exact times, number and order are lost."],
 };
 
+/** Each switch as Settings shows it, under "Recover answers given elsewhere". */
 export const EXPERIMENTS = (
     ["wrapups", "lastSession", "last24h", "older"] as const
-).map((key) => [key, LABELS[key]] as const);
+).map((key) => {
+    const [which, loses] = SWITCHES[key];
+    const name = which.charAt(0).toUpperCase() + which.slice(1);
+    return [key, name, loses] as const;
+});
 
 /** Answers left out as the switch for their source is off. */
 function notSentEntry(
@@ -294,8 +302,7 @@ function notSentEntry(
     return entry(
         name,
         `${plural(grades.length, "answer")} not sent to Anki (${grades.map(gradeName).join(", ")})`,
-        // Without what Settings adds in brackets.
-        `"${LABELS[source].replace(/ \(.*/, "")}" is off in Experiments`,
+        `"Recover answers ${SWITCHES[source][0]}" is off in Experiments`,
     );
 }
 

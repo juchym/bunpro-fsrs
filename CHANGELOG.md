@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- _Settings_ has a new look. _General_ and _Experiments_ are in groups under headings, with
+  shorter texts; _Sync now_ is a button with an icon; _Set up again_ and _Unlink…_ are under
+  _Anki deck_; _Reset position_ is always shown, and greyed out while the status icon is in its
+  default place.
 - _Settings → General_ has a new setting: how long a review session you start waits, at most,
   while Bunpro's due items are made to match Anki's (0 to 60 seconds, 5 by default, as before).
   A change applies when you next load a Bunpro page.

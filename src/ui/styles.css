@@ -178,9 +178,13 @@ dialog[open]:has(> .tab-body) {
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    /* Room for focus outlines, which the scrolling box would clip. */
-    margin: 0 -4px;
-    padding: 0 4px;
+    /*
+       Room for focus outlines, which the scrolling box would clip, and on the
+       right for a scrollbar drawn over the content: in the dialog's padding,
+       not on the controls.
+     */
+    margin: 0 -16px 0 -4px;
+    padding: 0 16px 0 4px;
 }
 /* Each step of setting up has its own buttons: at the bottom, in view while the rest scrolls. */
 .setup,
@@ -417,30 +421,6 @@ select:focus {
     border-color: var(--accent);
     outline: none;
 }
-label.check {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    margin: 4px 16px 4px 0;
-    font-weight: 400;
-}
-label.check input {
-    width: auto;
-    accent-color: var(--accent);
-}
-/* A field within its sentence. */
-label.inline {
-    margin: 4px 0;
-    font-weight: 400;
-}
-label.inline input {
-    width: 64px;
-    padding: 2px 6px;
-}
-.sync-check button {
-    margin-left: 12px;
-    padding: 4px 12px;
-}
 
 /* The notifications log */
 /* In view while the list scrolls under it; the padding holds focus outlines. */
@@ -543,4 +523,161 @@ button.more:hover {
     background: var(--accent);
     color: var(--bg);
     font-weight: 700;
+}
+
+/* Settings' General and Experiments: a sync button, then groups under headings. */
+.sync {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.sync p {
+    margin: 0;
+}
+.sync .hint {
+    font-size: 13px;
+    line-height: 1.4;
+}
+.sync button.icon {
+    border: 1px solid var(--rim);
+    border-radius: 8px;
+    padding: 8px;
+    background: var(--bg2);
+    color: var(--fg2);
+}
+/* Disabled while it spins, but not faded. */
+.sync button.icon.running {
+    opacity: 1;
+}
+.sync button.icon.running svg {
+    animation: spin 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+    .sync button.icon.running svg {
+        animation: none;
+    }
+}
+.sync time {
+    font-variant-numeric: tabular-nums;
+}
+.group {
+    padding-top: 6px;
+}
+.group + .group {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--rim);
+}
+.group h3 {
+    font-size: 15px;
+    margin: 0 0 8px;
+}
+.group h3:has(+ .desc) {
+    margin-bottom: 2px;
+}
+.desc {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--fg3);
+}
+/* Checkbox or radio | label, its description under the label */
+.field {
+    display: grid;
+    grid-template-columns: 16px 1fr;
+    column-gap: 10px;
+    align-items: center;
+    margin-top: 8px;
+}
+.fields {
+    display: flex;
+    gap: 4px 24px;
+    flex-wrap: wrap;
+}
+.field input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    padding: 0;
+    accent-color: var(--accent);
+}
+.field label {
+    margin: 0;
+    font-weight: 400;
+}
+.group.row label,
+.group.row h3 {
+    margin: 0;
+    font-weight: 700;
+}
+.field .desc {
+    grid-column: 2;
+}
+/* Label and description | control */
+.group.row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    column-gap: 24px;
+    row-gap: 2px;
+}
+/* The control is centred beside the heading and description, so its height doesn't part them. */
+.group.row .control {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.group.row .desc {
+    grid-column: 1;
+}
+/* Too narrow for a long description beside the control: below both. */
+.general {
+    container-type: inline-size;
+}
+@container (max-width: 400px) {
+    .group.row.long {
+        row-gap: 4px;
+    }
+    .group.row.long .control {
+        grid-row: 1;
+    }
+    .group.row.long .desc {
+        grid-column: 1 / -1;
+    }
+}
+.group.row input[type="number"] {
+    width: 60px;
+    padding: 4px 8px;
+}
+.group.row button {
+    padding: 5px 12px;
+    font-size: 14px;
+}
+.deck {
+    margin: 0;
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 4px 16px;
+}
+.deck dt {
+    color: var(--fg3);
+}
+.deck dd {
+    margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.deck + .desc {
+    margin-top: 10px;
+}
+.group .buttons {
+    justify-content: flex-start;
+    margin-top: 10px;
+}
+.group .buttons button {
+    padding: 5px 12px;
+    font-size: 14px;
 }

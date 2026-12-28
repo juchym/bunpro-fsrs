@@ -188,12 +188,12 @@ nothing above Master to lower from.
   notice for each answer sent ("Again → relearning, next step 2:48 PM"), the last with
   the Bunpro item's new stage; a new lesson is told as "new lesson bridged." first.
 - **Each way of recovering answers has a switch under Experiments in Settings, all
-  on:** "Recover answers from unfinished wrap-ups", "…from the last session", "…from the
-  last 24 hours" and "Recover answers older than 24 hours". Turning one off means those answers aren't
-  sent to Anki; Anki keeps its schedule. What was ignored this way can still be sent with
-  Recover on its entry in Settings → Log, unless the item changed since. With the wrap-ups
-  switch off, a miss given elsewhere whose wrap-up you then pass here reaches Anki as Good
-  only.
+  on**, under "Recover answers given elsewhere": "From unfinished wrap-ups", "From the last
+  session", "From the last 24 hours" and "Older than 24 hours". Turning one off means those
+  answers aren't sent to Anki; Anki keeps its schedule. What was ignored this way can still be
+  sent with Recover on its entry in Settings → Log, unless the item changed since. With the
+  wrap-ups switch off, a miss given elsewhere whose wrap-up you then pass here reaches Anki as
+  Good only.
 - **Each miss is its own Again.** Missing a wrap-up re-ask several times in the
   browser reaches Anki as several Agains. So do misses given elsewhere that are still
   in wrap-up: when a review page opens here, the script reads the misses Bunpro counts

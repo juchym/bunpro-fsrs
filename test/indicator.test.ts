@@ -806,7 +806,7 @@ describe("dragging the indicator", () => {
         await startDraggable();
         await viaIndicator();
         fireEvent.click(
-            inSettings().getByRole("button", { name: "Reset icon position" }),
+            inSettings().getByRole("button", { name: "Reset position" }),
         );
         await settle();
         expect(saved()).toBeNull();

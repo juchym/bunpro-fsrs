@@ -85,6 +85,24 @@ const see = (part: string) =>
     waitFor(() => {
         expect(text()).toContain(part);
     });
+/** The deck group's terms and what each says. */
+const deck = () =>
+    [...document.querySelectorAll("dt")].map((term) => [
+        term.textContent,
+        term.nextElementSibling?.textContent,
+    ]);
+const seeDeck = (deckId: number, noteTypeId?: number) =>
+    waitFor(() => {
+        expect(deck()).toContainEqual(["Deck", `did:${deckId}`]);
+        if (noteTypeId !== undefined)
+            expect(deck()).toContainEqual(["Note type", `mid:${noteTypeId}`]);
+    });
+/** The text of what `element` is described by. */
+const description = (element: Element) =>
+    document.getElementById(element.getAttribute("aria-describedby") ?? "")
+        ?.textContent;
+const syncButton = () =>
+    screen.getByRole<HTMLButtonElement>("button", { name: "Sync now" });
 const signOut = () => {
     document.cookie =
         "frontend_api_token=; expires=Thu, 01 Jan 1970 00:00:00 GMT";
@@ -107,8 +125,8 @@ describe("Create new", () => {
         type("Note type name", "Stub 2");
         type("Desired retention", "0.85");
         await create();
-        await see("Linked to deck did:1 and note type mid:4");
-        expect(text()).toContain(", for user1.");
+        await seeDeck(1, 4);
+        expect(deck()).toContainEqual(["Bunpro account", "user1"]);
         expect(storage.loadLink()).toMatchObject({ noteTypeName: "Stub 2" });
         expect(world().presets.get(2)?.desiredRetention).toBe(0.85);
     });
@@ -252,7 +270,7 @@ describe("Link existing", () => {
         expect(text()).toContain("Stubs without a review");
         expect(text()).toContain("1 stub has no review in this account");
         await click("Link");
-        await see("Linked to deck did:1 and note type mid:2");
+        await seeDeck(1, 2);
     });
 
     it("refuses a deck it can't link, and goes back", async () => {
@@ -327,9 +345,25 @@ describe("Link existing", () => {
 });
 
 describe("linked", () => {
+    it("shows the link, with its account", async () => {
+        await open();
+        expect(screen.getByRole("group", { name: "Anki deck" })).toBeTruthy();
+        expect(deck()).toEqual([
+            ["Bunpro account", "user1"],
+            ["Deck", "did:1"],
+            ["Note type", "mid:2"],
+        ]);
+        expect(text()).toContain(
+            "Don't study this deck in Anki: its answers come from Bunpro.",
+        );
+    });
+
     it("shows the link, without an account for old links", async () => {
         await open({ bunproUsername: undefined } as never);
-        expect(text()).toContain("Linked to deck did:1 and note type mid:2.");
+        expect(deck()).toEqual([
+            ["Deck", "did:1"],
+            ["Note type", "mid:2"],
+        ]);
         await click("Close");
         expect(closed).toBe(1);
     });
@@ -343,7 +377,15 @@ describe("linked", () => {
 
     it("bridges new lessons of the types ticked", async () => {
         await open();
-        const grammar = screen.getByLabelText<HTMLInputElement>("Grammar");
+        const group = screen.getByRole("group", {
+            name: "Bridge new lessons automatically",
+        });
+        expect(description(group)).toBe(
+            "For lessons from now on. Bridge earlier items from their page or deck.",
+        );
+        const grammar = screen.getByRole<HTMLInputElement>("checkbox", {
+            name: "Grammar",
+        });
         expect(grammar.checked).toBe(false);
         fireEvent.click(grammar);
         expect(storage.loadAutoBridge()).toMatchObject({ GrammarPoint: true });
@@ -356,11 +398,21 @@ describe("linked", () => {
 
     it("shows the stage rule, Later by default, and saves the other", async () => {
         await open();
-        const later = screen.getByLabelText<HTMLInputElement>(
-            "Later (default): the lowest stage at least as long as Anki's interval",
+        const group = screen.getByRole("radiogroup", { name: "Bunpro stage" });
+        expect(description(group)).toBe(
+            "For items whose Anki interval is between two stages. Applies within the hour.",
         );
-        const earlier = screen.getByLabelText<HTMLInputElement>(
-            "Earlier: the highest stage no longer than Anki's interval",
+        const later = screen.getByRole<HTMLInputElement>("radio", {
+            name: "Later",
+        });
+        const earlier = screen.getByRole<HTMLInputElement>("radio", {
+            name: "Earlier",
+        });
+        expect(description(later)).toBe(
+            "The next longer stage. If the script stops, items come back around Anki's date or later.",
+        );
+        expect(description(earlier)).toBe(
+            "The next shorter stage. If the script stops, items come back around Anki's date or earlier. Moves more items on Bunpro.",
         );
         expect([later.checked, earlier.checked]).toEqual([true, false]);
         fireEvent.click(earlier);
@@ -370,13 +422,16 @@ describe("linked", () => {
         expect(storage.stageRule.load()).toBe("later");
     });
 
-    const HOLD = "Allow up to seconds to sync before a review session";
+    const HOLD = "Pre-session sync timeout";
     const commit = (value: string) =>
         fireEvent.change(field(HOLD), { target: { value } });
 
     it("shows the stored session hold, and saves a change once committed", async () => {
         storage.sessionHoldSeconds.save(12);
         await open();
+        expect(description(field(HOLD))).toBe(
+            "Maximum seconds to sync due items before a review session. Each mismatch takes 1–2. Applies on the next page load.",
+        );
         expect(field(HOLD).value).toBe("12");
         type(HOLD, "3");
         expect(storage.sessionHoldSeconds.load()).toBe(12);
@@ -412,23 +467,37 @@ describe("linked", () => {
         storage.stageRule.save("earlier");
         await open();
         expect(
-            screen.getByLabelText<HTMLInputElement>(
-                "Earlier: the highest stage no longer than Anki's interval",
-            ).checked,
+            screen.getByRole<HTMLInputElement>("radio", { name: "Earlier" })
+                .checked,
         ).toBe(true);
     });
 
     it("shows the experiments, all on, and saves a toggle", async () => {
         await open();
         openTab("Experiments");
-        const labels = [
-            "Recover answers from unfinished wrap-ups (exact times of misses are lost)",
-            "Recover answers from the last session (exact times and repeated misses are lost)",
-            "Recover answers from the last 24 hours (exact times and repeated misses are lost)",
-            "Recover answers older than 24 hours (exact times, number and order are lost)",
+        const group = screen.getByRole("group", {
+            name: "Recover answers given elsewhere",
+        });
+        expect(description(group)).toBe(
+            "On another device or in the app. With one off, those answers don't reach Anki, and Anki keeps its schedule.",
+        );
+        const switches = [
+            ["From unfinished wrap-ups", "Exact times of misses are lost."],
+            [
+                "From the last session",
+                "Exact times and repeated misses are lost.",
+            ],
+            [
+                "From the last 24 hours",
+                "Exact times and repeated misses are lost.",
+            ],
+            ["Older than 24 hours", "Exact times, number and order are lost."],
         ];
-        const boxes = labels.map((label) =>
-            screen.getByLabelText<HTMLInputElement>(label),
+        const boxes = switches.map(([name = ""]) =>
+            screen.getByRole<HTMLInputElement>("checkbox", { name }),
+        );
+        expect(boxes.map(description)).toEqual(
+            switches.map(([, lost]) => lost),
         );
         expect(boxes.map((box) => box.checked)).toEqual([
             true,
@@ -436,7 +505,6 @@ describe("linked", () => {
             true,
             true,
         ]);
-        expect(text()).toContain("Experiments");
         fireEvent.click(boxes[2] as HTMLInputElement);
         expect(storage.loadExperiments()).toEqual({
             wrapups: true,
@@ -447,14 +515,29 @@ describe("linked", () => {
     });
 
     it.each([
-        [30e3, "30 s ago"],
-        [5 * 60e3, "5 min ago"],
-        [3 * 3600e3, "3 h ago"],
-        [2 * 86400e3, "2 d ago"],
+        [0, "0 seconds ago"],
+        [1e3, "1 second ago"],
+        [30e3, "30 seconds ago"],
+        [60e3, "1 minute ago"],
+        [5 * 60e3, "5 minutes ago"],
+        [3600e3, "1 hour ago"],
+        [3 * 3600e3, "3 hours ago"],
+        [86400e3, "1 day ago"],
+        [2 * 86400e3, "2 days ago"],
     ])("says when it last synced: %i ms → %s", async (ago, said) => {
         storage.lastSyncRunAt.save(NOW - ago);
         await open();
-        expect(text()).toContain(`Last synced: ${said}.`);
+        expect(screen.getByText(/^Last synced/).textContent).toBe(
+            `Last synced ${said}`,
+        );
+    });
+
+    it("links to how syncing works", async () => {
+        await open();
+        const how = screen.getByRole("link", { name: "How it works" });
+        expect(how.getAttribute("href")).toBe(
+            "https://github.com/juchym/bunpro-fsrs#things-to-know",
+        );
     });
 
     it("syncs now and shows what it found, and keeps the time current", async () => {
@@ -466,15 +549,15 @@ describe("linked", () => {
         ]);
         world().reviews.delete(1);
         await open();
-        expect(text()).toContain("Last synced: not yet.");
+        expect(text()).toContain("Not synced yet");
         await click("Sync now");
         const gone = await screen.findByText(/not found on Bunpro/);
         expect(gone.className).toBe("error");
         await see("Changed 1 item: see the Log.");
-        expect(text()).toContain("Last synced: 0 s ago.");
+        expect(text()).toContain("Last synced 0 seconds ago");
         vi.setSystemTime(NOW + 120e3);
         vi.advanceTimersByTime(1000);
-        await screen.findByText(/Last synced: 2 min ago/);
+        await see("Last synced 2 minutes ago");
     });
 
     it("shows a failed sync in the error colour", async () => {
@@ -561,7 +644,7 @@ describe("linked", () => {
         await syncsSettled();
         storage.lastSyncRunAt.save(NOW - 120e3);
         await open();
-        expect(text()).toContain("Last synced: 2 min ago.");
+        expect(text()).toContain("Last synced 2 minutes ago");
         await click("Unlink…");
         await click("Unlink");
         await button("Create");
@@ -570,15 +653,17 @@ describe("linked", () => {
         let held: ReturnType<typeof holdAnki> | undefined;
         storage.onLinkChanged(() => (held ??= holdAnki("findCards")));
         await create();
-        await see("Last synced: not yet.");
+        await see("Not synced yet");
         await held?.asked;
         vi.advanceTimersByTime(1000);
-        await button("Syncing…");
+        await see("Syncing…");
+        expect(syncButton().disabled).toBe(true);
         held?.release();
         await syncsSettled();
         vi.advanceTimersByTime(1000);
         // The new run started a tick before the last one.
-        await see("Last synced: 2 s ago.");
+        await see("Last synced 2 seconds ago");
+        expect(syncButton().disabled).toBe(false);
         // The watcher stays on the window all these tests share.
         for (const [type, listener] of listen.mock.calls)
             window.removeEventListener(type, listener);
@@ -593,8 +678,9 @@ describe("linked", () => {
         const running = syncDue({ manual: true });
         while (!syncRunning()) await vi.advanceTimersByTimeAsync(1);
         await open();
-        const syncing = screen.getByRole("button", { name: "Syncing…" });
-        expect((syncing as HTMLButtonElement).disabled).toBe(true);
+        expect(syncButton().disabled).toBe(true);
+        expect(syncButton().classList).toContain("running");
+        expect(text()).toContain("Syncing…");
         // The sync reads its queue from IndexedDB between replies, so keep the clock going.
         // Set in a callback, which TypeScript doesn't follow.
         let finished = false as boolean;
@@ -622,15 +708,17 @@ describe("tabs", () => {
             [...row.querySelectorAll("button")].map((b) => b.textContent),
         );
 
-    it("have a buttons row on General only, and Clear on Log", async () => {
+    it("have the link's buttons in General's deck group, and Clear on Log", async () => {
         storage.addNotification("warn", "Hm");
         await open();
-        expect(rows()).toEqual([["Unlink…", "Set up again"]]);
+        expect(rows()).toEqual([["Set up again", "Unlink…"]]);
+        const group = screen.getByRole("group", { name: "Anki deck" });
+        expect(group.querySelector(".buttons")).not.toBeNull();
         openTab("Experiments");
-        expect(rows()).toEqual([]);
+        expect(screen.queryByRole("button", { name: "Unlink…" })).toBeNull();
         openTab(/^Log/);
         await button("Clear the Log");
-        expect(rows()).toEqual([]);
+        expect(screen.queryByRole("button", { name: "Unlink…" })).toBeNull();
     });
 
     it("have the × while setting up again, beside the step's Cancel", async () => {
@@ -712,21 +800,29 @@ describe("tabs", () => {
         });
     });
 
-    it("offer to reset the icon's position only while it has been moved", async () => {
+    it("offer to reset the icon's position, only while it has been moved", async () => {
         const reset = () =>
-            screen.queryByRole("button", { name: "Reset icon position" });
+            screen.getByRole<HTMLButtonElement>("button", {
+                name: "Reset position",
+            });
         await open();
-        expect(reset()).toBeNull();
+        expect(reset().disabled).toBe(true);
+        expect(description(reset())).toBe(
+            "You can drag it anywhere on the page.",
+        );
         // Another tab drags it.
         setFromOtherTab("indicatorPosition", {
             corner: "top-left",
             x: 1,
             y: 2,
         });
-        await click("Reset icon position");
+        await waitFor(() => {
+            expect(reset().disabled).toBe(false);
+        });
+        fireEvent.click(reset());
         expect(storage.indicatorPosition.load()).toBeNull();
         await waitFor(() => {
-            expect(reset()).toBeNull();
+            expect(reset().disabled).toBe(true);
         });
     });
 
@@ -744,8 +840,8 @@ describe("tabs", () => {
         await open();
         const first = body();
         const shown = {
-            General: () => screen.getByText(/^Last synced/),
-            Experiments: () => screen.getByText(/unfinished wrap-ups/),
+            General: () => screen.getByText("Not synced yet"),
+            Experiments: () => screen.getByText(/unfinished wrap-ups$/),
             Log: () => screen.getByText("Hm"),
         };
         for (const [name, content] of Object.entries(shown)) {
@@ -885,7 +981,7 @@ describe("linking, in the Log", () => {
         await button("Create");
         type("Note type name", "Stub 2");
         await create();
-        await see("Linked to deck did:1 ");
+        await seeDeck(1);
         expect(logged()).toEqual([entry("Linked to Anki deck did:1.")]);
 
         await click("Set up again");
@@ -893,7 +989,7 @@ describe("linking, in the Log", () => {
         type("Deck name", "Other");
         type("Note type name", "Stub 3");
         await create();
-        await see("Linked to deck did:10 ");
+        await seeDeck(10);
         expect(logged().slice(1)).toEqual([
             entry("Linked to Anki deck did:10 instead of did:1."),
         ]);
@@ -906,7 +1002,7 @@ describe("linking, in the Log", () => {
         openTab("Link existing");
         await click("Check");
         await click("Link");
-        await see("Linked to deck did:1 ");
+        await seeDeck(1);
         expect(logged()).toEqual([entry("Linked to Anki deck did:1 again.")]);
     });
 

@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import type { ComponentChildren } from "preact";
+import {
+    useEffect,
+    useId,
+    useLayoutEffect,
+    useRef,
+    useState,
+} from "preact/hooks";
 
 import {
     type AnkiState,
@@ -37,7 +44,9 @@ import {
     sessionHoldSeconds,
     stageRule,
 } from "@/storage";
+import { plural } from "@/util";
 
+import { RefreshCw } from "./icons";
 import {
     Buttons,
     CLOSE_ANKI,
@@ -170,27 +179,24 @@ function Tabs({
                     </button>
                 ))}
             </div>
-            {/* Scrolls, so the dialog keeps one height and the buttons stay in view. */}
+            {/* Scrolls, so the dialog keeps one height. */}
             <div class="tab-body" ref={bodyRef}>
                 {/* Only hidden, so Sync now's reports survive a look at another tab. */}
-                <div hidden={tab !== "general"}>
-                    <LinkInfo link={link} />
+                <div class="general" hidden={tab !== "general"}>
                     <SyncCheck />
-                    <Caveats />
                     <AutoBridgeSettings />
                     <StageRuleSettings />
                     <SessionHoldSettings />
-                    <ResetIconPosition />
+                    <StatusIconSettings />
+                    <DeckSettings
+                        link={link}
+                        onSetUp={onSetUp}
+                        onUnlink={onUnlink}
+                    />
                 </div>
                 {tab === "experiments" && <ExperimentSettings />}
                 {tab === "notifications" && <Notifications />}
             </div>
-            {tab === "general" && (
-                <Buttons>
-                    <button onClick={onUnlink}>Unlink…</button>
-                    <button onClick={onSetUp}>Set up again</button>
-                </Buttons>
-            )}
         </>
     );
 }
@@ -320,25 +326,114 @@ function Setup({ initial, ...props }: SetupProps & { initial: SetupTab }) {
     );
 }
 
-function LinkInfo({ link }: { link: AnkiLink }) {
+/** A part of a tab under its own heading, which names it for screen readers. */
+function Group({
+    title,
+    description,
+    role = "group",
+    children,
+}: {
+    title: string;
+    description?: string;
+    role?: "group" | "radiogroup";
+    children: ComponentChildren;
+}) {
+    const id = useId();
+    const descriptionId = `${id}-description`;
+    return (
+        <div
+            class="group"
+            role={role}
+            aria-labelledby={id}
+            aria-describedby={description && descriptionId}
+        >
+            <h3 id={id}>{title}</h3>
+            {description && (
+                <p class="desc" id={descriptionId}>
+                    {description}
+                </p>
+            )}
+            {children}
+        </div>
+    );
+}
+
+/** A checkbox or radio button, its label, and what the choice means. */
+function Choice({
+    type,
+    label,
+    description,
+    name,
+    checked,
+    onChange,
+}: {
+    type: "checkbox" | "radio";
+    label: string;
+    description?: string;
+    name?: string;
+    checked: boolean;
+    onChange: () => void;
+}) {
+    const id = useId();
+    const descriptionId = `${id}-description`;
+    return (
+        <div class="field">
+            <input
+                id={id}
+                type={type}
+                name={name}
+                checked={checked}
+                onChange={onChange}
+                aria-describedby={description && descriptionId}
+            />
+            <label for={id}>{label}</label>
+            {description && (
+                <p class="desc" id={descriptionId}>
+                    {description}
+                </p>
+            )}
+        </div>
+    );
+}
+
+/** The linked deck, and what changes the link. */
+function DeckSettings({
+    link,
+    onSetUp,
+    onUnlink,
+}: {
+    link: AnkiLink;
+    onSetUp: () => void;
+    onUnlink: () => void;
+}) {
     // IDs, not names: they're what the link holds, they stay right after a
     // rename, and Anki's Browser search takes them as they are.
     return (
-        <>
-            <p>
-                Linked to deck <code>did:{link.deckId}</code> and note type{" "}
-                <code>mid:{link.noteTypeId}</code>
+        <Group title="Anki deck">
+            <dl class="deck">
                 {link.bunproUsername && (
                     <>
-                        , for <b>{link.bunproUsername}</b>
+                        <dt>Bunpro account</dt>
+                        <dd>{link.bunproUsername}</dd>
                     </>
                 )}
-                .
-            </p>
-            <p class="hint">
+                <dt>Deck</dt>
+                <dd>
+                    <code>did:{link.deckId}</code>
+                </dd>
+                <dt>Note type</dt>
+                <dd>
+                    <code>mid:{link.noteTypeId}</code>
+                </dd>
+            </dl>
+            <p class="desc">
                 Don't study this deck in Anki: its answers come from Bunpro.
             </p>
-        </>
+            <Buttons>
+                <button onClick={onSetUp}>Set up again</button>
+                <button onClick={onUnlink}>Unlink…</button>
+            </Buttons>
+        </Group>
     );
 }
 
@@ -351,37 +446,41 @@ function AutoBridgeSettings() {
         setValue(next);
     };
     return (
-        <div class="auto-bridge">
-            <p>Bridge new lessons automatically:</p>
-            {(
-                [
-                    ["GrammarPoint", "Grammar"],
-                    ["Vocab", "Vocab"],
-                ] as const
-            ).map(([type, label]) => (
-                <label class="check" key={type}>
-                    <input
+        <Group
+            title="Bridge new lessons automatically"
+            description="For lessons from now on. Bridge earlier items from their page or deck."
+        >
+            <div class="fields">
+                {(
+                    [
+                        ["GrammarPoint", "Grammar"],
+                        ["Vocab", "Vocab"],
+                    ] as const
+                ).map(([type, label]) => (
+                    <Choice
+                        key={type}
                         type="checkbox"
+                        label={label}
                         checked={value[type]}
                         onChange={() => toggle(type)}
-                    />{" "}
-                    {label}
-                </label>
-            ))}
-            <p class="hint">
-                For lessons from now on. Bridge earlier items from their page or
-                deck.
-            </p>
-        </div>
+                    />
+                ))}
+            </div>
+        </Group>
     );
 }
 
-const STAGE_RULES: readonly (readonly [StageRule, string])[] = [
+const STAGE_RULES: readonly (readonly [StageRule, string, string])[] = [
     [
         "later",
-        "Later (default): the lowest stage at least as long as Anki's interval",
+        "Later",
+        "The next longer stage. If the script stops, items come back around Anki's date or later.",
     ],
-    ["earlier", "Earlier: the highest stage no longer than Anki's interval"],
+    [
+        "earlier",
+        "Earlier",
+        "The next shorter stage. If the script stops, items come back around Anki's date or earlier. Moves more items on Bunpro.",
+    ],
 ];
 
 /** Radio buttons for which side of Anki's interval the parking stage errs on. */
@@ -392,27 +491,23 @@ function StageRuleSettings() {
         setValue(rule);
     };
     return (
-        <div class="auto-bridge">
-            <p>Bunpro stage for an item not due in Anki:</p>
-            {STAGE_RULES.map(([rule, label]) => (
-                <label class="check" key={rule}>
-                    <input
-                        type="radio"
-                        name="stage-rule"
-                        checked={value === rule}
-                        onChange={() => choose(rule)}
-                    />{" "}
-                    {label}
-                </label>
+        <Group
+            title="Bunpro stage"
+            description="For items whose Anki interval is between two stages. Applies within the hour."
+            role="radiogroup"
+        >
+            {STAGE_RULES.map(([rule, label, description]) => (
+                <Choice
+                    key={rule}
+                    type="radio"
+                    name="stage-rule"
+                    label={label}
+                    description={description}
+                    checked={value === rule}
+                    onChange={() => choose(rule)}
+                />
             ))}
-            <p class="hint">
-                If the bridge stops, Bunpro brings items back around Anki's date
-                or later with Later, around it or earlier with Earlier. While
-                the bridge runs, both follow Anki, but Earlier moves more items
-                on Bunpro. A change applies at the next full check (within the
-                hour).
-            </p>
-        </div>
+        </Group>
     );
 }
 
@@ -431,44 +526,55 @@ function SessionHoldSettings() {
         // What was saved, also when the field can't be read.
         input.value = String(sessionHoldSeconds.load());
     };
+    const id = useId();
+    const descriptionId = `${id}-description`;
     return (
-        <div class="auto-bridge">
-            <label class="inline">
-                Allow up to{" "}
+        <div class="group row long">
+            <label for={id}>Pre-session sync timeout</label>
+            <div class="control">
                 <input
+                    id={id}
                     type="number"
                     min="0"
                     max={MAX_SESSION_HOLD_SECONDS}
                     step="1"
                     defaultValue={String(sessionHoldSeconds.load())}
                     onChange={(e) => commit(e.currentTarget)}
-                />{" "}
-                seconds to sync before a review session
-            </label>
-            <p class="hint">
-                The session starts as soon as syncing is done. Each item that
-                has to move takes 1–2 seconds. A change applies when you next
-                load a Bunpro page.
+                    aria-describedby={descriptionId}
+                />
+            </div>
+            <p class="desc" id={descriptionId}>
+                Maximum seconds to sync due items before a review session. Each
+                mismatch takes 1–2. Applies on the next page load.
             </p>
         </div>
     );
 }
 
-/** Puts a dragged status icon back in its corner; only offered while it's moved. */
-function ResetIconPosition() {
+/** Puts a dragged status icon back in its corner. */
+function StatusIconSettings() {
     const [position, setPosition] = useState(indicatorPosition.load);
     useEffect(
         () => onIndicatorMoved(() => setPosition(indicatorPosition.load())),
         [],
     );
+    const descriptionId = useId();
     return (
-        position && (
-            <p>
-                <button onClick={() => indicatorPosition.save(null)}>
-                    Reset icon position
+        <div class="group row">
+            <h3>Status icon</h3>
+            <div class="control">
+                <button
+                    disabled={!position}
+                    onClick={() => indicatorPosition.save(null)}
+                    aria-describedby={descriptionId}
+                >
+                    Reset position
                 </button>
+            </div>
+            <p class="desc" id={descriptionId}>
+                You can drag it anywhere on the page.
             </p>
-        )
+        </div>
     );
 }
 
@@ -481,32 +587,33 @@ function ExperimentSettings() {
         setValue(next);
     };
     return (
-        <div class="auto-bridge">
-            {EXPERIMENTS.map(([key, label]) => (
-                <label class="check" key={key}>
-                    <input
-                        type="checkbox"
-                        checked={value[key]}
-                        onChange={() => toggle(key)}
-                    />{" "}
-                    {label}
-                </label>
+        <Group
+            title="Recover answers given elsewhere"
+            description="On another device or in the app. With one off, those answers don't reach Anki, and Anki keeps its schedule."
+        >
+            {EXPERIMENTS.map(([key, label, description]) => (
+                <Choice
+                    key={key}
+                    type="checkbox"
+                    label={label}
+                    description={description}
+                    checked={value[key]}
+                    onChange={() => toggle(key)}
+                />
             ))}
-            <p class="hint">
-                Answers given on another device or in the app. Turning one off
-                means those answers don't reach Anki; Anki keeps its schedule.
-            </p>
-        </div>
+        </Group>
     );
 }
 
 function ago(ms: number): string {
     const s = Math.max(0, Math.round(ms / 1000));
-    if (s < 60) return `${s} s ago`;
+    if (s < 60) return `${plural(s, "second")} ago`;
     const m = Math.round(s / 60);
-    if (m < 60) return `${m} min ago`;
+    if (m < 60) return `${plural(m, "minute")} ago`;
     const h = Math.round(m / 60);
-    return h < 24 ? `${h} h ago` : `${Math.round(h / 24)} d ago`;
+    return h < 24
+        ? `${plural(h, "hour")} ago`
+        : `${plural(Math.round(h / 24), "day")} ago`;
 }
 
 /** Last sync (shared by all tabs) and a button to sync everything at once. */
@@ -546,41 +653,49 @@ function SyncCheck() {
         setChecking(false);
     };
 
+    const busy = checking || running;
     return (
-        <div class="sync-check">
-            <p>
-                Last synced: {last ? ago(now - last) : "not yet"}.{" "}
+        <div class="group">
+            <div class="sync">
                 <button
-                    disabled={checking || running}
+                    class={busy ? "icon running" : "icon"}
+                    aria-label="Sync now"
+                    title="Sync now"
+                    disabled={busy}
                     onClick={() => void check()}
                 >
-                    {checking || running ? "Syncing…" : "Sync now"}
+                    <RefreshCw size={18} />
                 </button>
-            </p>
-            <p class="hint">Runs every minute while a Bunpro tab is open.</p>
+                <div>
+                    <p>
+                        {busy ? (
+                            "Syncing…"
+                        ) : last ? (
+                            <>
+                                Last synced <time>{ago(now - last)}</time>
+                            </>
+                        ) : (
+                            "Not synced yet"
+                        )}
+                    </p>
+                    <p class="hint">
+                        Runs every minute while a Bunpro tab is open.{" "}
+                        <a
+                            href="https://github.com/juchym/bunpro-fsrs#things-to-know"
+                            target="_blank"
+                            rel="noreferrer"
+                        >
+                            How it works
+                        </a>
+                    </p>
+                </div>
+            </div>
             {reports.map((r, i) => (
                 <p key={i} class={r.kind === "ok" ? "hint" : "error"}>
                     {r.text}
                 </p>
             ))}
         </div>
-    );
-}
-
-/** Where the details are: the README's list of what to know. */
-function Caveats() {
-    return (
-        <p class="hint">
-            How syncing works, and its limits:{" "}
-            <a
-                href="https://github.com/juchym/bunpro-fsrs#things-to-know"
-                target="_blank"
-                rel="noreferrer"
-            >
-                Things to know
-            </a>
-            .
-        </p>
     );
 }
 
