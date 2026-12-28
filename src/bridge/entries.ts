@@ -65,7 +65,14 @@ export type Moved = Change & { before: ReviewState };
 /** Why the item was moved on Bunpro. */
 export type Why =
     | { why: "ankiDue"; interval: number }
-    | { why: "park"; stage: number; interval: number; blocked: Blocked }
+    | {
+          why: "park";
+          stage: number;
+          interval: number;
+          blocked: Blocked;
+          /** Set again as its date was before Anki's due date, this (ms). */
+          dueAt?: number | undefined;
+      }
     /** `moved`: moved on from stage 0, where it comes back. */
     | { why: "addBack"; moved: boolean; blocked: Blocked }
     | { why: "ankiNew" }
@@ -87,11 +94,15 @@ const inAnki = (blocked: Blocked) =>
 
 const intervalIs = (interval: number) => `its Anki interval is ${interval} d`;
 
-/** Due on Bunpro though not in Anki, at another stage than its interval gives, or both. */
+/**
+ * Due on Bunpro though not in Anki, at another stage than its interval gives,
+ * or both; else dated before Anki's due date.
+ */
 function parkReason(
     before: ReviewState,
-    { stage, interval }: Extract<Why, { why: "park" }>,
+    { stage, interval, dueAt }: Extract<Why, { why: "park" }>,
 ): string {
+    if (dueAt !== undefined) return `due in Anki ${when(dueAt)}`;
     const due =
         before.nextReview === null ||
         Date.parse(before.nextReview) <= Date.now();

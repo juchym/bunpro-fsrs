@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- An item Bunpro would bring back before Anki's due date now has its stage set again once that
+  reaches Anki's date (checked once an hour, below Master), so it doesn't come due too early.
+  This mostly concerns the _Earlier_ stage setting, and items just out of a wrap-up.
 - _Settings_ has a new look. _General_ and _Experiments_ are in groups under headings, with
   shorter texts; _Sync now_ is a button with an icon; _Set up again_ and _Unlink…_ are under
   _Anki deck_; _Reset position_ is always shown, and greyed out while the status icon is in its

@@ -164,6 +164,43 @@ describe("the SRS interval modifiers", () => {
     });
 });
 
+describe("the account's time zone", () => {
+    const zone = async () =>
+        (await import("@/bunpro/account")).accountTimeZone();
+    const browsers = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    /** A zone the tests don't run in. */
+    const other = browsers === "Asia/Kolkata" ? "Asia/Tokyo" : "Asia/Kolkata";
+
+    it("is read from the account", async () => {
+        world().timeZone = other;
+        expect(await zone()).toBe(other);
+    });
+
+    it.each([
+        ["missing", {}],
+        ["null", { time_zone_iana: null }],
+        ["not a string", { time_zone_iana: 4 }],
+        ["a name Intl doesn't know", { time_zone_iana: "Mars/Olympus" }],
+    ])("is the browser's if %s", async (_, attributes) => {
+        world().userReply = {
+            user: {
+                data: {
+                    attributes: {
+                        id: 1,
+                        username: "user1",
+                        srs_interval_modifier_vocab: 2,
+                        ...attributes,
+                    },
+                },
+            },
+        };
+        expect(await zone()).toBe(browsers);
+        // The rest of the account is still read.
+        const { strictIntervalModifier } = await import("@/bunpro/account");
+        expect(await strictIntervalModifier("Vocab")).toBe(2);
+    });
+});
+
 describe("items", () => {
     it("reads an item page's path", async () => {
         const { parseItemPath } = await items();

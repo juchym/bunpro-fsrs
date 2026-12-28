@@ -1,7 +1,8 @@
 /**
  * Which Bunpro account the browser is signed in to, so a link made for one
  * account isn't used with another (answers would go nowhere, and auto-bridged
- * lessons would land in the wrong deck), and its SRS interval modifiers.
+ * lessons would land in the wrong deck), its SRS interval modifiers and its
+ * time zone.
  */
 import * as z from "@/schema";
 
@@ -14,6 +15,8 @@ interface BunproAccount {
     username: string;
     /** The SRS interval modifiers: Bunpro multiplies every stage's interval by them. */
     modifiers: Record<ReviewableType, number>;
+    /** The time zone Bunpro's 3 AM is in (IANA name). */
+    timeZone: string;
 }
 
 const UserResponse = z.object({
@@ -24,6 +27,8 @@ const UserResponse = z.object({
                 username: z.string(),
                 srs_interval_modifier_grammar: z.optional(z.number()),
                 srs_interval_modifier_vocab: z.optional(z.number()),
+                // Any type: the bridge works without it (see timeZone).
+                time_zone_iana: z.optional(z.unknown()),
             }),
         }),
     }),
@@ -33,12 +38,24 @@ const UserResponse = z.object({
 const modifier = (value: number | undefined) =>
     value !== undefined && value > 0 ? value : 1;
 
+/** Missing or not a zone `Intl` knows: the browser's. */
+function timeZone(value: unknown): string {
+    if (typeof value === "string")
+        try {
+            new Intl.DateTimeFormat("en-US", { timeZone: value });
+            return value;
+        } catch {
+            // Unknown here.
+        }
+    return new Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
 /** Asked again after this long, so a hidden tab sees a changed modifier. */
 const USER_MAX_AGE_MS = 60 * 60 * 1000;
 
 let current: { at: number; account: Promise<BunproAccount> } | null = null;
 
-/** The signed-in account and its modifiers (switching accounts reloads the page). */
+/** The signed-in account and what the script needs of its settings (switching accounts reloads the page). */
 function currentAccount(): Promise<BunproAccount> {
     const now = Date.now();
     if (current && now - current.at < USER_MAX_AGE_MS) return current.account;
@@ -58,6 +75,7 @@ function currentAccount(): Promise<BunproAccount> {
                     GrammarPoint: modifier(a.srs_interval_modifier_grammar),
                     Vocab: modifier(a.srs_interval_modifier_vocab),
                 },
+                timeZone: timeZone(a.time_zone_iana),
             };
         }),
     };
@@ -74,6 +92,11 @@ export async function strictIntervalModifier(
     type: ReviewableType,
 ): Promise<number> {
     return (await currentAccount()).modifiers[type];
+}
+
+/** The account's time zone; fails if Bunpro can't be asked. */
+export async function accountTimeZone(): Promise<string> {
+    return (await currentAccount()).timeZone;
 }
 
 /**

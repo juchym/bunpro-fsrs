@@ -83,8 +83,8 @@ the stage errs. Both count your interval modifier.
   past 176 days. If the script stops, Bunpro brings items back around Anki's date or later.
 - _Earlier_: the highest stage no longer than Anki's interval, and Master from 730 days.
   If the script stops, Bunpro brings items back around Anki's date or earlier.
-  While it runs, an item whose interval is between two stages comes due on Bunpro too
-  early and is moved again (rule 5), so there are more writes to Bunpro.
+  While it runs, it sets the stage again on the day that gives Anki's date, so there are
+  more writes to Bunpro.
 
 An item due in Anki is at stage 11 at most: making it due takes lowering it, and there's
 nothing above Master to lower from.
@@ -110,6 +110,10 @@ nothing above Master to lower from.
 - Bunpro's day may start before Anki's: with daily timing Bunpro releases items at 3 AM,
   and Anki's day starts at 4 AM by default. An item released in between is moved away
   (rule 5) and made due again when Anki's day starts (rule 4).
+- To tell whether setting a stage again reaches Anki's date, the script assumes Bunpro
+  rounds down, with daily timing to 3 AM in the time zone set on Bunpro and with hourly
+  timing to the full hour. It can't read the timing setting, so it waits until daily timing
+  would give Anki's date and hourly timing a time after Anki's day has started.
 - For the same reason, a newly bridged item's first review may come up to a day before
   Bunpro's date: 3 AM still belongs to Anki's previous day. So right after bridging a deck,
   the items Bunpro would release at the next 3 AM become due at once. After its first

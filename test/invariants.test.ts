@@ -74,25 +74,29 @@ function broken(gp: number, modifier: number, rule: string): string[] {
     ];
 }
 
-/** Midday, and around Bunpro's 3:00 and Anki's 4:00, with some interval modifiers. */
+/**
+ * Midday, and around Bunpro's 3:00 and Anki's 4:00, with some interval modifiers
+ * and both of Bunpro's Review Queueing Timings.
+ */
 const RUNS = [
-    ["later", 1, "10:00"],
-    ["later", 1, "02:30"],
-    ["later", 0.5, "10:00"],
-    ["earlier", 1, "10:00"],
-    ["earlier", 1.35, "03:30"],
-    ["earlier", 1.35, "10:00"],
+    ["later", 1, "10:00", "daily"],
+    ["later", 1, "02:30", "hourly"],
+    ["later", 0.5, "10:00", "daily"],
+    ["earlier", 1, "10:00", "daily"],
+    ["earlier", 1.35, "03:30", "hourly"],
+    ["earlier", 1.35, "10:00", "daily"],
 ] as const;
 
 it.each(RUNS)(
-    "the rules hold after one full sync (%s, x%d, %s)",
-    async (rule, modifier, time) => {
+    "the rules hold after one full sync (%s, x%d, %s, %s)",
+    async (rule, modifier, time, rounding) => {
         const now = new Date(`2026-12-13T${time}`).getTime();
         vi.useFakeTimers({ toFake: ["Date"], now });
         vi.spyOn(console, "log").mockImplementation(() => {});
         vi.spyOn(console, "debug").mockImplementation(() => {});
         resetWorld();
         world().modifiers = { grammar: modifier, vocab: modifier };
+        world().rounding = rounding;
         const t = await load();
         t.stageRule.save(rule);
 

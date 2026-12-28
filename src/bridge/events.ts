@@ -23,7 +23,8 @@
  *      both but not at the stage Anki's interval gives);
  *    - `park`: not in Anki, and not being (re)learned there (including a
  *      stub that stopped being due in Anki, and a suspended or buried one),
- *      but due on Bunpro or not at the stage Anki's interval gives.
+ *      but due on Bunpro or not at the stage Anki's interval gives (or, in a
+ *      full check, at it but dated before Anki's due date).
  * 3. Bunpro gave the item a new review id: found by polling,
  *    `reviewReplaced`; the stub follows the new one. A safeguard for a case
  *    not seen in practice (reset and remove/re-add keep the id, checked
@@ -109,12 +110,17 @@ export interface AnkiDue {
     stage: number | null;
 }
 
-/** Not due in Anki, and not being (re)learned there, but due on Bunpro or at another stage than Anki's interval gives. Park it at `stage`. */
+/** Not due in Anki, and not being (re)learned there, but due on Bunpro, at another stage than Anki's interval gives, or dated before Anki's due date. Park it at `stage`. */
 export interface Park {
     kind: "park";
     review: ReviewState;
     /** The stage to park at (see stageForInterval: Later or Earlier). */
     stage: number;
+    /**
+     * Set the stage again though the item is at it: its date is before this,
+     * when Anki's due day starts (ms).
+     */
+    dueAt?: number;
 }
 
 /** Event 5: the stub is new in Anki, but its item is in reviews on Bunpro. Remove it from them. */

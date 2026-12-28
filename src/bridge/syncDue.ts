@@ -29,6 +29,10 @@
  * in the check that queues its misses. One Bunpro schedules with its own FSRS
  * isn't moved.
  *
+ * A full check also sets a stage again whose date is before Anki's due date,
+ * once that reaches it (not at Master): a stage's days count from when it's
+ * set, so the item would come due too early, for rule 5 to move.
+ *
  * These are the events in events.ts. For each stub, this reads both sides,
  * detect.ts (pure) decides which events it has, handle.ts carries them out,
  * and the outcomes become the notices here.
@@ -85,6 +89,7 @@ import {
 } from "@/anki/stubs";
 import {
     accountMismatch,
+    accountTimeZone,
     pausedForAccount,
     strictIntervalModifier,
 } from "@/bunpro/account";
@@ -409,6 +414,7 @@ async function sync(
         GrammarPoint: await strictIntervalModifier("GrammarPoint"),
         Vocab: await strictIntervalModifier("Vocab"),
     };
+    const timeZone = await accountTimeZone();
     // Only a card with history can have been reset by the user.
     const newCards = stubs.filter((s) => s.cardType === 0).map((s) => s.cardId);
     const scheduled =
@@ -492,6 +498,8 @@ async function sync(
             about: { name, changed: false },
         });
     };
+    // A full check compares dates with Anki's; a quick one needn't ask.
+    const ankiDay = full ? await today() : null;
     for (const stub of stubs) {
         if (await waiting(stub)) continue;
         looked.add(stub.reviewId);
@@ -513,9 +521,11 @@ async function sync(
                 hasHistory: scheduled.has(stub.cardId),
                 now,
                 modifier: modifiers[item.type],
+                timeZone,
                 stageRule: stageRule.load(),
                 // Not in a quick check: a session's start waits for it.
                 correctDueStage: full,
+                ankiDay,
             });
             if (plan.kind === "problem") {
                 const text = notSyncedEntry(name, plan.reason);

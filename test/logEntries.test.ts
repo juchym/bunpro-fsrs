@@ -442,12 +442,15 @@ describe("the statistics of a move in a sync", () => {
         ]);
     });
 
-    it("ask for Anki's day once, and only if something is logged", async () => {
-        setup([{ gp: 1, streak: 7, next: NOW + 8 * D, due: DAY0 + 10 }]);
+    it("ask for Anki's day once a run, a quick check only to log something", async () => {
+        setup([{ gp: 1, streak: 7, next: NOW + 12 * D, due: DAY0 + 10 }]);
         const quiet = countDayRequests();
         await t.quick();
-        await t.full();
         expect(quiet.asked).toBe(0);
+        // A full check compares Bunpro's dates with Anki's.
+        await t.full();
+        expect(quiet.asked).toBe(1);
+        expect(world().bunpro).toEqual([]);
         setup([
             { gp: 1, isDue: true, next: NOW + D },
             { gp: 2, isDue: true, next: NOW + D },

@@ -136,6 +136,10 @@ export interface World {
     modifiers: { grammar?: number; vocab?: number };
     /** Bunpro's Review Queueing Timing: daily floors day-long stages to 3 AM. */
     rounding: "daily" | "hourly";
+    /** The account's time zone: Bunpro's 3 AM and full hours are in it, and /user gives it. */
+    timeZone: string;
+    /** Anki's "Next day starts at" hour. */
+    rolloverHour: number;
     /** AnkiConnect not running. */
     ankiDown: boolean;
     /** A real (throwaway) AnkiConnect's URL to answer in the fake's place, or null. */
@@ -340,6 +344,8 @@ export function resetWorld(): World {
         userId: 1,
         modifiers: { grammar: 1, vocab: 1 },
         rounding: "daily",
+        timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
+        rolloverHour: 4,
         ankiDown: false,
         realAnki: null,
         failSet: new Set(),
@@ -678,14 +684,13 @@ const localDate = (t: number) => {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
 
-/** Anki's "Next day starts at" hour. */
-const ROLLOVER_HOUR = 4;
-
-/** When Anki's next day starts: the next 4 AM. */
+/** When Anki's next day starts: the next rollover (4 AM by default). */
 function nextDayAt(): number {
+    // Test tables ask for day starts before any world exists.
+    const rolloverHour = "__world" in globalThis ? world().rolloverHour : 4;
     const at = new Date();
-    if (at.getHours() >= ROLLOVER_HOUR) at.setDate(at.getDate() + 1);
-    at.setHours(ROLLOVER_HOUR, 0, 0, 0);
+    if (at.getHours() >= rolloverHour) at.setDate(at.getDate() + 1);
+    at.setHours(rolloverHour, 0, 0, 0);
     return at.getTime();
 }
 const ankiToday = () => localDate(nextDayAt() - D);
@@ -693,22 +698,51 @@ const ankiToday = () => localDate(nextDayAt() - D);
 export const dayStart = (dayNumber: number) =>
     nextDayAt() + (dayNumber - DAY0 - 1) * D;
 
+/** One per zone: a new formatter for every step back to 3 AM is too slow. */
+const clocks = new Map<string, Intl.DateTimeFormat>();
+
+/** The date and time a clock in the account's time zone reads at `at`. */
+function accountClock(at: number) {
+    const { timeZone } = world();
+    let clock = clocks.get(timeZone);
+    if (!clock) {
+        clock = new Intl.DateTimeFormat("sv-SE", {
+            timeZone,
+            dateStyle: "short",
+            timeStyle: "medium",
+        });
+        clocks.set(timeZone, clock);
+    }
+    const parts = clock.format(at).split(" ");
+    const [date = "", time = ""] = parts;
+    const [hour = 0, minute = 0, second = 0] = time.split(":").map(Number);
+    return { date: Date.parse(date), hour, minute, second };
+}
+
+/** The day `at` belongs to for Bunpro: it starts at 3 AM. */
+function bunproDay(at: number): number {
+    const { date, hour } = accountClock(at);
+    return hour < 3 ? date - D : date;
+}
+
 /**
  * Bunpro: the stage's interval times the (grammar) modifier; short stages, and
  * all with hourly timing, round down to the hour, longer ones to 3 AM.
  */
-function bunproNext(now: number, stage: number): number {
+export function bunproNext(now: number, stage: number): number {
     const base = STAGE[stage];
     if (base === undefined) throw new Error(`no stage ${stage}`);
     const seconds = base * (world().modifiers.grammar ?? 1);
-    const at = new Date(now + seconds * 1000);
+    const at = now + seconds * 1000;
     if (seconds < 86400 || world().rounding === "hourly") {
-        at.setMinutes(0, 0, 0);
-        return at.getTime();
+        const { minute, second } = accountClock(at);
+        return at - (minute * 60 + second) * 1000 - (at % 1000);
     }
-    if (at.getHours() < 3) at.setDate(at.getDate() - 1);
-    at.setHours(3, 0, 0, 0);
-    return at.getTime();
+    // Back to where the day starts, a quarter hour (as zone offsets go) a step.
+    const quarter = H / 4;
+    let start = at - (at % quarter);
+    while (bunproDay(start - quarter) === bunproDay(at)) start -= quarter;
+    return start;
 }
 
 // ---- Bunpro -------------------------------------------------------------
@@ -895,6 +929,7 @@ export function bunpro(
                             username: `user${w.userId}`,
                             srs_interval_modifier_grammar: w.modifiers.grammar,
                             srs_interval_modifier_vocab: w.modifiers.vocab,
+                            time_zone_iana: w.timeZone,
                         },
                     },
                 },

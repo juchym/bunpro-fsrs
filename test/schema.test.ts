@@ -14,6 +14,8 @@ describe("schema", () => {
             expect(ok(z.number(), bad)).toBe(false);
         expect(ok(z.boolean(), false)).toBe(true);
         expect(ok(z.boolean(), 0)).toBe(false);
+        for (const value of [undefined, null, 4, "a", {}])
+            expect(z.unknown().parse(value)).toBe(value);
         const type = z.enum(["Vocab", "GrammarPoint"]);
         expect(type.parse("Vocab")).toBe("Vocab");
         expect(ok(type, "Kanji")).toBe(false);

@@ -39,6 +39,7 @@ function input(
             cardType: 2,
             // Stage 5 is 4 d: invariant 6 holds for the default review.
             interval: 4,
+            due: 1000,
         },
         review: review(rev),
         removed: false,
@@ -46,8 +47,10 @@ function input(
         hasHistory: true,
         now: NOW,
         modifier: 1,
+        timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
         stageRule: "later",
         correctDueStage: false,
+        ankiDay: null,
         ...over,
     };
 }
@@ -808,4 +811,144 @@ describe("a replaced review", () => {
             "inStep",
         ]);
     });
+});
+
+describe("a date before Anki's", () => {
+    const at = (day: number, hour = 3, minute = 0) =>
+        new Date(2026, 11, day, hour, minute).getTime();
+    /** Anki's day 1000 is the 13th, starting at 4 AM. */
+    const ankiDay = { nextDayAt: at(14, 4), number: 1000 };
+    /** Anki's due day starts on the `day`th of December (or after it). */
+    const dueOn = (day: number) => 1000 + day - 13;
+    /**
+     * Stage 6 (8 d) under Earlier for 9 d, due on the 20th on Bunpro and on
+     * the 21st in Anki: setting it now, the 13th at 10:00, gives the 21st.
+     */
+    function early(
+        {
+            stub = {},
+            next = at(20),
+            ...over
+        }: Partial<Omit<DetectInput, "stub">> & {
+            stub?: Partial<DetectInput["stub"]>;
+            next?: number | null;
+        } = {},
+        rev: Partial<ReviewState> = {},
+    ): DetectInput {
+        return input(
+            {
+                stub: {
+                    ...input().stub,
+                    interval: 9,
+                    due: dueOn(21),
+                    ...stub,
+                },
+                stageRule: "earlier",
+                correctDueStage: true,
+                ankiDay,
+                ...over,
+            },
+            {
+                streak: 6,
+                nextReview: next === null ? null : iso(next),
+                ...rev,
+            },
+        );
+    }
+    const again = (i: DetectInput) => {
+        const step = stepsOf(i).at(-1);
+        return step?.kind === "park" && step.dueAt !== undefined;
+    };
+
+    it("has its stage set again, to be at Anki's date", () => {
+        const i = early();
+        expect(stepsOf(i)).toEqual([
+            { kind: "park", review: i.review, stage: 6, dueAt: at(21, 4) },
+        ]);
+    });
+    it("does under Later too, as after a wrap-up", () => {
+        const i = early({
+            stageRule: "later",
+            stub: { interval: 7, due: dueOn(19) },
+            next: at(17),
+        });
+        expect(again(i)).toBe(true);
+    });
+    it.each([
+        ["on the date before Anki's", at(19, 23, 59), 20, true],
+        ["on Anki's date, though earlier that day", at(20, 3), 20, false],
+        ["after Anki's date", at(21), 20, false],
+        ["before an Anki date that setting reaches", at(20), 21, true],
+        ["before an Anki date that setting doesn't reach", at(20), 22, false],
+    ])("is compared by date: %s", (_, next, due, expected) => {
+        expect(again(early({ next, stub: { due: dueOn(due) } }))).toBe(
+            expected,
+        );
+    });
+    // Setting it gives the 21st from 3 AM on the 13th with daily timing, and
+    // Anki's time on the 21st from that time on the 13th with hourly.
+    it.each([
+        [4, at(13, 3, 59), false],
+        [4, at(13, 4), true],
+        [10, at(13, 9, 59), false],
+        [10, at(13, 10), true],
+        // Anki's day starts before 3 AM: daily timing's date decides.
+        [0, at(13, 2, 59), false],
+        [0, at(13, 3), true],
+    ])(
+        "waits for both timings to reach Anki's (day starts at %i, now %i)",
+        (rollover, now, expected) => {
+            const day = { ...ankiDay, nextDayAt: at(14, rollover) };
+            expect(again(early({ now, ankiDay: day }))).toBe(expected);
+        },
+    );
+    it("counts the stage's length with the modifier", () => {
+        // At x0.5 stage 6 is 4 d: setting it gives the 17th.
+        const half = { modifier: 0.5, next: at(16) };
+        const stub = { interval: 4 };
+        expect(
+            again(early({ ...half, stub: { ...stub, due: dueOn(17) } })),
+        ).toBe(true);
+        expect(
+            again(early({ ...half, stub: { ...stub, due: dueOn(18) } })),
+        ).toBe(false);
+    });
+
+    it.each<[string, DetectInput, string[]]>([
+        ["in a quick check", early({ correctDueStage: false }), ["inStep"]],
+        ["with Anki's day unreadable", early({ ankiDay: null }), ["inStep"]],
+        [
+            "with today's day number unknown",
+            early({ ankiDay: { ...ankiDay, number: null } }),
+            ["inStep"],
+        ],
+        ["with no date on Bunpro", early({ next: null }), ["inStep"]],
+        ["while learning", early({ stub: { cardType: 1 } }), ["inStep"]],
+        ["while relearning", early({ stub: { cardType: 3 } }), ["inStep"]],
+        ["new in Anki", early({ stub: { cardType: 0 } }), ["ankiNew"]],
+        [
+            "mid-wrap-up",
+            early({}, { pendingMisses: 1 }),
+            ["unheardMisses", "inStep"],
+        ],
+        ["due in Anki", early({ dueInAnki: true }), ["ankiDue"]],
+    ])("isn't set again %s", (_, i, expected) => {
+        expect(kinds(i)).toEqual(expected);
+    });
+    it("is only parked as usual when due on Bunpro", () => {
+        const i = early({ next: NOW });
+        expect(stepsOf(i)).toEqual([
+            { kind: "park", review: i.review, stage: 6 },
+        ]);
+    });
+    it.each([
+        [176, 11, ["park"]],
+        [730, 12, ["inStep"]],
+    ])(
+        "is set again below Master only (%i d)",
+        (interval, streak, expected) => {
+            const stub = { interval, due: dueOn(13) + interval };
+            expect(kinds(early({ stub }, { streak }))).toEqual(expected);
+        },
+    );
 });

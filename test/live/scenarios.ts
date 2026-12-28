@@ -6,7 +6,7 @@
 import { expect } from "vitest";
 
 import { countsOf } from "@/anki/stubs";
-import { strictIntervalModifier } from "@/bunpro/account";
+import { accountTimeZone, strictIntervalModifier } from "@/bunpro/account";
 import { BunproError, bunproRequest } from "@/bunpro/api";
 import { fetchHistory } from "@/bunpro/history";
 import {
@@ -16,7 +16,7 @@ import {
     type ReviewState,
 } from "@/bunpro/items";
 import { type QueueEntry, readReviewQueue } from "@/bunpro/queue";
-import { MASTER_STAGE, stageDays } from "@/bunpro/stages";
+import { MASTER_STAGE, nextReviewDates, stageDays } from "@/bunpro/stages";
 import { addReview, removeReview, setStreak } from "@/bunpro/streak";
 import { messageOf } from "@/util";
 
@@ -194,6 +194,7 @@ async function raiseTo(
     stage: number,
 ): Promise<ReviewState> {
     const modifier = await strictIntervalModifier(target.item.type);
+    const timeZone = await accountTimeZone();
     const before = Date.now();
     const review = await move(run, target, stage);
     const next = Date.parse(review.nextReview ?? "");
@@ -206,6 +207,10 @@ async function raiseTo(
     );
     expect(next).toBeLessThanOrEqual(
         Date.now() + stageDays(stage, modifier, "earlier") * DAY + HOUR,
+    );
+    // The script counts on no earlier date (see nextReviewDates).
+    expect(next).toBeGreaterThanOrEqual(
+        nextReviewDates(before, stage, modifier, timeZone).daily,
     );
     return review;
 }

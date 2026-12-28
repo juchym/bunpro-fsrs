@@ -79,6 +79,7 @@ export const string = () =>
     primitive("string", (v): v is string => typeof v === "string");
 export const number = () =>
     primitive("number", (v): v is number => Number.isFinite(v));
+export const unknown = () => schema((value) => value);
 export const boolean = () =>
     primitive("boolean", (v): v is boolean => typeof v === "boolean");
 

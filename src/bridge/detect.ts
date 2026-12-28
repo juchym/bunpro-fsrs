@@ -2,15 +2,22 @@
  * Detecting events (events.ts) for one stub: pure, no requests. Syncing
  * reads both sides, asks this what happened, and has handle.ts carry it out.
  */
-import { type BridgeCounts, countsOf, type Stub } from "@/anki/stubs";
+import {
+    type AnkiDay,
+    type BridgeCounts,
+    countsOf,
+    dayStarts,
+    type Stub,
+} from "@/anki/stubs";
 import type { ReviewState } from "@/bunpro/items";
 import {
     MASTER_STAGE,
+    nextReviewDates,
     stageForInterval,
     type StageRule,
 } from "@/bunpro/stages";
 
-import type { AddBack, Problem, Step } from "./events";
+import type { AddBack, Park, Problem, Step } from "./events";
 
 export interface DetectInput {
     stub: Pick<
@@ -22,6 +29,7 @@ export interface DetectInput {
         | "newer"
         | "cardType"
         | "interval"
+        | "due"
     >;
     /** Null if Bunpro has no record of the item. */
     review: ReviewState | null;
@@ -33,10 +41,17 @@ export interface DetectInput {
     now: number;
     /** The SRS interval modifier of the stub's item type. */
     modifier: number;
+    /** The time zone of the Bunpro account. */
+    timeZone: string;
     /** Which side of Anki's interval the parking stage errs on. */
     stageRule: StageRule;
-    /** A full check: also move an item due on both sides to its stage. */
+    /**
+     * A full check: also move an item due on both sides to its stage, and set a
+     * stage again whose date is before Anki's.
+     */
     correctDueStage: boolean;
+    /** Anki's today; null if it can't be had. */
+    ankiDay: AnkiDay | null;
 }
 
 /** What to do with the stub, in order. */
@@ -248,7 +263,7 @@ const settled = ({ stub, dueInAnki }: Context): boolean =>
  * Master item that Master+ brought back: raising it to Master again restarts
  * its date.
  */
-const parkStep = ({ review, parkStage }: Context): Step => ({
+const parkStep = ({ review, parkStage }: Context): Park => ({
     kind: "park",
     review,
     stage: parkStage,
@@ -281,6 +296,42 @@ function atStageForInterval(ctx: Context): Step[] | null {
         ctx.dueStage !== null &&
         ctx.review.streak !== ctx.dueStage
         ? [ankiDueStep(ctx)]
+        : null;
+}
+
+/** The local calendar date of `at`, as the time it starts. */
+const dateOf = (at: number) => new Date(at).setHours(0, 0, 0, 0);
+
+/**
+ * Not an invariant: what keeps rule 5 from being needed. A stage's days count
+ * from when it's set, so a date before Anki's would bring the item back too
+ * early: the stage is set again once that reaches Anki's date. Comes after
+ * rules 4 to 6, so a settled item here is at `parkStage` and not due on Bunpro.
+ */
+function dateBeforeAnkis(
+    ctx: Context,
+    { now, modifier, timeZone, ankiDay }: DetectInput,
+): Step[] | null {
+    const { stub, review, parkStage } = ctx;
+    const dueAt = ankiDay && dayStarts(ankiDay, stub.due);
+    // Not Master: Master+ dates it differently, so it might never get there.
+    if (
+        !ctx.correctDueStage ||
+        !settled(ctx) ||
+        parkStage >= MASTER_STAGE ||
+        review.nextReview === null ||
+        dueAt === null
+    )
+        return null;
+    // Predicted only for a date that's early now: it reads the zone's calendar.
+    if (dateOf(Date.parse(review.nextReview)) >= dateOf(dueAt)) return null;
+    const set = nextReviewDates(now, parkStage, modifier, timeZone);
+    // Which timing the user has can't be read, so both must reach Anki's.
+    // Hourly's by the time: Anki's day may start after the hour it gives.
+    // Daily's by the date only, as it always gives 3 AM.
+    // Once set, Bunpro's date is Anki's or later, so it isn't set again.
+    return set.hourly >= dueAt && dateOf(set.daily) >= dateOf(dueAt)
+        ? [{ ...parkStep(ctx), dueAt }]
         : null;
 }
 
@@ -327,7 +378,8 @@ export function detect(input: DetectInput): Plan {
     const due =
         dueInAnkiIsDueOnBunpro(ctx) ??
         notDueInAnkiIsNotDueOnBunpro(ctx) ??
-        atStageForInterval(ctx);
+        atStageForInterval(ctx) ??
+        dateBeforeAnkis(ctx, input);
     return {
         kind: "steps",
         steps: [...steps, ...(due ?? [{ kind: "inStep" }])],

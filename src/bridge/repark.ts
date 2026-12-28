@@ -83,11 +83,16 @@ export async function setStages(
     return change();
 }
 
-/** Sets the item's stage, writing only what's needed; null if nothing was. */
+/**
+ * Sets the item's stage, writing only what's needed; null if nothing was. An
+ * item parked at the stage is set again only if its next review is still
+ * `replace`: one changed since it was read isn't forced.
+ */
 export async function repark(
     item: ItemRef,
     reviewId: number,
     stage: number,
+    replace?: string | null,
 ): Promise<Moved | null> {
     const current = await reviewOf(item, reviewId).catch((error: unknown) => {
         throw new MoveError(stage, error, null);
@@ -97,7 +102,8 @@ export async function repark(
     const parked =
         current.nextReview !== null &&
         Date.parse(current.nextReview) > Date.now();
-    if (current.streak === stage && parked) return null;
+    if (current.streak === stage && parked && current.nextReview !== replace)
+        return null;
     // Only a raise sets next_review from now; drop below first if needed.
     return setStages(
         item,

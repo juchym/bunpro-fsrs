@@ -402,20 +402,21 @@ export async function handleAddBack(
     }
 }
 
-/** Re-parks the item at its interval's stage; false if it was there already. */
+/** Re-parks the item at its interval's stage; false if nothing needed writing. */
 export async function handlePark(
     stub: Stub,
     item: ItemRef,
-    { review, stage }: Park,
+    { review, stage, dueAt }: Park,
     report: Report,
 ): Promise<boolean> {
-    const change = await repark(item, review.id, stage);
+    const change = await repark(item, review.id, stage, review.nextReview);
     if (!change) return false;
     await report(change, {
         why: "park",
         stage,
         interval: stub.interval,
         blocked: blockedBy(stub.queue),
+        dueAt,
     });
     return true;
 }

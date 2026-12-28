@@ -460,7 +460,7 @@ describe("rules 5 and 6: not due in Anki → not due on Bunpro, at the interval'
 
     it("moves an item to the other rule's stage at the next full check, and back", async () => {
         // 10 d: stage 7 (12 d) under Later, stage 6 (8 d) under Earlier.
-        setup([{ gp: 19, streak: 7, due: DAY0 + 3, next: NOW + D }]);
+        setup([{ gp: 19, streak: 7, due: DAY0 + 3, next: NOW + 3 * D }]);
         await t.full();
         expect(world().bunpro).toEqual([]);
         t.stageRule.save("earlier");
@@ -770,16 +770,22 @@ describe("rules 5 and 6: not due in Anki → not due on Bunpro, at the interval'
     });
 
     describe("before Bunpro releases it", () => {
+        // 02:00 on the day Anki has the item due, from its 4 AM: a date of
+        // Bunpro's on that day isn't before Anki's.
+        const night = new Date(2026, 11, 14, 2, 0).getTime();
+
         it("does nothing in a full check, even a few minutes before", async () => {
+            vi.setSystemTime(night);
             setup([
-                { gp: 11, streak: 7, due: DAY0 + 1, next: NOW + 30 * 60e3 },
+                { gp: 11, streak: 7, due: DAY0 + 1, next: night + 30 * 60e3 },
             ]);
             await t.full();
             expect(world().bunpro).toEqual([]);
         });
 
         it("does nothing a millisecond before release", async () => {
-            setup([{ gp: 33, streak: 7, due: DAY0 + 1, next: NOW + 1 }]);
+            vi.setSystemTime(night);
+            setup([{ gp: 33, streak: 7, due: DAY0 + 1, next: night + 1 }]);
             await t.full();
             expect(world().bunpro).toEqual([]);
         });
@@ -789,6 +795,239 @@ describe("rules 5 and 6: not due in Anki → not due on Bunpro, at the interval'
             await t.full();
             expect(nextOf(12)).toBeGreaterThanOrEqual(dayStart(DAY0 + 1));
         });
+    });
+});
+
+describe("a date before Anki's: the stage is set again", () => {
+    const again = ["set 10 5", "set 10 6"];
+    const date = (ms: number) => new Date(ms).toDateString();
+    /** The day `days` after the 13th, at `hour`. */
+    const later = (days: number, hour = 10, minute = 0) =>
+        new Date(2026, 11, 13 + days, hour, minute).getTime();
+    /** A full check at `now`, Anki's due day `dueIn` days on; its writes. */
+    async function checkAt(now: number, dueIn: number) {
+        vi.setSystemTime(now);
+        stub(1).due = DAY0 + dueIn;
+        world().bunpro.length = 0;
+        await t.full();
+        return [...world().bunpro];
+    }
+    /**
+     * Stage 6 (8 d), set at 10:00 today for a 9 d interval, as `rounding`
+     * dates it.
+     */
+    function set(rounding: "daily" | "hourly" = "daily") {
+        world().rounding = rounding;
+        t.stageRule.save("earlier");
+        const next = later(8, rounding === "daily" ? 3 : 10);
+        setup([{ gp: 1, streak: 6, goodIvl: 9, due: DAY0 + 9, next }]);
+    }
+
+    describe.each(["daily", "hourly"] as const)(
+        "with %s timing",
+        (rounding) => {
+            it("sets it on day 1 only, giving Anki's date", async () => {
+                set(rounding);
+                for (let day = 0; day <= 8; day++) {
+                    expect(await checkAt(later(day), 9 - day)).toEqual(
+                        day === 1 ? again : [],
+                    );
+                    if (day >= 1) expect(date(nextOf(1))).toBe(date(later(9)));
+                }
+                // Due in Anki now. Daily timing released it at 3 AM; hourly
+                // only would at 10:00, so rule 4 makes it due.
+                stub(1).isDue = true;
+                expect(await checkAt(later(9, 5), 0)).toEqual(
+                    rounding === "daily" ? [] : ["set 10 7", "set 10 6"],
+                );
+                expect(nextOf(1)).toBeLessThanOrEqual(Date.now());
+            });
+
+            it("sets it once when the script comes back on day 3", async () => {
+                set(rounding);
+                await checkAt(later(0), 9);
+                for (let day = 3; day <= 8; day++)
+                    expect(await checkAt(later(day), 9 - day)).toEqual(
+                        day === 3 ? again : [],
+                    );
+            });
+        },
+    );
+
+    it("sets it once under Later after a wrap-up dated it early", async () => {
+        // 7 d: stage 6, but the wrap-up put it half as far.
+        setup([
+            {
+                gp: 1,
+                streak: 6,
+                goodIvl: 7,
+                due: DAY0 + 7,
+                next: later(4, 3),
+            },
+        ]);
+        expect(await checkAt(NOW, 7)).toEqual(again);
+        expect(await checkAt(NOW + H, 7)).toEqual([]);
+        expect(await checkAt(later(1), 6)).toEqual([]);
+    });
+
+    it("says so, with Anki's date", async () => {
+        set();
+        vi.setSystemTime(later(1));
+        stub(1).due = DAY0 + 8;
+        const before = nextOf(1);
+        const out = await t.full();
+        expect(texts(out)).toBe(
+            `gp1: stage 6 → 6, ${nexts(before, nextOf(1))}. Reason: due in Anki ${when(dayStart(DAY0 + 8))}.`,
+        );
+        expect(world().refreshes).toBe(1);
+    });
+
+    it.each([
+        ["suspended", -1],
+        ["buried", -2],
+    ])("sets it for a %s card, saying it is", async (state, queue) => {
+        set();
+        vi.setSystemTime(later(1));
+        Object.assign(stub(1), { queue, due: DAY0 + 8 });
+        const out = await t.full();
+        expect(world().bunpro).toEqual(again);
+        expect(texts(out)).toContain(`(its card is ${state} in Anki)`);
+    });
+
+    it("sets it in a check of the reviews a change on the page names", async () => {
+        set();
+        vi.setSystemTime(later(1));
+        stub(1).due = DAY0 + 8;
+        await t.syncAfterAction([review(1).id]);
+        expect(world().bunpro).toEqual(again);
+    });
+
+    it("isn't forced if the date changed since it was read", async () => {
+        set();
+        atHydrate(2, () => (review(1).next = later(8, 12)));
+        expect(await checkAt(later(1), 8)).toEqual([]);
+    });
+
+    it("does nothing, and reports nothing, with Anki's day number unknown", async () => {
+        set();
+        world().oldAnkiConnect = true;
+        world().dayUnknown = true;
+        vi.setSystemTime(later(1));
+        stub(1).due = DAY0 + 8;
+        const out = await t.full();
+        expect(world().bunpro).toEqual([]);
+        expect(texts(out)).toBe(
+            "Nothing to change: Bunpro matches Anki for the bridged item.",
+        );
+    });
+
+    it.each([
+        [5, "gp1: not moved to stage 6. Reason:"],
+        [6, "moving it to stage 6 failed halfway"],
+    ])("reports a failure to set stage %i", async (failing, failure) => {
+        set();
+        world().failStage.add(failing);
+        vi.setSystemTime(later(1));
+        stub(1).due = DAY0 + 8;
+        const out = await t.full();
+        expect(texts(out)).toContain(failure);
+    });
+
+    describe.each(["daily", "hourly"] as const)(
+        "writes nothing an hour later (%s timing)",
+        (rounding) => {
+            it.each(
+                [0, 4, 23].flatMap((rollover) =>
+                    [
+                        [0, 30],
+                        [2, 0],
+                        [3, 30],
+                        [10, 0],
+                        [23, 30],
+                    ].map(
+                        ([hour = 0, minute = 0]) =>
+                            [rollover, hour, minute] as const,
+                    ),
+                ),
+            )("with Anki's day at %i, now %i:%i", async (rollover, h, m) => {
+                const now = later(0, h, m);
+                vi.setSystemTime(now);
+                world().rounding = rounding;
+                world().rolloverHour = rollover;
+                setup([{ gp: 1, streak: 6, goodIvl: 7, next: now + 3 * D }]);
+                expect(await checkAt(now, 7)).toEqual(again);
+                const dueAt = dayStart(DAY0 + 7);
+                // The fake's today is always DAY0: recount past a rollover.
+                vi.setSystemTime(now + H);
+                const dueIn = Math.round((dueAt - dayStart(DAY0)) / D);
+                expect(await checkAt(now + H, dueIn)).toEqual([]);
+            });
+        },
+    );
+
+    describe.each(["daily", "hourly"] as const)(
+        "with Anki's day starting at 10 (%s timing)",
+        (rounding) => {
+            // Full checks at half past, the first at `from` o'clock today.
+            it.each([0, 13])(
+                "sets it once, not before Anki's day (from %i)",
+                async (from) => {
+                    world().rounding = rounding;
+                    world().rolloverHour = 10;
+                    setup([
+                        { gp: 1, streak: 6, goodIvl: 8, next: NOW + 3 * D },
+                    ]);
+                    const dueAt = later(8, 10);
+                    const sets: string[][] = [];
+                    for (let hour = from; hour < 72; hour++) {
+                        const now = later(0, hour, 30);
+                        vi.setSystemTime(now);
+                        // The fake's today is always DAY0.
+                        const dueIn = Math.round((dueAt - dayStart(DAY0)) / D);
+                        const writes = await checkAt(now, dueIn);
+                        if (writes.length > 0) sets.push(writes);
+                    }
+                    expect(sets).toEqual([again]);
+                    // Set in the first check from 10:00, when Anki's day starts.
+                    const hourly = later(8, Math.max(from, 10));
+                    expect(nextOf(1)).toBe(
+                        rounding === "hourly" ? hourly : later(8, 3),
+                    );
+                },
+            );
+        },
+    );
+
+    // On both sides of the browser's zone, wherever the tests run.
+    describe.each([
+        "Pacific/Kiritimati",
+        "Asia/Kolkata",
+        "UTC",
+        "America/St_Johns",
+        "Pacific/Pago_Pago",
+    ])("with the account in %s", (timeZone) => {
+        it.each(["daily", "hourly"] as const)(
+            "sets it exactly once (%s timing)",
+            async (rounding) => {
+                world().timeZone = timeZone;
+                world().rounding = rounding;
+                setup([{ gp: 1, streak: 6, goodIvl: 8, next: NOW + 3 * D }]);
+                const sets: string[][] = [];
+                for (let hour = 0; hour < 72; hour++) {
+                    const now = NOW + hour * H;
+                    vi.setSystemTime(now);
+                    const dueIn = Math.round(
+                        (later(8, 4) - dayStart(DAY0)) / D,
+                    );
+                    const writes = await checkAt(now, dueIn);
+                    if (writes.length > 0) sets.push(writes);
+                }
+                expect(sets).toEqual([again]);
+                expect(new Date(nextOf(1)).setHours(0)).toBeGreaterThanOrEqual(
+                    new Date(later(8)).setHours(0),
+                );
+            },
+        );
     });
 });
 

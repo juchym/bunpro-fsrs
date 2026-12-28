@@ -1636,6 +1636,8 @@ describe("the write run's preconditions and dates", () => {
     it.each([
         ["too late, going up", 8, 27, stages],
         ["too early, going up", 8, 20, stages],
+        // 4 h for 8: only the script's prediction rules it out.
+        ["before the script's prediction", 2, 1 / 6, stages],
         ["too late, on an answered word", 2, 27, answerCorrectly],
     ])("fails on a raise dated %s", async (_, stage, wrong, scenario) => {
         const run = await prepare();
