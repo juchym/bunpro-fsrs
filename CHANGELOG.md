@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- In the Log, an item's title links to its Bunpro page (opens in a new tab), for entries from
+  1.1.0 on.
 - An item Bunpro would bring back before Anki's due date now has its stage set again once that
   reaches Anki's date (checked once an hour, below Master), so it doesn't come due too early.
   This mostly concerns the _Earlier_ stage setting, and items just out of a wrap-up.

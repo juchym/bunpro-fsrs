@@ -229,5 +229,12 @@ export async function fetchRecordsFor(
     return out;
 }
 
+const pageUrl = (type: ReviewableType, ref: string) =>
+    `https://bunpro.jp/${ITEM_PATHS[type].page}/${ref}`;
+
 export const itemLink = (item: Item) =>
-    `https://bunpro.jp/${ITEM_PATHS[item.type].page}/${encodeURIComponent(item.slug)}`;
+    pageUrl(item.type, encodeURIComponent(item.slug));
+
+/** The item's page when only its ID is known: Bunpro takes it in place of the slug. */
+export const itemPageById = ({ type, id }: ItemRef) =>
+    pageUrl(type, String(id));

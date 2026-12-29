@@ -44,6 +44,10 @@ const shownButton = () =>
 const button = () =>
     screen.queryByRole<HTMLButtonElement>("button", { name: "Recover" });
 
+/** Matches an entry by its whole text: its title is a link of its own. */
+const entryText = (pattern: RegExp) => (_: string, element: Element | null) =>
+    element?.className === "text" && pattern.test(element.textContent);
+
 describe("the log's Recover button", () => {
     it("is disabled while it runs, and leaves the entry without it", async () => {
         const shown = await shownButton();
@@ -52,9 +56,11 @@ describe("the log's Recover button", () => {
 
         await viWaitFor(() => expect(shown.disabled).toBe(true));
         await viWaitFor(() => expect(button()).toBeNull());
-        expect(screen.getByText(/^gp20: 1 answer not sent /)).toBeTruthy();
+        expect(
+            screen.getByText(entryText(/^gp20: 1 answer not sent /)),
+        ).toBeTruthy();
         await screen.findByText(
-            /^gp20: Good sent .* recovered from the Log\.$/,
+            entryText(/^gp20: Good sent .* recovered from the Log\.$/),
         );
         expect(world().anki).toContain("answer 2000 3");
     });
@@ -65,7 +71,7 @@ describe("the log's Recover button", () => {
 
         fireEvent.click(shown);
 
-        await screen.findByText(/^gp20: not recovered\. Reason: /);
+        await screen.findByText(entryText(/^gp20: not recovered\. Reason: /));
         await viWaitFor(() => expect(button()?.disabled).toBe(false));
     });
 });

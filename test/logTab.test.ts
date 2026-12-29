@@ -499,3 +499,125 @@ describe("Export", () => {
         expect(screen.queryByText(/Couldn't export/)).toBeNull();
     });
 });
+
+describe("an item's title", () => {
+    const grammar = { type: "GrammarPoint", id: 18 } as const;
+    const vocab = { type: "Vocab", id: 1030 } as const;
+    const about = (item: typeof grammar | typeof vocab) => ({
+        item,
+        reviewId: item.id,
+        review: { before: null },
+        card: { before: null },
+    });
+    const texts = () => import("@/bridge/entries");
+
+    async function show(text: string, stats?: object[]) {
+        seed([{ ...entry(1, text), ...(stats ? { stats } : {}) }]);
+        await open();
+        await see([text]);
+        return screen.queryByRole("link");
+    }
+
+    it.each([
+        [grammar, "～てやる", "https://bunpro.jp/grammar_points/18"],
+        [vocab, "銀行", "https://bunpro.jp/vocabs/1030"],
+    ])("links to its page (%o)", async (item, title, url) => {
+        const { notSyncedEntry } = await texts();
+        const link = await show(notSyncedEntry(title, "no card"), [
+            about(item),
+        ]);
+        expect(link?.textContent).toBe(title);
+        expect(link?.getAttribute("href")).toBe(url);
+        expect(link?.getAttribute("target")).toBe("_blank");
+        expect(link?.getAttribute("rel")).toBe("noreferrer");
+    });
+
+    it("links in the item's own bridged and unbridged entries", async () => {
+        const { bridgedEntry, lessonBridgedEntry, unbridgedEntry } =
+            await texts();
+        const card = {
+            cardId: 1,
+            type: "new",
+            queue: 0,
+            interval: 0,
+            ease: 0,
+            reps: 0,
+            lapses: 0,
+            due: null,
+            memory: null,
+        };
+        const all = [
+            bridgedEntry("銀行", 3, card, null),
+            lessonBridgedEntry("銀行", 1),
+            unbridgedEntry("銀行", 3, card, null),
+            unbridgedEntry("銀行", null, null, null),
+        ];
+        seed(
+            all.map((text, i) => ({
+                ...entry(i + 1, text),
+                stats: [about(vocab)],
+            })),
+        );
+        await open();
+        await count(all.length);
+        expect(
+            screen.getAllByRole("link").map((link) => link.textContent),
+        ).toEqual(all.map(() => "銀行"));
+    });
+
+    it("links up to the first colon of a title that has one", async () => {
+        const { notSyncedEntry } = await texts();
+        const link = await show(notSyncedEntry("A: B", "no card"), [
+            about(vocab),
+        ]);
+        expect(link?.textContent).toBe("A");
+    });
+
+    it.each([
+        ["without statistics", undefined],
+        ["with none", []],
+        ["about several items", [about(grammar), about(vocab)]],
+    ])("is plain in an entry %s", async (_, stats) => {
+        const { notSyncedEntry } = await texts();
+        expect(await show(notSyncedEntry("銀行", "no card"), stats)).toBeNull();
+    });
+
+    it.each(["Nothing to change", ": not synced."])(
+        "is not made up for %j",
+        async (text) => {
+            expect(await show(text, [about(vocab)])).toBeNull();
+        },
+    );
+
+    it.each(["N5", "JLPT: N5"])(
+        "isn't linked in the entries of the deck %s",
+        async (deck) => {
+            const {
+                deckBridgedEntry,
+                deckStoppedEntry,
+                deckUnbridgedEntry,
+                notUnbridgedEntry,
+            } = await texts();
+            const all = [
+                deckBridgedEntry(deck, 1, 0),
+                deckBridgedEntry(deck, 1, 1),
+                deckBridgedEntry(deck, 0, 2),
+                deckBridgedEntry(deck, 12, 34),
+                deckUnbridgedEntry(deck, 1),
+                deckUnbridgedEntry(deck, 12),
+                deckStoppedEntry(deck, 1, new Error("Anki is closed.")),
+                deckStoppedEntry(deck, 12, new Error("Anki is closed.")),
+                notUnbridgedEntry(deck, "Anki is closed."),
+            ];
+            seed(
+                all.map((text, i) => ({
+                    ...entry(i + 1, text),
+                    stats: [about(vocab)],
+                })),
+            );
+            await open();
+            await count(all.length);
+            expect(screen.queryByRole("link")).toBeNull();
+        },
+    );
+});

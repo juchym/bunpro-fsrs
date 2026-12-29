@@ -1,8 +1,10 @@
 /** Settings → Log: every message the script told, newest first. */
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
+import { entryTitle } from "@/bridge/entries";
 import { exportName, logExport } from "@/bridge/logExport";
 import { recover } from "@/bridge/recover";
+import { itemPageById } from "@/bunpro/items";
 import {
     clearNotifications,
     loadAllNotifications,
@@ -40,6 +42,22 @@ function Recover({ id }: { id: number }) {
     );
 }
 
+/** An entry's text; if it is about one item, its title links to the item's page. */
+function Text({ text, stats }: LogEntry) {
+    const [first, ...others] = stats ?? [];
+    const title = first && others.length === 0 ? entryTitle(text) : null;
+    if (!first || title === null) return <span class="text">{text}</span>;
+    return (
+        <span class="text">
+            {/* A new tab: the user may be in a review session. */}
+            <a href={itemPageById(first.item)} target="_blank" rel="noreferrer">
+                {title}
+            </a>
+            {text.slice(title.length)}
+        </span>
+    );
+}
+
 function Entry({ entry }: { entry: LogEntry }) {
     const [name, Icon] = KINDS[entry.kind];
     return (
@@ -48,7 +66,7 @@ function Entry({ entry }: { entry: LogEntry }) {
             <span class={`kind ${entry.kind}`} role="img" aria-label={name}>
                 <Icon size={16} />
             </span>
-            <span class="text">{entry.text}</span>
+            <Text {...entry} />
             {entry.recover && <Recover id={entry.id} />}
         </li>
     );

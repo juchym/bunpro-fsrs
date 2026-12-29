@@ -27,6 +27,7 @@ import { chunks, messageOf, plural } from "@/util";
 import {
     bridgedEntry,
     deckBridgedEntry,
+    deckStoppedEntry,
     deckUnbridgedEntry,
     itemStats,
     notBridgedEntry,
@@ -128,11 +129,9 @@ export async function bridgeDeck(
                 });
         }
     } catch (error) {
-        notify(
-            "error",
-            `${title}: bridging stopped after ${plural(created, "item")}: ${messageOf(error)}`,
-            { stats: await stats() },
-        );
+        notify("error", deckStoppedEntry(title, created, error), {
+            stats: await stats(),
+        });
         throw error;
     }
     onProgress(entries.length, entries.length);

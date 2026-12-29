@@ -238,6 +238,14 @@ describe("items", () => {
         );
     });
 
+    it.each([
+        ["GrammarPoint", 18, "https://bunpro.jp/grammar_points/18"],
+        ["Vocab", 1030, "https://bunpro.jp/vocabs/1030"],
+    ] as const)("links to a %s by its ID", async (type, id, url) => {
+        const { itemPageById } = await items();
+        expect(itemPageById({ type, id })).toBe(url);
+    });
+
     it("refuses an item reply it can't read", async () => {
         world().items.push({ ...gp(5), title: 5 as unknown as string });
         const { fetchItem } = await items();

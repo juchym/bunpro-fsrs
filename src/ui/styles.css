@@ -464,6 +464,9 @@ select:focus {
     min-width: 0;
     overflow-wrap: anywhere;
 }
+.notifications .text a {
+    text-decoration: none;
+}
 .notifications .recover {
     flex: none;
     margin-left: auto;

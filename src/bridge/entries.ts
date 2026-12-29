@@ -264,6 +264,31 @@ export function deckBridgedEntry(
 export const deckUnbridgedEntry = (title: string, stubs: number) =>
     `${title}: unbridged ${plural(stubs, "item")}.`;
 
+export const deckStoppedEntry = (
+    title: string,
+    created: number,
+    error: unknown,
+) =>
+    `${title}: bridging stopped after ${plural(created, "item")}: ${messageOf(error)}`;
+
+/**
+ * The texts that start with a deck's title, or may: a deck's failed unbridging
+ * reads like an item's. Matched past the title, which may contain ": ".
+ */
+const DECK_TEXTS = [
+    /: bridged \d+ items?(, \d+ (was|were) already bridged)?\.$/,
+    /: unbridged \d+ items?\.$/,
+    /: bridging stopped after \d+ items?: /,
+    /: not unbridged\. Reason: /,
+];
+
+/** The item's title an entry about one item starts with; null if it may not. */
+export function entryTitle(text: string): string | null {
+    const end = text.indexOf(": ");
+    if (end <= 0 || DECK_TEXTS.some((deck) => deck.test(text))) return null;
+    return text.slice(0, end);
+}
+
 /** The user linked a deck; `replaced`: the deck linked until then, if any. */
 export function linkedEntry(deckId: number, replaced: number | null): string {
     let after = "";
