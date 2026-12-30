@@ -72,8 +72,19 @@ All changes are since 0.2.4. The script is the same as 1.0.0-rc.1.
 
 **Upgrading needs a manual step in Anki.** The stub's state field is renamed from
 `BunproCounts` to `BridgeState` and holds versioned JSON; until you rename it, nothing syncs.
-See "Upgrading from before 1.0" in the README. After it, the first full check moves your
+The steps are under "Upgrading from before 1.0" below. After it, the first full check moves your
 bridged items to the stages described below.
+
+### Upgrading from before 1.0
+
+1. Open Bunpro in a browser with the script and let it sync (after any reviews on other
+   devices), and check no answer is waiting (no "will retry" notices). The old field's
+   contents are replaced on the next sync, so answers given elsewhere and not yet synced
+   would not reach Anki.
+2. Close your Bunpro tabs, and Anki's Browser and editor.
+3. In Anki, Tools → Manage Note Types → the stub type → Fields: rename `BunproCounts` to
+   `BridgeState`. A rename alone doesn't need a one-way full sync: AnkiWeb syncs it as usual.
+4. Update the script in every browser you use it in.
 
 ### Following Anki
 

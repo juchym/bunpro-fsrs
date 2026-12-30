@@ -1,4 +1,4 @@
-/** syncDue: Bunpro follows Anki one way, by the rules of INVARIANTS.md. */
+/** syncDue: Bunpro follows Anki one way, by the rules of docs/invariants.md. */
 import {
     afterEach,
     beforeEach,

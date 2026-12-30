@@ -1,6 +1,6 @@
 /**
  * Syncing Bunpro to Anki, one way: Anki decides the schedule and Bunpro
- * follows, by the rules of INVARIANTS.md:
+ * follows, by the rules of docs/invariants.md:
  *
  * 1. Not new in Anki → in reviews on Bunpro: an item removed from them is added
  *    back (and moved to the stage of rule 6). To stop studying an item,

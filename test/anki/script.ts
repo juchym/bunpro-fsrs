@@ -14,7 +14,7 @@ import { next, realAnki } from "./backend";
 
 export const anki = realAnki();
 
-/** Bunpro's stage intervals in days, as INVARIANTS.md's rule 6 reads them. */
+/** Bunpro's stage intervals in days, as docs/invariants.md's rule 6 reads them. */
 const STAGE_DAYS = [0, 1 / 6, 1 / 3, 1, 2, 4, 8, 12, 24, 48, 96, 176, 730];
 
 /** The stage an Anki interval asks for under "Later": the lowest at least as long. */
@@ -177,7 +177,7 @@ export const errors = () =>
         .notices.filter((n) => n.kind === "error")
         .map((n) => n.text);
 
-/** INVARIANTS.md's rules, checked for each card against the simulated Bunpro. */
+/** docs/invariants.md's rules, checked for each card against the simulated Bunpro. */
 export async function expectInSync(cards: number[]): Promise<void> {
     const due = await anki.call<number[]>("findCards", {
         query: `(${cards.map((c) => `cid:${c}`).join(" OR ")}) is:due`,

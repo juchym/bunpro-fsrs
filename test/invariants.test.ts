@@ -1,5 +1,5 @@
 /**
- * INVARIANTS.md, checked by brute force: every mix of the states below goes
+ * docs/invariants.md, checked by brute force: every mix of the states below goes
  * through one full sync, and the rules must hold afterwards. The rules are
  * worked out here on their own, not with the script's code. Rule 3 (answers)
  * is left to the other tests.
