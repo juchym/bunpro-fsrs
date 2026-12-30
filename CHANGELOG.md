@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
+
+Nothing to do when upgrading from 1.1.
 
 - In the Log, an item's title links to its Bunpro page (opens in a new tab), for entries from
   1.1.0 on.
