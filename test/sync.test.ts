@@ -151,6 +151,19 @@ describe("rule 4: due in Anki → due on Bunpro", () => {
         );
     });
 
+    it("skips a stub that names no item and syncs the others", async () => {
+        setup([
+            { gp: 1, isDue: true, next: NOW + D },
+            { gp: 2, isDue: true, next: NOW + D },
+        ]);
+        stub(1).type = "Kanji";
+        const out = await t.full();
+        expect(world().bunpro).toEqual(["set 20 8", "set 20 7"]);
+        expect(texts(out)).toBe(
+            `gp2: stage 5 → 7, ${nexts(NOW + D, nextOf(2))}. Reason: due in Anki.`,
+        );
+    });
+
     it("leaves an item due in both", async () => {
         setup([{ gp: 2, isDue: true, next: NOW - H }]);
         await t.quick();
@@ -364,6 +377,14 @@ describe("rule 4: the stage of an item made due", () => {
         expect(nextOf(1)).toBeLessThanOrEqual(Date.now());
     });
 
+    it("refreshes the due counts when a move fails halfway", async () => {
+        setup([{ gp: 1, ...dueInAnki, streak: 3, goodIvl: 1 }]);
+        world().failStage.add(3);
+        await t.quick();
+        expect(world().bunpro).toEqual(["set 10 4"]);
+        expect(world().refreshes).toBe(1);
+    });
+
     it("changes nothing when the raise fails", async () => {
         setup([{ gp: 1, ...dueInAnki, streak: 3, goodIvl: 1 }]);
         world().failStage.add(4);
@@ -500,6 +521,16 @@ describe("rules 5 and 6: not due in Anki → not due on Bunpro, at the interval'
         await t.full();
         expect(world().bunpro).toEqual(["set 140 6"]);
         expect(nextOf(14)).toBeGreaterThanOrEqual(dayStart(DAY0 + 3));
+    });
+
+    it("uses the vocab modifier for a vocab stub", async () => {
+        // Anki's interval is 10 d: stage 6 at vocab's ×2, but 8 at grammar's
+        // ×0.5 and 7 with none.
+        world().modifiers = { grammar: 0.5, vocab: 2 };
+        setup([{ gp: 17, due: DAY0 + 3, goodIvl: 10, next: NOW + 3 * D }]);
+        stub(17).type = "Vocab";
+        await t.full();
+        expect(world().bunpro).toEqual(["set 170 6"]);
     });
 
     it("parks no later than needed with a modifier above 1", async () => {
@@ -1114,6 +1145,19 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
         ]);
     });
 
+    it("counts a reset card scheduled again meanwhile as in step", async () => {
+        setup([
+            { gp: 70, queue: 0, due: 1, next: NOW + 9 * D },
+            { gp: 2, due: DAY0 + 3, next: NOW + 3 * D, goodIvl: 4 },
+        ]);
+        // After the check read the card as new, before it reads it again.
+        atHydrate(1, () => (stub(70).cardType = 2));
+        expect((await t.full()).map((r) => r.text)).toEqual([
+            "Nothing to change: Bunpro matches Anki for all 2 bridged items.",
+        ]);
+        expect(world().bunpro).toEqual([]);
+    });
+
     it("says answers are on their way when every stub waits for one", async () => {
         setup([{ gp: 20, due: DAY0 + 3, next: NOW + 3 * D }]);
         world().refuse.add(2000);
@@ -1564,7 +1608,10 @@ describe("rule 3: answers given elsewhere reach Anki", () => {
                     expect(await t.loadAnswers()).toEqual([]);
                     expect(world().bunpro).toEqual([]);
                     expect(told(out)).toEqual([ignored(2)]);
-                    expect(told(await t.full())).toEqual([]);
+                    // No error either: the item isn't reported at all.
+                    expect(texts(await t.full())).toBe(
+                        "Nothing to change: Bunpro matches Anki for the bridged item.",
+                    );
                 });
 
                 it("tells only the misses beyond those told", async () => {
@@ -3200,6 +3247,15 @@ describe("problems", () => {
         );
         expect(texts(await t.quick())).toBe("");
         expect(world().bunpro).toEqual([]);
+    });
+
+    it("reports another Bunpro account on every manual run, even once told", async () => {
+        setup([{ gp: 49, isDue: true, next: NOW + D }]);
+        world().userId = 2;
+        const mismatch = "signed in to Bunpro as user2";
+        expect(texts(await t.quick())).toContain(mismatch);
+        expect(texts(await t.full())).toContain(mismatch);
+        expect(texts(await t.full())).toContain(mismatch);
     });
 
     it("reports each problem once in automatic runs, every time in manual ones", async () => {

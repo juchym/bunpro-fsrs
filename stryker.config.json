@@ -11,6 +11,7 @@
     "fileName": "reports/mutation/index.html"
   },
   "concurrency": 4,
+  "timeoutMS": 60000,
   "tempDirName": ".stryker-tmp",
   "tsconfigFile": "no-tsconfig-rewrite.json",
   "tsconfigFile_comment": "tsconfigFile names no file on purpose: Stryker would rewrite tsconfig.json with TypeScript's JS API, which TypeScript 7 lacks, and this tsconfig needs no rewriting (no extends or references)."

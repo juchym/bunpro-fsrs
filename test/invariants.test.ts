@@ -18,6 +18,9 @@ import {
 } from "./fakes/world";
 import { load } from "./load";
 
+// Each takes about 6 s alone, but over 20 s on a busy, throttled CPU.
+vi.setConfig({ testTimeout: 60_000 });
+
 /** Bunpro's stage intervals in days, stages 0 to 12. */
 const STAGE_DAYS = [0, 1 / 6, 1 / 3, 1, 2, 4, 8, 12, 24, 48, 96, 176, 730];
 const STAGES = STAGE_DAYS.map((_, stage) => stage);

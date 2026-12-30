@@ -650,6 +650,12 @@ describe("forwarding", () => {
         await t.settled();
         expect(answers()).toEqual([]);
         expect(await t.loadAnswers()).toHaveLength(1);
+        expect(world().notices).toMatchObject([
+            {
+                kind: "warn",
+                text: "You're signed in to Bunpro as user2, but the Anki deck is linked to user1. The bridge is paused until you sign in as user1 or set it up again in Settings.",
+            },
+        ]);
     });
 
     it("waits with every review's answer while signed in to another account", async () => {
