@@ -41,7 +41,6 @@ import { QueueStorageError } from "@/queueDb";
 import { markSynced, tracked } from "@/status";
 
 import { bridgeLesson, lessonAnswers, takeLesson } from "./autoBridge";
-import type { Answer } from "./events";
 import {
     answerEntry,
     answerReason,
@@ -60,7 +59,6 @@ import {
     deleteAnswer,
     deleteSending,
     type CardStats,
-    type Lesson,
     loadAnswers,
     loadLink,
     saveAnswersAndEndFlight,
@@ -169,8 +167,6 @@ interface Sent {
 interface Run {
     /** The last of them: what Bunpro follows. */
     sent?: Sent;
-    /** The lesson, once the answer carrying it was met. */
-    lesson?: Lesson;
     /**
      * Bunpro's state for the lesson's answers, whose counts are recorded; null
      * if it couldn't be had. Read once a run, also if the lesson's first
@@ -341,7 +337,7 @@ async function reviewOf(
  */
 async function recordDropped(
     stub: Stub,
-    { reviewId, grade, review }: Answer,
+    { reviewId, grade, review }: StoredAnswer,
 ): Promise<ReviewState | null> {
     if (review) {
         await writeCounts(stub.noteId, countsOf(review));
@@ -377,7 +373,6 @@ async function forward(
     try {
         let stub = await findStubByReviewId(link, stored.reviewId);
         if (stored.lesson) {
-            run.lesson = stored.lesson;
             // A new lesson may get its stub now, if its type is switched on.
             const made =
                 !stub &&
@@ -421,8 +416,7 @@ async function forward(
                 if (last && run.sent) await follow(stub, run.sent);
                 return "done";
             }
-            const answer: Answer = {
-                kind: "answer",
+            const answer: StoredAnswer = {
                 ...stored,
                 ...(stored.review || !run.review ? {} : { review: run.review }),
             };
@@ -552,7 +546,7 @@ type Applied =
  */
 function liveCounts(
     stub: Stub,
-    { grade, fromLesson }: Answer,
+    { grade, fromLesson }: StoredAnswer,
     passed: boolean,
 ): Stub["counts"] {
     if (!stub.counts || grade === 1) return stub.counts;
@@ -578,7 +572,7 @@ function liveCounts(
  */
 async function applyToStub(
     stub: Stub,
-    answer: Answer,
+    answer: StoredAnswer,
     passed: boolean,
     onTaken: () => Promise<void>,
 ): Promise<Applied> {

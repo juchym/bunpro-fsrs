@@ -445,7 +445,11 @@ async function sync(
     const warned = new Set(reportedProblems.load());
     const problems: string[] = [];
     const resetOnBunpro: number[] = [];
-    let inStep = 0;
+    /**
+     * The stubs this check looked at, not left to waiting answers: with nothing
+     * to tell, all of them are in step.
+     */
+    let checked = 0;
     /** The items this check changed on Bunpro. */
     const changed = new Set<string>();
     /**
@@ -503,6 +507,7 @@ async function sync(
     for (const stub of stubs) {
         if (await waiting(stub)) continue;
         looked.add(stub.reviewId);
+        checked++;
         const { item, name } = stub;
         const found = byItem.get(itemKey(item));
         const review = found?.review ?? null;
@@ -589,22 +594,13 @@ async function sync(
                             await handleAnkiDue(stub, item, step, moved(stub));
                         break;
                     case "ankiNew":
-                        if (
-                            !(await handleAnkiNew(
-                                stub,
-                                item,
-                                step,
-                                moved(stub),
-                            ))
-                        )
-                            inStep++;
+                        await handleAnkiNew(stub, item, step, moved(stub));
                         break;
                     case "addBack":
                         await handleAddBack(stub, item, step, moved(stub));
                         break;
                     case "park":
-                        if (!(await handlePark(stub, item, step, moved(stub))))
-                            inStep++;
+                        await handlePark(stub, item, step, moved(stub));
                         break;
                     case "problem":
                         await problem(stub, review, step.key, {
@@ -612,7 +608,6 @@ async function sync(
                         });
                         break;
                     case "inStep":
-                        inStep++;
                         break;
                 }
             }
@@ -647,10 +642,10 @@ async function sync(
     if (manual && !told)
         report(
             "ok",
-            // None in step: each was left to its answers still waiting.
-            inStep === 0
+            // None checked: each was left to its answers still waiting.
+            checked === 0
                 ? "Nothing to change yet: answers are still on their way to Anki."
-                : `Nothing to change: Bunpro matches Anki for ${inStep === 1 ? "the bridged item" : `all ${inStep} bridged items`}.`,
+                : `Nothing to change: Bunpro matches Anki for ${checked === 1 ? "the bridged item" : `all ${checked} bridged items`}.`,
         );
     // Telling a reset ends that item's check (detect.ts leaves its due status
     // to the next one), and a quick check never asks about items not due in

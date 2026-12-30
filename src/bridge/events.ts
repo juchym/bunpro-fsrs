@@ -2,8 +2,8 @@
  * The events the bridge reacts to, each one a reason to change a stub or its
  * Bunpro review:
  *
- * 1. Answer: one grading of a review, an `Answer`, stored until Anki takes
- *    it (forward.ts sends them one at a time, in order). Heard in this
+ * 1. Answer: one grading of a review, a `StoredAnswer`, stored until Anki
+ *    takes it (forward.ts sends them one at a time, in order). Heard in this
  *    browser through the fetch hook, with the exact time; or found by
  *    polling (`FoundAnswers`, answers given on another device or browser):
  *    Bunpro's totals say how many there were; its history (the last 24 hours
@@ -44,7 +44,7 @@
  */
 import type { BridgeCounts } from "@/anki/stubs";
 import type { ReviewState } from "@/bunpro/items";
-import type { Change, StoredAnswer } from "@/storage";
+import type { Change } from "@/storage";
 import { messageOf } from "@/util";
 
 /** A move to `stage` on Bunpro failed; `change` is what was done before it did. */
@@ -64,14 +64,9 @@ export interface ReviewReplaced {
     reviewId: number;
 }
 
-/** Event 1: one answer Bunpro recorded for a review, as it waits in storage. */
-export interface Answer extends StoredAnswer {
-    kind: "answer";
-}
-
 /**
  * What detect.ts finds: answers given elsewhere, with Bunpro's state and how
- * many answers they stand for. handle.ts turns them into queued `Answer`s,
+ * many answers they stand for. handle.ts turns them into queued answers,
  * given Bunpro's history of the last 24 hours and the last session
  * (bunpro/history.ts).
  */

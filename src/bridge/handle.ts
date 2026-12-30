@@ -177,22 +177,17 @@ export async function handleFoundAnswers(
             ({ sources }) =>
                 (sources.lastSession ? "lastSession" : "last24h") === source,
         );
-    const sentGrades = (source: Source) =>
-        queued.filter((q) => q.source.kind === source).map((q) => q.grade);
-    // What a source left out, and what recovering it would need.
+    // What a source left out, and what recovering it would need. A source that
+    // left something out is off, so it sent nothing: `sent` is 0, and stored
+    // only because a tab running an older script rejects entries without it.
     const part = (source: Source): FoundPart => {
-        if (source === "older")
-            return experiments.older
-                ? {
-                      sent: olderCount,
-                      left: 0,
-                      grades: sentGrades(source),
-                      missed,
-                  }
-                : { sent: 0, left: olderCount, grades: olderGrades, missed };
+        if (source === "older") {
+            const left = experiments.older ? 0 : olderCount;
+            return { sent: 0, left, grades: olderGrades, missed };
+        }
         const entries = leftOf(source);
         return {
-            sent: sent.filter((entry) => sourceOf(entry) === source).length,
+            sent: 0,
             left: entries.length,
             grades: [...entries]
                 .reverse()
@@ -331,16 +326,16 @@ export async function handleAnkiDue(
  *
  * The card is read again first: another browser, which doesn't share our lock,
  * may have been bridging it (a new card until it's scheduled) or have deleted
- * it. False if so: nothing is removed or written.
+ * it. If so, nothing is removed or written.
  */
 export async function handleAnkiNew(
     stub: Stub,
     item: ItemRef,
     { review }: AnkiNew,
     report: Report,
-): Promise<boolean> {
+): Promise<void> {
     const now = (await readStubs([stub.cardId])).at(0);
-    if (now?.cardType !== 0) return false;
+    if (now?.cardType !== 0) return;
     const reply = await removeReview(review.id, item);
     const after = await afterChange(reply, item, review.id);
     await report(
@@ -348,7 +343,6 @@ export async function handleAnkiNew(
         { why: "ankiNew" },
     );
     await writeCounts(stub.noteId, { studied: 0, misses: 0 });
-    return true;
 }
 
 /** Moves an item just added back: left due at the stage, or parked at it. */
@@ -406,15 +400,15 @@ export async function handleAddBack(
     }
 }
 
-/** Re-parks the item at its interval's stage; false if nothing needed writing. */
+/** Re-parks the item at its interval's stage, writing only if needed. */
 export async function handlePark(
     stub: Stub,
     item: ItemRef,
     { review, stage, dueAt }: Park,
     report: Report,
-): Promise<boolean> {
+): Promise<void> {
     const change = await repark(item, review.id, stage, review.nextReview);
-    if (!change) return false;
+    if (!change) return;
     await report(change, {
         why: "park",
         stage,
@@ -422,5 +416,4 @@ export async function handlePark(
         blocked: blockedBy(stub.queue),
         dueAt,
     });
-    return true;
 }
