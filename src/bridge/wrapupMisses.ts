@@ -63,10 +63,9 @@ async function unheardCount(
     const waiting = (await loadAnswers())
         .filter((a) => a.reviewId === review.id && a.at < seen)
         .map((a) => a.grade);
-    const heard = trailingAgains([
-        ...(await reviewEases(stub.cardId)),
-        ...waiting,
-    ]);
+    // A reset on Bunpro clears its misses, but Anki's earlier Agains stay.
+    const logged = await reviewEases(stub.cardId, review.startedAt ?? 0);
+    const heard = trailingAgains([...logged, ...waiting]);
     return Math.max(0, misses - heard);
 }
 

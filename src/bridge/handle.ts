@@ -166,7 +166,11 @@ export async function handleFoundAnswers(
         if (!correct) lacked.push({ grade: 1, hour, source });
         lacked.push({ grade: 3, hour, source });
     }
-    const queued = dropHeardAgain(lacked, rows);
+    // A reset on Bunpro clears its misses, but Anki's earlier Agains stay.
+    const queued = dropHeardAgain(
+        lacked,
+        rows.filter((row) => row.id >= (review.startedAt ?? 0)),
+    );
     // A history entry not sent counts under the last session if it has it.
     const leftOf = (source: Source) =>
         notSent.filter(

@@ -717,9 +717,16 @@ export interface ReviewRow {
     ease: number;
 }
 
-/** The eases of the card's review-log rows, oldest first (by row ID). */
-export async function reviewEases(cardId: number): Promise<number[]> {
+/**
+ * The eases of the card's review-log rows from `since` (ms) on, oldest first
+ * (by row ID).
+ */
+export async function reviewEases(
+    cardId: number,
+    since = 0,
+): Promise<number[]> {
     return (await reviewRows(cardId))
+        .filter((row) => row.id >= since)
         .sort((a, b) => a.id - b.id)
         .map((row) => row.ease);
 }

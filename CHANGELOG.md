@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A miss you make on another device after resetting an item on Bunpro now reaches Anki. Before,
+  an unfinished miss from before the reset could be taken for it, so Anki never got the Again.
+
 ## 1.2.0
 
 Nothing to do when upgrading from 1.1.

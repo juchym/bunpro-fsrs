@@ -2731,6 +2731,58 @@ describe("an item reset on Bunpro", () => {
     });
 });
 
+describe("an Again from before a reset, at a later sync", () => {
+    const STARTED = NOW - 2 * H;
+    /**
+     * Anki has an open Again, taken at `againAt`. A sync tells of the reset at
+     * STARTED; then the item is missed on another device, its wrap-up passed
+     * there or not, and the next sync finds that.
+     */
+    const missedAfterReset = async (againAt: number, passed: boolean) => {
+        setup([{ gp: 20, due: DAY0 + 3, next: NOW + 3 * D }]);
+        world().reviewLog.push({ cardId: 2000, id: againAt, ease: 1 });
+        resetOnBunpro(20, STARTED);
+        await t.full();
+        expect(world().anki).toEqual(["counts 2001 0/0"]);
+        world().anki.length = 0;
+        vi.setSystemTime(NOW + 2 * H);
+        if (passed) {
+            Object.assign(review(20), { studied: 1, acc: 0 });
+            answeredElsewhere(20, 1, false);
+        } else review(20).misses = 1;
+        await t.full();
+    };
+
+    it("sends an Again for a miss still in wrap-up", async () => {
+        await missedAfterReset(STARTED - 1, false);
+        expect(answers()).toEqual(["answer 2000 1"]);
+    });
+
+    it("sends Again, then Good for a wrap-up passed elsewhere", async () => {
+        await missedAfterReset(STARTED - 1, true);
+        expect(answers()).toEqual(["answer 2000 1", "answer 2000 3"]);
+    });
+
+    it.each([
+        ["at the reset", STARTED],
+        ["after it", STARTED + 1],
+    ])("takes an Again %s as the miss still in wrap-up", async (_, againAt) => {
+        await missedAfterReset(againAt, false);
+        expect(answers()).toEqual([]);
+    });
+
+    it.each([
+        ["at the reset", STARTED],
+        ["after it", STARTED + 1],
+    ])(
+        "sends only the Good of a passed wrap-up, with an Again %s",
+        async (_, againAt) => {
+            await missedAfterReset(againAt, true);
+            expect(answers()).toEqual(["answer 2000 3"]);
+        },
+    );
+});
+
 describe("a stub ahead of Bunpro", () => {
     /** Stub at 38, Bunpro at 37; the stub made after Bunpro started the review. */
     const ahead = (gp: number, started: number) => {
