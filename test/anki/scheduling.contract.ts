@@ -1,6 +1,10 @@
 import { expect } from "vitest";
 
 import {
+    type Client,
+    makeCard,
+    makeDeck,
+    makeModel,
     newCard,
     next,
     realOnly,
@@ -20,6 +24,14 @@ interface CardInfo {
 }
 
 const DAY = 86400e3;
+
+/** A review card due today, and syncing's query for its note type's due cards. */
+async function dueQuery(anki: Client) {
+    const model = await makeModel(anki);
+    const { card } = await makeCard(anki, await makeDeck(anki), model);
+    await anki.call("setDueDate", { cards: [card], days: "0" });
+    return { card, query: `mid:${model.id} is:due` };
+}
 
 scenario(
     "setDueDate makes a review card due that many days from today",
@@ -138,7 +150,7 @@ scenario(
 scenario(
     "answerCards Good reschedules a due review card later",
     async (anki) => {
-        const { card } = await reviewCard(anki, 0);
+        const { card, query } = await dueQuery(anki);
         expect(
             await anki.call("answerCards", {
                 answers: [{ cardId: card, ease: 3 }],
@@ -147,10 +159,7 @@ scenario(
         const s = await scheduling(anki, card);
         expect(s).toMatchObject({ type: "review", due: { kind: "day" } });
         expect(s.due?.day).toBeGreaterThan(await today(anki));
-        // Syncing's query for due cards.
-        const due = await anki.call<number[]>("findCards", {
-            query: "-is:suspended -is:buried is:due",
-        });
+        const due = await anki.call<number[]>("findCards", { query });
         expect(due).not.toContain(card);
     },
 );
@@ -204,8 +213,7 @@ realOnly(
     "is:due lists a card due today until it is answered, and not a suspended one",
     "the fake's due state is a flag it sets itself, and it has no suspend",
     async (anki) => {
-        const { card } = await reviewCard(anki, 0);
-        const query = "-is:suspended -is:buried is:due";
+        const { card, query } = await dueQuery(anki);
         expect(await anki.call<number[]>("findCards", { query })).toContain(
             card,
         );

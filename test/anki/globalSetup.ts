@@ -104,7 +104,13 @@ async function installAnkiConnect(
     const settings = JSON.parse(await readFile(config, "utf8")) as object;
     await writeFile(
         config,
-        JSON.stringify({ ...settings, webBindPort: port }, null, 2),
+        JSON.stringify(
+            // AnkiConnect looks for requests on a timer, every 25 ms by
+            // default: too slow for a run that makes thousands.
+            { ...settings, webBindPort: port, apiPollInterval: 1 },
+            null,
+            2,
+        ),
     );
 }
 

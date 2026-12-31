@@ -4,7 +4,7 @@
  * fake, and this checks that real Anki behaves as they assume. Real clock:
  * all times are relative to now.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import {
     answeredElsewhere,
@@ -38,6 +38,34 @@ async function answer({ t }: Script, gp: number, correct: boolean) {
         token: `${gp}`,
     });
     await t.settled();
+}
+
+/** The relearning step of the deck's preset, until the test is over. */
+async function lapseStep({ link }: Script, minutes: number) {
+    const config = await anki.call<{ lapse: { delays: number[] } }>(
+        "getDeckConfig",
+        { deck: link.deckName },
+    );
+    const save = (delays: number[]) =>
+        anki.call("saveDeckConfig", {
+            config: { ...config, lapse: { ...config.lapse, delays } },
+        });
+    onTestFinished(async () => {
+        await save(config.lapse.delays);
+    });
+    expect(await save([minutes])).toBe(true);
+}
+
+/**
+ * A quick sync, with Bunpro's review queue as it is now in the kept copy it
+ * uses (the queue counts as just read), and only its own requests recorded.
+ */
+async function quickSync({ t }: Script) {
+    const { readReviewQueue } = await import("@/bunpro/queue");
+    await readReviewQueue();
+    world().bunpro.length = 0;
+    world().hydrated.length = 0;
+    await t.quick();
 }
 
 const dueDay = async (card: number) => (await scheduling(anki, card)).due?.day;
@@ -264,6 +292,78 @@ describe("the script on a real Anki", () => {
         expect(review(item.id).next).toBeGreaterThan(Date.now());
         expect(errors()).toEqual([]);
         await expectInSync([card]);
+    });
+
+    it("parks items due only on Bunpro in a quick sync, but not one relearning in Anki", async () => {
+        const script = await linkedScript();
+        const [first, second, idle, relearning] = [
+            makeItem({ streak: 5 }),
+            makeItem({ streak: 5 }),
+            makeItem({ streak: 5 }),
+            makeItem({ streak: 5 }),
+        ];
+        const all = [
+            await script.bridge(first),
+            await script.bridge(second),
+            await script.bridge(idle),
+            await script.bridge(relearning),
+        ] as const;
+        const card = all[3];
+        // A step past the learn-ahead, or Anki would count the card as due.
+        await lapseStep(script, 60);
+        await anki.call("answerCards", {
+            answers: [{ cardId: card, ease: 1 }],
+        });
+        for (const item of [first, second, relearning])
+            review(item.id).next = Date.now() - H;
+
+        await quickSync(script);
+        // The idle search alone finds them: asking about the relearning item
+        // at all would mean it was found too.
+        expect(new Set(world().hydrated)).toEqual(
+            new Set([first.id, second.id]),
+        );
+        expect(world().bunpro.sort()).toEqual(
+            [first, second]
+                .flatMap(({ id }) => [`set ${id * 10} 4`, `set ${id * 10} 5`])
+                .sort(),
+        );
+        expect(errors()).toEqual([]);
+        await expectInSync([...all]);
+    });
+
+    it("follows cards due or new in Anki in a quick sync", async () => {
+        const script = await linkedScript();
+        const due = makeItem({ streak: 5 });
+        const reset = makeItem();
+        const both = dueItem();
+        const dueCard = await script.bridge(due);
+        const resetCard = await script.bridge(reset);
+        await script.bridge(both);
+        await anki.call("setDueDate", { cards: [dueCard], days: "0" });
+        // As in the full sync's flow above: 4 d is the stage it's at.
+        await anki.call("setSpecificValueOfCard", {
+            card: dueCard,
+            keys: ["ivl"],
+            newValues: [4],
+            warning_check: true,
+        });
+        await anki.call("forgetCards", { cards: [resetCard] });
+        // Due on both sides at another stage: a full check's to correct.
+        review(both.id).streak = 7;
+
+        await quickSync(script);
+        expect(world().bunpro.sort()).toEqual(
+            [
+                `set ${due.id * 10} 6`,
+                `set ${due.id * 10} 5`,
+                `remove ${reset.id * 10}`,
+            ].sort(),
+        );
+        expect(review(due.id).next).toBeLessThanOrEqual(Date.now());
+        expect(review(reset.id).removed).toBe(true);
+        expect(errors()).toEqual([]);
+        await expectInSync([dueCard, resetCard]);
     });
 
     it("removes an item reset in Anki from Bunpro's reviews", async () => {
